@@ -317,4 +317,54 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         expect(consoleErrors).toEqual([])
         expect(tracker.interceptedRequests.length).toBe(tracker.supabaseRequests.length)
     })
+
+    test('7. Modo Visitante (?u=alice_gamer): exibe as 4 métricas HLTB públicas, oculta dados financeiros e esconde barra na aba Feed', async ({
+        page,
+    }) => {
+        const pageErrors = []
+        const consoleErrors = []
+        page.on('pageerror', (err) => pageErrors.push(err.message))
+        page.on('console', (msg) => {
+            if (msg.type() === 'error') consoleErrors.push(msg.text())
+        })
+
+        const { tracker } = await setupMockSupabase(page)
+        await page.goto('/?u=alice_gamer')
+        await expect(page.locator('#globalLoader')).toHaveClass(/hidden/, { timeout: 15000 })
+        await expect(page.locator('#appContainer')).toBeVisible()
+
+        // Confirma modo visitante exibindo perfil de alice_gamer
+        await expect(page.locator('#headerActions')).toContainText('ALICE_GAMER')
+
+        // Confirma #timeStatsContainer visível com as 4 métricas corretas (Hollow Knight 27/41/64 + Celeste 8/14/38)
+        const timeStats = page.locator('#timeStatsContainer')
+        await expect(timeStats).toBeVisible()
+        await expect(timeStats).toContainText('História Principal')
+        await expect(timeStats).toContainText('35h')
+        await expect(timeStats).toContainText('História + Extras')
+        await expect(timeStats).toContainText('55h')
+        await expect(timeStats).toContainText('Completista (100%)')
+        await expect(timeStats).toContainText('102h')
+        await expect(timeStats).toContainText('Horas Jogadas')
+
+        // Confirma que KPIs financeiros privados permanecem ocultos no modo visitante
+        const kpiContainer = page.locator('#kpi-container')
+        await expect(kpiContainer).toContainText('Jogos na Base')
+        await expect(kpiContainer).not.toContainText('Investimento Líquido')
+        await expect(kpiContainer).not.toContainText('Retorno Vendas')
+        await expect(kpiContainer).not.toContainText('123,45')
+
+        // Alterna para aba Feed -> #timeStatsContainer deve ser ocultado
+        await page.click('button.tab-btn[data-tab="feed"]')
+        await expect(timeStats).toBeHidden()
+
+        // Retorna para aba Coleção -> #timeStatsContainer volta a ficar visível
+        await page.click('button.tab-btn[data-tab="collection"]')
+        await expect(timeStats).toBeVisible()
+        await expect(timeStats).toContainText('35h')
+
+        expect(pageErrors).toEqual([])
+        expect(consoleErrors).toEqual([])
+        expect(tracker.interceptedRequests.length).toBe(tracker.supabaseRequests.length)
+    })
 })

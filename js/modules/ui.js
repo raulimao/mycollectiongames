@@ -10,6 +10,7 @@ import {
     buildFeedbackPayload,
     getFeedbackCooldownRemaining,
 } from '../utils/feedback.js'
+import { computeHLTBTimeStats } from '../utils/hltbStats.js'
 import { formatPlatformBadge } from './recommender.js'
 // blockchain import removed
 
@@ -180,6 +181,8 @@ export const renderApp = (state) => {
         if (DOM.kpi) DOM.kpi.style.display = 'none'
         const chartContainer = document.querySelector('.chart-container')
         if (chartContainer) chartContainer.style.display = 'none'
+        const timeStatsContainer = document.getElementById('timeStatsContainer')
+        if (timeStatsContainer) timeStatsContainer.style.display = 'none'
         renderFeed(state.feedData || [], state.userLikes || [])
         return
     }
@@ -1382,38 +1385,15 @@ const getBadgeClass = (status) => {
 const renderKPIs = (allGames = [], isShared = false, currentFilter = 'collection', filteredGamesForTime = null) => {
     const DOM = getDOM()
 
-    // --- TIME STATS RE-INTEGRATION ---
+    // --- TIME STATS RE-INTEGRATION (Público: Dono e Modo Visitante) ---
     const timeStatsContainer = document.getElementById('timeStatsContainer')
-    if (timeStatsContainer && !isShared) {
+    if (timeStatsContainer) {
         const sourceForTime = filteredGamesForTime || allGames
-        const ownedGames = sourceForTime
-        let totalMain = 0
-        let totalExtras = 0
-        let totalComp = 0
-        let gamesWithData = 0
-        let playedHours = 0
-
-        ownedGames.forEach(game => {
-            if (!game.tags) return
-            let main = 0, extras = 0, comp = 0
-            game.tags.forEach(t => {
-                if (t.startsWith('hltb:main:')) main = parseFloat(t.replace('hltb:main:', '').replace('h', '')) || 0
-                if (t.startsWith('hltb:extras:')) extras = parseFloat(t.replace('hltb:extras:', '').replace('h', '')) || 0
-                if (t.startsWith('hltb:100:')) comp = parseFloat(t.replace('hltb:100:', '').replace('h', '')) || 0
-            })
-            if (main > 0) {
-                gamesWithData++
-                totalMain += main
-                totalExtras += extras > 0 ? extras : main
-                totalComp += comp > 0 ? comp : (extras > 0 ? extras : main)
-                if (['Jogando', 'Jogo Zerado', 'Platinado'].includes(game.status)) {
-                    playedHours += main
-                }
-            }
-        })
+        const { gamesWithData, mainHours, extraHours, compHours, playedHours } = computeHLTBTimeStats(sourceForTime)
 
         if (gamesWithData === 0) {
             timeStatsContainer.style.display = 'none'
+            timeStatsContainer.innerHTML = ''
         } else {
             timeStatsContainer.style.display = 'flex'
             timeStatsContainer.style.padding = '0'
@@ -1427,7 +1407,7 @@ const renderKPIs = (allGames = [], isShared = false, currentFilter = 'collection
                         </div>
                         <div style="display: flex; flex-direction: column;">
                             <span style="font-size: 0.7rem; color: #a78bfa; text-transform: uppercase; letter-spacing: 1px; font-weight: 700; margin-bottom: 2px;">História Principal</span>
-                            <strong style="font-size: 1.5rem; color: #fff; font-family: var(--font-display); line-height: 1;">${Math.round(totalMain)}<span style="font-size:0.9rem; color:rgba(255,255,255,0.4); margin-left:3px; font-family: sans-serif; font-weight: 500;">h</span></strong>
+                            <strong style="font-size: 1.5rem; color: #fff; font-family: var(--font-display); line-height: 1;">${mainHours}<span style="font-size:0.9rem; color:rgba(255,255,255,0.4); margin-left:3px; font-family: sans-serif; font-weight: 500;">h</span></strong>
                         </div>
                     </div>
 
@@ -1437,7 +1417,7 @@ const renderKPIs = (allGames = [], isShared = false, currentFilter = 'collection
                         </div>
                         <div style="display: flex; flex-direction: column;">
                             <span style="font-size: 0.7rem; color: #0ea5e9; text-transform: uppercase; letter-spacing: 1px; font-weight: 700; margin-bottom: 2px;">História + Extras</span>
-                            <strong style="font-size: 1.5rem; color: #fff; font-family: var(--font-display); line-height: 1;">${Math.round(totalExtras)}<span style="font-size:0.9rem; color:rgba(255,255,255,0.4); margin-left:3px; font-family: sans-serif; font-weight: 500;">h</span></strong>
+                            <strong style="font-size: 1.5rem; color: #fff; font-family: var(--font-display); line-height: 1;">${extraHours}<span style="font-size:0.9rem; color:rgba(255,255,255,0.4); margin-left:3px; font-family: sans-serif; font-weight: 500;">h</span></strong>
                         </div>
                     </div>
 
@@ -1447,7 +1427,7 @@ const renderKPIs = (allGames = [], isShared = false, currentFilter = 'collection
                         </div>
                         <div style="display: flex; flex-direction: column;">
                             <span style="font-size: 0.7rem; color: #eab308; text-transform: uppercase; letter-spacing: 1px; font-weight: 700; margin-bottom: 2px;">Completista (100%)</span>
-                            <strong style="font-size: 1.5rem; color: #fff; font-family: var(--font-display); line-height: 1;">${Math.round(totalComp)}<span style="font-size:0.9rem; color:rgba(255,255,255,0.4); margin-left:3px; font-family: sans-serif; font-weight: 500;">h</span></strong>
+                            <strong style="font-size: 1.5rem; color: #fff; font-family: var(--font-display); line-height: 1;">${compHours}<span style="font-size:0.9rem; color:rgba(255,255,255,0.4); margin-left:3px; font-family: sans-serif; font-weight: 500;">h</span></strong>
                         </div>
                     </div>
 
@@ -1457,7 +1437,7 @@ const renderKPIs = (allGames = [], isShared = false, currentFilter = 'collection
                         </div>
                         <div style="display: flex; flex-direction: column;">
                             <span style="font-size: 0.7rem; color: #22c55e; text-transform: uppercase; letter-spacing: 1px; font-weight: 700; margin-bottom: 2px;">Horas Jogadas</span>
-                            <strong style="font-size: 1.5rem; color: #fff; font-family: var(--font-display); line-height: 1;">${Math.round(playedHours)}<span style="font-size:0.9rem; color:rgba(255,255,255,0.4); margin-left:3px; font-family: sans-serif; font-weight: 500;">h</span></strong>
+                            <strong style="font-size: 1.5rem; color: #fff; font-family: var(--font-display); line-height: 1;">${playedHours}<span style="font-size:0.9rem; color:rgba(255,255,255,0.4); margin-left:3px; font-family: sans-serif; font-weight: 500;">h</span></strong>
                         </div>
                     </div>
                 </div>
