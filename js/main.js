@@ -2,6 +2,7 @@ import { supabase, AuthService } from './services/supabase.js'
 import { GameService, SocialService, PriceService } from './services/api.js'
 import { HLTBService } from './services/hltbService.js'
 import { appStore } from './modules/store.js'
+import { escapeHtml, sanitizeUrl } from './utils/sanitize.js'
 
 import { Diagnostics } from './modules/diagnostics.js'
 
@@ -1545,20 +1546,30 @@ const loadCompareFriends = async (userId) => {
         }
 
         container.innerHTML = friends
-            .map(
-                (friend) => `
-            <div onclick="startComparison('${friend.id}', '${friend.nickname}')" 
+            .map((friend) => {
+                const safeNick = escapeHtml(friend.nickname || 'usuario')
+                const safeInitial = escapeHtml(friend.nickname ? friend.nickname[0].toUpperCase() : '?')
+                return `
+            <div class="compare-friend-card"
+                 data-friend-id="${escapeHtml(friend.id)}"
+                 data-friend-nickname="${safeNick}"
                  style="background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; padding: 15px; text-align: center; cursor: pointer; transition: all 0.2s;"
                  onmouseover="this.style.background='rgba(139,92,246,0.2)'; this.style.borderColor='rgba(139,92,246,0.5)'"
                  onmouseout="this.style.background='rgba(255,255,255,0.05)'; this.style.borderColor='rgba(255,255,255,0.1)'">
                 <div style="width: 50px; height: 50px; border-radius: 50%; background: linear-gradient(135deg, #8b5cf6, #3b82f6); margin: 0 auto 8px; display: flex; align-items: center; justify-content: center; font-size: 1.2rem; font-weight: bold; color: white;">
-                    ${friend.nickname ? friend.nickname[0].toUpperCase() : '?'}
+                    ${safeInitial}
                 </div>
-                <div style="color: white; font-size: 0.85rem; font-weight: 500;">@${friend.nickname || 'usuario'}</div>
+                <div style="color: white; font-size: 0.85rem; font-weight: 500;">@${safeNick}</div>
             </div>
-        `,
-            )
+        `
+            })
             .join('')
+
+        container.querySelectorAll('.compare-friend-card').forEach((card) => {
+            card.addEventListener('click', () => {
+                window.startComparison(card.dataset.friendId, card.dataset.friendNickname)
+            })
+        })
     } catch (error) {
         console.error('Error loading friends:', error)
         container.innerHTML =
@@ -1663,23 +1674,29 @@ window.switchCompareTab = (tab) => {
         return
     }
 
+    const fallbackThumb = 'https://via.placeholder.com/60x90?text=?'
     container.innerHTML = `
-        <div style="color: #888; font-size: 0.8rem; margin-bottom: 10px;">${title} (${games.length})</div>
+        <div style="color: #888; font-size: 0.8rem; margin-bottom: 10px;">${escapeHtml(title)} (${games.length})</div>
         <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(60px, 1fr)); gap: 8px;">
             ${games
                 .slice(0, 50)
-                .map(
-                    (g) => `
-                <div style="text-align: center;" title="${g.title}">
-                    <img src="${g.image_url || 'https://via.placeholder.com/60x90?text=?'}" 
+                .map((g) => {
+                    const safeTitle = escapeHtml(g.title || '')
+                    const shortTitle = escapeHtml(
+                        (g.title || '').length > 10 ? g.title.substring(0, 10) + '...' : g.title || ''
+                    )
+                    const safeCover = escapeHtml(sanitizeUrl(g.image_url, fallbackThumb))
+                    return `
+                <div style="text-align: center;" title="${safeTitle}">
+                    <img src="${safeCover}" 
                          style="width: 60px; height: 90px; object-fit: cover; border-radius: 6px; border: 1px solid rgba(255,255,255,0.1);"
-                         onerror="this.src='https://via.placeholder.com/60x90?text=?'">
+                         onerror="this.src='${fallbackThumb}'">
                     <div style="font-size: 0.65rem; color: #ccc; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60px;">
-                        ${g.title.length > 10 ? g.title.substring(0, 10) + '...' : g.title}
+                        ${shortTitle}
                     </div>
                 </div>
-            `,
-                )
+            `
+                })
                 .join('')}
             ${games.length > 50 ? `<div style="display: flex; align-items: center; justify-content: center; color: #888; font-size: 0.75rem;">+${games.length - 50} mais</div>` : ''}
         </div>
@@ -1842,14 +1859,20 @@ const setupRawgSearch = () => {
                     div.className = 'api-item'
 
                     const img = document.createElement('img')
-                    img.src = item.background_image || 'https://via.placeholder.com/40'
+                    img.src = sanitizeUrl(item.background_image, 'https://via.placeholder.com/40')
                     img.onerror = () => {
                         img.src = 'https://via.placeholder.com/40'
                     }
 
                     const info = document.createElement('div')
                     info.className = 'api-info'
-                    info.innerHTML = `<strong>${item.name}</strong><br><small>${item.platforms?.map((p) => p.platform.name).join(', ') || 'PC'}</small>`
+                    const strongName = document.createElement('strong')
+                    strongName.textContent = item.name || ''
+                    const smallPlats = document.createElement('small')
+                    smallPlats.textContent = item.platforms?.map((p) => p.platform.name).join(', ') || 'PC'
+                    info.appendChild(strongName)
+                    info.appendChild(document.createElement('br'))
+                    info.appendChild(smallPlats)
 
                     div.appendChild(img)
                     div.appendChild(info)

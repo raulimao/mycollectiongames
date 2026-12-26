@@ -16,11 +16,12 @@ O **MyCollection (GameVault — Cyberpunk Edition)** é uma aplicação Web Full
     - `GET /health`
     - `POST /proxy/rawg/search` (RAWG 2.5s → fallback híbrido Steam Store + HLTB Direct)
     - `POST /proxy/rawg/details` (RAWG 2.5s → fallback Steam `appdetails`)
+    - `POST /proxy/rawg/discover` (descoberta multiplataforma para Recommender com whitelist estrita de parâmetros `platforms`, `genres`, `ordering`, `metacritic`, `page`, `page_size <= 40`, chave RAWG exclusivamente server-side e cache em memória de 6h)
     - `POST /proxy/hltb` (API oficial HLTB via `x-auth-token` → fallback estimativa RAWG)
     - `POST /proxy/youtube` (extração de até 15 `videoId`s para trailers e Game TV)
 - **Frontend (Vanilla ES Modules + HTML5/CSS3):**
   - `index.html`, `css/` (`style.css`, `components.css`, `mobile.css`, `animations.css`).
-  - Estado reativo em Observer Pattern (`js/modules/store.js`), UI (`js/modules/ui.js`), controle principal (`js/main.js`), **Game TV** (`js/modules/tv.js`), **Recommender DNA** (`js/modules/recommender.js`), mobile (`js/modules/mobile.js`), diagnóstico (`js/modules/diagnostics.js`), utilitários puros (`js/utils/priceTarget.js`) e serviços (`js/services/`).
+  - Estado reativo em Observer Pattern (`js/modules/store.js`), UI (`js/modules/ui.js`), controle principal (`js/main.js`), **Game TV** (`js/modules/tv.js`), **Recommender DNA Multiplataforma** (`js/modules/recommender.js`), mobile (`js/modules/mobile.js`), diagnóstico (`js/modules/diagnostics.js`), utilitários puros (`js/utils/priceTarget.js`, `js/utils/sanitize.js`) e serviços consolidados (`js/services/proxy.js`, `api.js`, `hltbService.js`, `supabase.js`).
   - Bibliotecas de terceiros carregadas via CDN em `index.html`: `@supabase/supabase-js@2`, `Chart.js`, `WinBox`, `SheetJS (xlsx)` e `FontAwesome`.
 - **Banco de Dados & Auth (Supabase):**
   - Autenticação via Google OAuth e persistência nas tabelas/views: `games`, `profiles`, `social_feed`, `social_likes`, `social_follows`, `notifications`, `profile_stats`.
@@ -36,10 +37,12 @@ O **MyCollection (GameVault — Cyberpunk Edition)** é uma aplicação Web Full
 2. **Sem importadores de lojas externas:**
    - Resquícios de importadores de Steam, GOG Galaxy e Epic Games (`steam-import-helpers.js`, `scripts/README.md`, `batchAddGames`, `deleteByPlatform` e menções no `README.md`) **definitivamente removidos** na Fase 2.
    - Mantém-se exclusivamente o **backup/exportação local** (JSON / Excel via SheetJS).
-3. **Preço-alvo & Integridade Frontend:**
+3. **Preço-alvo, Segurança XSS & Integridade Frontend (Fases 2 e 3 Concluídas):**
    - Em `games`, itens com status `'Desejado'` usam `price_paid` como preço-alvo (validado via `js/utils/priceTarget.js` e editado por modal nativo em `js/modules/ui.js`, sem dependências externas como `Swal`).
    - `GameService.updateGame` lança exceção explícita em caso de erro do Supabase.
-   - Suíte automatizada atual: **45 testes Python (Pytest)** + **8 testes JS (Jest)** em `.\check.ps1`.
+   - **Padrão obrigatório anti-XSS (`js/utils/sanitize.js`):** toda interpolação de dados de usuário ou APIs externas em markup deve passar por `escapeHtml()` e URLs por `sanitizeUrl()`; **é proibido** interpolar strings dinâmicas (`nickname`, `game.id`, títulos) dentro de atributos inline `onclick="..."` (usar `data-*` + `addEventListener`).
+   - **Cliente proxy consolidado (`js/services/proxy.js`):** chamadas a `/proxy/*` (`api.js`, `hltbService.js`, `tv.js`, `ui.js`, `recommender.js`) centralizadas em `postProxy` / `postProxyJson` com timeout e fallback automático.
+   - Suíte automatizada atual: **49 testes Python (Pytest)** + **19 testes JS (Jest)** em `.\check.ps1`.
 
 ---
 

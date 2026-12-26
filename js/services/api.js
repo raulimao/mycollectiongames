@@ -1,5 +1,6 @@
 import { supabase } from './supabase.js'
 import { Config } from '../config.js'
+import { postProxyJson } from './proxy.js'
 import { Diagnostics } from '../modules/diagnostics.js'
 
 // Use API key from config (supports localStorage override)
@@ -353,28 +354,15 @@ const GameService = {
         const cached = await CacheService.get(cacheKey)
         if (cached) return cached
 
-        // 1. Tenta Smart Proxy resiliente (com fallback Steam + HLTB)
-        const proxyEndpoints = Config.proxyEndpoints('/proxy/rawg/search')
-
-        for (const ep of proxyEndpoints) {
-            try {
-                const ctrl = new AbortController()
-                const tid = setTimeout(() => ctrl.abort(), 4000)
-                const res = await fetch(ep, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ query, key: RAWG_API_KEY }),
-                    signal: ctrl.signal
-                })
-                clearTimeout(tid)
-                if (res.ok) {
-                    const json = await res.json()
-                    if (Array.isArray(json?.results) && json.results.length > 0) {
-                        CacheService.set(cacheKey, json.results, 60)
-                        return json.results
-                    }
-                }
-            } catch (err) { console.warn('[Proxy] endpoint falhou:', err?.message || err) }
+        // 1. Tenta Smart Proxy resiliente (com fallback Steam + HLTB) via proxy.js
+        try {
+            const json = await postProxyJson('/proxy/rawg/search', { query }, 4000)
+            if (Array.isArray(json?.results) && json.results.length > 0) {
+                CacheService.set(cacheKey, json.results, 60)
+                return json.results
+            }
+        } catch (err) {
+            console.warn('[Proxy] endpoint falhou:', err?.message || err)
         }
 
         // 2. Fallback direto RAWG com timeout estrito de 2500ms (não trava a UI se Cloudflare 522/timeout)
@@ -405,28 +393,15 @@ const GameService = {
         const cachedData = await CacheService.get(cacheKey)
         if (cachedData) return cachedData
 
-        // 1. Tenta Smart Proxy resiliente (/proxy/rawg/details)
-        const proxyEndpoints = Config.proxyEndpoints('/proxy/rawg/details')
-
-        for (const ep of proxyEndpoints) {
-            try {
-                const ctrl = new AbortController()
-                const tid = setTimeout(() => ctrl.abort(), 4500)
-                const res = await fetch(ep, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ gameName, key: RAWG_API_KEY }),
-                    signal: ctrl.signal
-                })
-                clearTimeout(tid)
-                if (res.ok) {
-                    const json = await res.json()
-                    if (json?.details) {
-                        CacheService.set(cacheKey, json.details, 1440)
-                        return json.details
-                    }
-                }
-            } catch (err) { console.warn('[Proxy] endpoint falhou:', err?.message || err) }
+        // 1. Tenta Smart Proxy resiliente (/proxy/rawg/details) via proxy.js
+        try {
+            const json = await postProxyJson('/proxy/rawg/details', { gameName }, 4500)
+            if (json?.details) {
+                CacheService.set(cacheKey, json.details, 1440)
+                return json.details
+            }
+        } catch (err) {
+            console.warn('[Proxy] endpoint falhou:', err?.message || err)
         }
 
         // 2. Fallback direto RAWG com timeout estrito

@@ -73,6 +73,27 @@ GAME_SEARCH_TTL: int = 3600  # 1 hora
 GAME_DETAILS_CACHE: dict[str, tuple[dict[str, Any], float]] = {}
 GAME_DETAILS_TTL: int = 86400  # 24 horas
 
+GAME_DISCOVER_CACHE: dict[str, tuple[list[dict[str, Any]], float]] = {}
+GAME_DISCOVER_TTL: int = 21600  # 6 horas
+_DISCOVER_ALLOWED_ORDERINGS: frozenset[str] = frozenset(
+    {
+        "name",
+        "-name",
+        "released",
+        "-released",
+        "added",
+        "-added",
+        "created",
+        "-created",
+        "updated",
+        "-updated",
+        "rating",
+        "-rating",
+        "metacritic",
+        "-metacritic",
+    }
+)
+
 RAWG_FALLBACK_KEY: str = "b435fbadf8c24701adce7ef05814f0d6"
 _RAWG_PLACEHOLDER_KEYS: frozenset[str] = frozenset({"your_rawg_api_key_here", ""})
 _RAWG_KEY_WARNING_EMITTED: bool = False
@@ -689,6 +710,82 @@ def get_game_details_hybrid(
     return None
 
 
+def _sanitize_discover_params(raw_params: dict[str, Any]) -> dict[str, str]:
+    """Aplica whitelist estrita aos parâmetros aceitos por POST /proxy/rawg/discover."""
+    clean: dict[str, str] = {}
+
+    raw_platforms = raw_params.get("platforms")
+    if raw_platforms is not None and str(raw_platforms).strip():
+        ids = [tok for tok in re.sub(r"[^0-9,]", "", str(raw_platforms)).split(",") if tok]
+        if ids:
+            clean["platforms"] = ",".join(dict.fromkeys(ids[:12]))
+
+    raw_genres = raw_params.get("genres")
+    if raw_genres is not None and str(raw_genres).strip():
+        slugs = [
+            tok for tok in re.sub(r"[^a-z0-9,-]", "", str(raw_genres).lower()).split(",") if tok
+        ]
+        if slugs:
+            clean["genres"] = ",".join(dict.fromkeys(slugs[:6]))
+
+    raw_ordering = raw_params.get("ordering")
+    if raw_ordering is not None:
+        ordering = str(raw_ordering).strip().lower()
+        if ordering in _DISCOVER_ALLOWED_ORDERINGS:
+            clean["ordering"] = ordering
+
+    raw_metacritic = raw_params.get("metacritic")
+    if raw_metacritic is not None:
+        meta = str(raw_metacritic).strip()
+        if re.fullmatch(r"\d{1,3},\d{1,3}", meta):
+            clean["metacritic"] = meta
+
+    raw_page = raw_params.get("page")
+    if raw_page is not None:
+        try:
+            page_int = int(raw_page)
+            if 1 <= page_int <= 100:
+                clean["page"] = str(page_int)
+        except (ValueError, TypeError):
+            pass
+
+    page_size = 40
+    raw_page_size = raw_params.get("page_size")
+    if raw_page_size is not None:
+        try:
+            page_size = max(1, min(40, int(raw_page_size)))
+        except (ValueError, TypeError):
+            page_size = 40
+    clean["page_size"] = str(page_size)
+
+    return clean
+
+
+def discover_games_rawg(raw_params: dict[str, Any]) -> list[dict[str, Any]]:
+    """Consulta descoberta RAWG via servidor usando apenas parâmetros da whitelist e cache de 6h."""
+    clean_params = _sanitize_discover_params(raw_params)
+    cache_key = urllib.parse.urlencode(sorted(clean_params.items()))
+
+    now = time.time()
+    cached = GAME_DISCOVER_CACHE.get(cache_key)
+    if cached:
+        cached_results, expiry = cached
+        if now < expiry:
+            return cached_results
+        GAME_DISCOVER_CACHE.pop(cache_key, None)
+
+    query_params = {"key": get_rawg_api_key(), **clean_params}
+    rawg_url = f"https://api.rawg.io/api/games?{urllib.parse.urlencode(query_params)}"
+    req = urllib.request.Request(rawg_url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=6) as res:
+        payload: dict[str, Any] = json.loads(res.read().decode("utf-8", errors="ignore"))
+
+    results: list[dict[str, Any]] = payload.get("results") or []
+    _enforce_cache_limit(GAME_DISCOVER_CACHE)
+    GAME_DISCOVER_CACHE[cache_key] = (results, now + GAME_DISCOVER_TTL)
+    return results
+
+
 def search_youtube_video_ids(query: str, limit: int = 15) -> list[str]:
     """Busca no YouTube e extrai até `limit` IDs únicos com deduplicação e cache."""
     sanitized = _sanitize_query(query)
@@ -862,6 +959,36 @@ class GameVaultHandler(http.server.SimpleHTTPRequestHandler):
             except (OSError, ValueError, TypeError, RuntimeError) as err:
                 print(f"[SmartProxy] Game Details Error: {err}")
                 self._send_json(500, {"error": str(err), "details": None})
+            return
+
+        if self.path == "/proxy/rawg/discover":
+            try:
+                json_body = json.loads(post_data.decode("utf-8")) if post_data else {}
+                if not isinstance(json_body, dict):
+                    self._send_json(400, {"error": "Invalid JSON object", "results": []})
+                    return
+
+                results = discover_games_rawg(json_body)
+                self._send_json(200, {"results": results, "count": len(results)})
+            except json.JSONDecodeError:
+                self._send_json(400, {"error": "Invalid JSON body", "results": []})
+            except urllib.error.HTTPError as http_err:
+                if http_err.code == 404:
+                    self._send_json(200, {"results": [], "count": 0})
+                else:
+                    self._send_json(
+                        502,
+                        {"error": f"Upstream discover HTTP {http_err.code}", "results": []},
+                    )
+            except urllib.error.URLError as url_err:
+                self._send_json(
+                    502, {"error": f"Upstream discover gateway error: {url_err}", "results": []}
+                )
+            except TimeoutError:
+                self._send_json(504, {"error": "Upstream discover timed out", "results": []})
+            except (OSError, ValueError, TypeError, RuntimeError) as err:
+                print(f"[SmartProxy] Discover Games Error: {err}")
+                self._send_json(500, {"error": "Internal discover error", "results": []})
             return
 
         if self.path == "/proxy/hltb":

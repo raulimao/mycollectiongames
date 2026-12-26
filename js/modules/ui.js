@@ -2,6 +2,7 @@ import { appStore } from './store.js'
 import { GameService, CacheService } from '../services/api.js'
 import { postProxy } from '../services/proxy.js'
 import { parseTargetPrice } from '../utils/priceTarget.js'
+import { escapeHtml, sanitizeUrl } from '../utils/sanitize.js'
 // blockchain import removed
 
 // Cache DOM Helper
@@ -401,7 +402,7 @@ const renderHeader = (state, DOM, currentUser, isShared) => {
                 <div style="display:flex; flex-direction:column; align-items:center; gap:4px">
                     <span style="font-size:0.65rem; color:#888; letter-spacing:2px; text-transform:uppercase">Visitando</span>
                     <div class="badge bg-playing" style="font-size:0.9rem; padding: 5px 15px; border-radius:12px; border-color:var(--primary)">
-                        <i class="fa-solid fa-eye"></i> ${state.sharedProfileName ? state.sharedProfileName.toUpperCase() : 'GAMER'}
+                        <i class="fa-solid fa-eye"></i> ${escapeHtml(state.sharedProfileName ? state.sharedProfileName.toUpperCase() : 'GAMER')}
                     </div>
                 </div>
                 
@@ -449,8 +450,11 @@ const renderHeader = (state, DOM, currentUser, isShared) => {
 
     // Identity
     const displayNick = isShared ? (state.sharedProfileName || 'Gamer') : (currentUser?.user_metadata?.nickname || 'Gamer')
+    const safeDisplayNick = escapeHtml(displayNick)
+    const safeDisplayNickUpper = escapeHtml(displayNick.toUpperCase())
+    const defaultAvatarUrl = `https://ui-avatars.com/api/?name=${encodeURIComponent(displayNick)}&background=0ea5e9&color=fff`
     const avatarSource = isShared ? state.userProfile?.avatar_url : currentUser?.user_metadata?.avatar_url
-    const finalAvatar = avatarSource || `https://ui-avatars.com/api/?name=${displayNick}&background=0ea5e9&color=fff`
+    const finalAvatar = escapeHtml(sanitizeUrl(avatarSource, defaultAvatarUrl))
 
     if (currentUser || isShared) {
         // Hide the old avatar element since we'll include it in HTML
@@ -474,7 +478,7 @@ const renderHeader = (state, DOM, currentUser, isShared) => {
                     </div>
                     <img src="${finalAvatar}" style="width:40px; height:40px; border-radius:12px; border:2px solid rgba(255,255,255,0.1); object-fit:cover; margin-right:10px">
                     <div style="text-align:right; line-height:1.2">
-                        <span class="user-name" style="display:block; font-size:0.9rem; color:#fff">${displayNick.toUpperCase()}</span>
+                        <span class="user-name" style="display:block; font-size:0.9rem; color:#fff">${safeDisplayNickUpper}</span>
                         <small style="color:#666; font-size:0.65rem;">PERFIL</small>
                     </div>
                 `
@@ -482,7 +486,7 @@ const renderHeader = (state, DOM, currentUser, isShared) => {
                 rightHtml = `
                     <img src="${finalAvatar}" style="width:40px; height:40px; border-radius:12px; border:2px solid rgba(255,255,255,0.1); object-fit:cover; margin-right:10px">
                     <div style="text-align:right; line-height:1.2; margin-right:10px">
-                        <span class="user-name" style="display:block; font-size:0.9rem">${displayNick.toUpperCase()}</span>
+                        <span class="user-name" style="display:block; font-size:0.9rem">${safeDisplayNickUpper}</span>
                     </div>
                     <button onclick="window.handleLoginRequest()" class="btn-primary" style="font-size:0.7rem; padding:5px 10px">ENTRAR</button>
                 `
@@ -502,7 +506,7 @@ const renderHeader = (state, DOM, currentUser, isShared) => {
                         <div onclick="window.handleNotificationClick(${n.id}, '${n.action_type}', '', null)" style="padding:12px; border-bottom:1px solid rgba(255,255,255,0.05); background:${bg}; cursor:pointer; display:flex; gap:10px;">
                             <div style="width:5px; height:5px; background:${isUnread ? 'var(--primary)' : '#444'}; border-radius:50%; margin-top:5px"></div>
                             <div>
-                                <strong style="color:#fff; font-size:0.8rem">@${n.actor?.nickname || 'Sistema'}</strong>
+                                <strong style="color:#fff; font-size:0.8rem">@${escapeHtml(n.actor?.nickname || 'Sistema')}</strong>
                                 <p style="margin:0; font-size:0.75rem; color:#aaa">${n.action_type === 'FOLLOW' ? 'novo seguidor!' : 'atividade recente.'}</p>
                             </div>
                         </div>
@@ -521,7 +525,7 @@ const renderHeader = (state, DOM, currentUser, isShared) => {
                         <img src="${finalAvatar}" style="width:32px; height:32px; border-radius:10px; border:2px solid rgba(255,255,255,0.1); object-fit:cover">
                         
                         <!-- Nick -->
-                        <span style="font-size:0.75rem; color:#fff; font-weight:600">${displayNick}</span>
+                        <span style="font-size:0.75rem; color:#fff; font-weight:600">${safeDisplayNick}</span>
                         
                         <!-- Hamburger Menu -->
                         <button onclick="document.getElementById('mobileMenu').classList.toggle('hidden')" class="icon-btn" style="width:32px; height:32px; border-radius:8px; border:none; background:rgba(255,255,255,0.08); color:#fff; cursor:pointer; display:flex; align-items:center; justify-content:center; position:relative">
@@ -597,7 +601,7 @@ const renderHeader = (state, DOM, currentUser, isShared) => {
 
                 <!-- User Dropdown Area -->
                  <div style="text-align:right; line-height:1.2; position:relative; cursor:pointer" onclick="document.getElementById('userDropdown').classList.toggle('hidden')">
-                    <span class="user-name" style="display:block; font-size:0.9rem; color:#fff">${displayNick.toUpperCase()} <i class="fa-solid fa-caret-down" style="font-size:0.7rem; color:#666; margin-left:3px"></i></span>
+                    <span class="user-name" style="display:block; font-size:0.9rem; color:#fff">${safeDisplayNickUpper} <i class="fa-solid fa-caret-down" style="font-size:0.7rem; color:#666; margin-left:3px"></i></span>
                     
                     <!-- Simple Dropdown Menu -->
                     <div id="userDropdown" class="hidden glass-panel" style="position:absolute; top:40px; right:0; width:160px; padding:5px; background:#141416; border:1px solid rgba(255,255,255,0.1); z-index:9999; text-align:left">
@@ -624,7 +628,7 @@ const renderHeader = (state, DOM, currentUser, isShared) => {
     if (!isShared && currentUser) {
         const btnLink = document.getElementById('btnShareProfile')
         if (btnLink) btnLink.onclick = () => {
-            const url = `${window.location.origin}${window.location.pathname}?u=${state.sharedProfileName}`
+            const url = `${window.location.origin}${window.location.pathname}?u=${encodeURIComponent(state.sharedProfileName || '')}`
             navigator.clipboard.writeText(url).then(() => showToast('Link do perfil copiado!', 'success'))
         }
     }
@@ -644,25 +648,39 @@ export const renderUserList = (profiles, followingIds, currentUserId) => {
     profiles.forEach(p => {
         const isMe = p.id === currentUserId
         const isFollowing = followingIds.includes(p.id)
-
-        let btnHtml = ''
-        if (!isMe && currentUserId) {
-            if (isFollowing) {
-                btnHtml = `<button class="btn-small" style="border-color:var(--danger); color:var(--danger); font-size:0.65rem;" onclick="window.handleListFollow('${p.id}', this)">Deixar de Seguir</button>`
-            } else {
-                btnHtml = `<button class="btn-small" style="border-color:var(--primary); color:var(--primary); font-size:0.65rem;" onclick="window.handleListFollow('${p.id}', this)">Seguir</button>`
-            }
-        }
+        const rawNick = p.nickname || 'usuario'
+        const safeNick = escapeHtml(rawNick)
+        const fallbackAvatar = `https://ui-avatars.com/api/?name=${encodeURIComponent(rawNick)}&background=random`
+        const safeAvatar = escapeHtml(sanitizeUrl(p.avatar_url, fallbackAvatar))
 
         const item = document.createElement('div')
         item.style.cssText = 'display:flex; justify-content:space-between; align-items:center; padding:10px 0; border-bottom:1px solid rgba(255,255,255,0.05)'
-        item.innerHTML = `
-            <div style="display:flex; gap:10px; align-items:center; cursor:pointer;" onclick="window.location.href='?u=${p.nickname}'">
-                <img src="${p.avatar_url || 'https://ui-avatars.com/api/?name=' + p.nickname + '&background=random'}" style="width:35px; height:35px; border-radius:50%; object-fit:cover;">
-                <span style="color:white; font-weight:bold; font-size:0.9rem;">@${p.nickname}</span>
-            </div>
-            <div>${btnHtml}</div>
+
+        const profileBox = document.createElement('div')
+        profileBox.style.cssText = 'display:flex; gap:10px; align-items:center; cursor:pointer;'
+        profileBox.dataset.nickname = rawNick
+        profileBox.innerHTML = `
+            <img src="${safeAvatar}" style="width:35px; height:35px; border-radius:50%; object-fit:cover;">
+            <span style="color:white; font-weight:bold; font-size:0.9rem;">@${safeNick}</span>
         `
+        profileBox.addEventListener('click', () => {
+            window.location.href = `?u=${encodeURIComponent(profileBox.dataset.nickname || '')}`
+        })
+
+        const actionBox = document.createElement('div')
+        if (!isMe && currentUserId) {
+            const followBtn = document.createElement('button')
+            followBtn.className = 'btn-small'
+            followBtn.style.cssText = isFollowing
+                ? 'border-color:var(--danger); color:var(--danger); font-size:0.65rem;'
+                : 'border-color:var(--primary); color:var(--primary); font-size:0.65rem;'
+            followBtn.textContent = isFollowing ? 'Deixar de Seguir' : 'Seguir'
+            followBtn.addEventListener('click', () => window.handleListFollow(p.id, followBtn))
+            actionBox.appendChild(followBtn)
+        }
+
+        item.appendChild(profileBox)
+        item.appendChild(actionBox)
         DOM.networkList.appendChild(item)
     })
 }
@@ -1082,9 +1100,13 @@ export const openGameDetails = async (game, isShared) => {
         } else {
             const targetPrice = Number(game.price_paid) || 0
             const displayPrice = formatMoney(targetPrice)
-            priceEl.innerHTML = `<span style="cursor:pointer; display:inline-flex; align-items:center; gap:8px;" onclick="window.editTargetPrice('${game.id}', ${targetPrice})" title="Editar Preço Alvo">
-                ${displayPrice} <i class="fa-solid fa-pen" style="font-size:0.8rem; color:var(--primary); opacity:0.7;"></i>
+            priceEl.innerHTML = `<span id="btnEditTargetPrice" data-game-id="${escapeHtml(game.id)}" style="cursor:pointer; display:inline-flex; align-items:center; gap:8px;" title="Editar Preço Alvo">
+                ${escapeHtml(displayPrice)} <i class="fa-solid fa-pen" style="font-size:0.8rem; color:var(--primary); opacity:0.7;"></i>
             </span>`
+            const editPriceBtn = priceEl.querySelector('#btnEditTargetPrice')
+            if (editPriceBtn) {
+                editPriceBtn.addEventListener('click', () => window.editTargetPrice(game.id, targetPrice))
+            }
             if (game.latest_deal) {
                 const dealInfo = document.createElement('div')
                 dealInfo.innerHTML = `<br><span style="color:var(--primary); font-weight:bold; font-size:1.2rem">OFERTA: ${formatMoney(game.latest_deal.price)}</span>`
@@ -1922,8 +1944,10 @@ export const renderRecommendations = async (allGames) => {
             
             const buildRecCardHTML = (rec, i) => {
                 window.currentRecommendations[rec.id] = rec
-                const safeName = rec.name.replace(/'/g, '\\\'').replace(/"/g, '&quot;')
-                const safeImg = (rec.image || '').replace(/'/g, '\\\'')
+                const safeName = escapeHtml(rec.name)
+                const safeReason = escapeHtml(rec.reason)
+                const safeImg = escapeHtml(sanitizeUrl(rec.image, 'https://placehold.co/300x140/0f0f14/a78bfa?text=Sem+Capa'))
+                const safeImgJs = sanitizeUrl(rec.image, 'https://placehold.co/300x140/0f0f14/a78bfa?text=Sem+Capa').replace(/'/g, '\\\'')
 
                 let ringColor = '#ef4444' // red
                 if (rec.matchScore >= 90) ringColor = '#fbbf24' // gold
@@ -1931,37 +1955,38 @@ export const renderRecommendations = async (allGames) => {
                 else if (rec.matchScore >= 50) ringColor = '#3b82f6' // blue
 
                 const ringStyle = `background: conic-gradient(${ringColor} ${rec.matchScore}%, #222 ${rec.matchScore}%);`
-                const screenshotsObj = JSON.stringify(rec.screenshots || []).replace(/"/g, '&quot;')
+                const safeShots = (rec.screenshots || []).map((s) => sanitizeUrl(s)).filter(Boolean)
+                const screenshotsObj = JSON.stringify(safeShots).replace(/"/g, '&quot;')
 
                 return `
                 <div class="rec-card" style="animation-delay: ${(i % 10) * 0.05}s" 
-                     id="rec-card-${rec.id}"
-                     onclick="window.openRecModal(${rec.id})"
-                     onmouseenter="window.playRecHover(this, '${safeImg}', ${screenshotsObj})"
-                     onmouseleave="window.stopRecHover(this, '${safeImg}')">
+                     id="rec-card-${escapeHtml(rec.id)}"
+                     onclick="window.openRecModal(${Number(rec.id)})"
+                     onmouseenter="window.playRecHover(this, '${safeImgJs}', ${screenshotsObj})"
+                     onmouseleave="window.stopRecHover(this, '${safeImgJs}')">
                      
-                    <button class="rec-btn-ignore" onclick="event.stopPropagation(); window.ignoreRec(${rec.id}, this)" title="Ignorar esta recomendação">
+                    <button class="rec-btn-ignore" onclick="event.stopPropagation(); window.ignoreRec(${Number(rec.id)}, this)" title="Ignorar esta recomendação">
                         <i class="fa-solid fa-xmark"></i>
                     </button>
                     
                     <div class="rec-image">
                         <img class="rec-img-tag" src="${safeImg}" loading="lazy" onerror="this.onerror=null; this.src='https://placehold.co/300x140/0f0f14/a78bfa?text=Sem+Capa';" style="width: 100%; height: 100%; object-fit: cover; position: absolute; top: 0; left: 0;" />
                         <div class="rec-score-ring" style="${ringStyle}">
-                            <div class="rec-score-inner">${rec.matchScore}</div>
+                            <div class="rec-score-inner">${escapeHtml(rec.matchScore)}</div>
                         </div>
                     </div>
                     <div class="rec-info">
-                        <div class="rec-title" title="${safeName}">${rec.name}</div>
-                        <div class="rec-reason">${rec.reason}</div>
+                        <div class="rec-title" title="${safeName}">${safeName}</div>
+                        <div class="rec-reason">${safeReason}</div>
                         <div class="rec-tags">
-                            ${rec.genres.slice(0, 2).map(g => `<span class="rec-tag">${g}</span>`).join('')}
+                            ${(rec.genres || []).slice(0, 2).map(g => `<span class="rec-tag">${escapeHtml(g)}</span>`).join('')}
                         </div>
                         <div style="font-size: 0.75rem; color: #aaa; margin-top: auto; display: flex; justify-content: space-between; align-items: center;">
                             <div>
-                                <i class="fa-solid fa-star" style="color: #facc15;"></i> ${rec.rating} 
-                                ${rec.metacritic ? `<span style="margin-left:8px; color:#10b981;">Meta: ${rec.metacritic}</span>` : ''}
+                                <i class="fa-solid fa-star" style="color: #facc15;"></i> ${escapeHtml(rec.rating)} 
+                                ${rec.metacritic ? `<span style="margin-left:8px; color:#10b981;">Meta: ${escapeHtml(rec.metacritic)}</span>` : ''}
                             </div>
-                            <button onclick="event.stopPropagation(); window.addRecToWishlist(${rec.id})" 
+                            <button onclick="event.stopPropagation(); window.addRecToWishlist(${Number(rec.id)})" 
                                     style="background: rgba(139, 92, 246, 0.2); border: 1px solid var(--primary); color: #fff; padding: 4px 8px; border-radius: 4px; cursor: pointer; font-size: 0.7rem; transition: background 0.2s;">
                                 <i class="fa-solid fa-plus"></i> Desejo
                             </button>
@@ -2124,22 +2149,25 @@ window.addRecToWishlist = async (recId) => {
             }
         }
 
+        const { clearRecommendationCache, resolveTargetPlatformForRec } = await import('./recommender.js')
+        const { appStore } = await import('./store.js')
+        const currentGames = appStore.get().allGamesStats || appStore.get().games || []
+        const targetPlatform = rec.targetPlatform || resolveTargetPlatformForRec(rec, currentGames)
+
         const data = {
             title: rec.name,
-            platform: 'Nintendo Switch',
+            platform: targetPlatform,
             status: 'Desejado',
-            image_url: rec.image,
+            image_url: sanitizeUrl(rec.image),
             tags: newTags,
         }
 
         showToast(`Salvando ${rec.name}...`, 'info')
         await GameService.addGame(data)
-        showToast(`${rec.name} adicionado aos Desejados com todos os detalhes!`, 'success')
+        showToast(`${rec.name} adicionado aos Desejados (${targetPlatform}) com todos os detalhes!`, 'success')
 
-        const { clearRecommendationCache } = await import('./recommender.js')
         clearRecommendationCache()
 
-        const { appStore } = await import('./store.js')
         if (typeof window.loadData === 'function' && appStore.get().user) {
             window.loadData(appStore.get().user.id)
         } else {
@@ -2206,14 +2234,16 @@ window.openRecModal = async (recId) => {
         document.body.appendChild(modal)
     }
 
+    const safeRecImage = sanitizeUrl(rec.image)
     document.getElementById('recRadarTitle').innerText = rec.name
     document.getElementById('recRadarSubtitle').innerText = rec.reason || ''
-    document.getElementById('recRadarBg').style.backgroundImage = `url('${rec.image}')`
-    document.getElementById('recRadarCover').src = rec.image
+    document.getElementById('recRadarBg').style.backgroundImage = safeRecImage ? `url('${safeRecImage}')` : 'none'
+    document.getElementById('recRadarCover').src = safeRecImage
+    const safeGenresText = rec.genres ? escapeHtml(rec.genres.slice(0, 3).join(', ')) : 'Gênero Misto'
     document.getElementById('recRadarMeta').innerHTML = `
-        <i class="fa-solid fa-star" style="color: #facc15;"></i> ${rec.rating} 
+        <i class="fa-solid fa-star" style="color: #facc15;"></i> ${escapeHtml(rec.rating)} 
         <span style="margin: 0 8px;">|</span> 
-        ${rec.genres ? rec.genres.slice(0, 3).join(', ') : 'Gênero Misto'}
+        ${safeGenresText}
     `
 
     const addBtn = document.getElementById('recRadarAddBtn')
@@ -2422,22 +2452,23 @@ window.editHLTBForGame = async (game) => {
         document.body.appendChild(promptModal)
     }
 
-    const defaultName = game.title || game.name
-    
+    const defaultName = game.title || game.name || ''
+
     promptModal.innerHTML = `
         <div class="modal-content glass-panel" style="max-width: 400px; padding: 25px; text-align: center;">
             <h3 style="margin-top:0; color:var(--primary); font-family:var(--font-display);">Editar HLTB</h3>
             <p style="color:#aaa; font-size:0.9rem; margin-bottom: 20px;">Digite o nome exato do jogo para buscar os tempos no HowLongToBeat:</p>
-            <input type="text" id="hltbSearchInput" value="${defaultName}" class="search-input" style="width: 100%; margin-bottom: 20px; box-sizing: border-box;" />
+            <input type="text" id="hltbSearchInput" class="search-input" style="width: 100%; margin-bottom: 20px; box-sizing: border-box;" />
             <div style="display: flex; gap: 10px; justify-content: center;">
                 <button class="btn-secondary" onclick="document.getElementById('hltbPromptModal').classList.add('hidden')">CANCELAR</button>
                 <button class="btn-primary" id="btnHltbSearchSubmit">BUSCAR</button>
             </div>
         </div>
     `
-    
+
     promptModal.classList.remove('hidden')
     const inputEl = document.getElementById('hltbSearchInput')
+    inputEl.value = defaultName
     inputEl.focus()
     inputEl.select()
 
@@ -2458,7 +2489,7 @@ window.editHLTBForGame = async (game) => {
                 <div class="modal-content glass-panel" style="max-width: 450px; padding: 25px; text-align: center;">
                     <h3 style="margin-top:0; color:#eab308; font-family:var(--font-display);">Busca Não Encontrou Resultados</h3>
                     <p style="color:#aaa; font-size:0.9rem; margin-bottom: 20px;">
-                        Não encontramos "${userInput}" no HLTB.<br>A API pode estar instável ou o nome é diferente.
+                        Não encontramos "${escapeHtml(userInput)}" no HLTB.<br>A API pode estar instável ou o nome é diferente.
                     </p>
                     <div style="background: rgba(255,255,255,0.05); padding: 15px; border-radius: 8px; text-align: left; margin-bottom: 20px;">
                         <h4 style="margin-top:0; color:#fff; font-size: 0.95rem;">Inserir Manualmente (Horas)</h4>
@@ -2511,22 +2542,24 @@ window.editHLTBForGame = async (game) => {
                 <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 15px;">
         `
 
-        candidates.forEach((cand, idx) => {
+        candidates.forEach((cand) => {
             const mainH = Math.round(cand.comp_main / 3600) || 0
             const extraH = Math.round(cand.comp_plus / 3600) || 0
             const compH = Math.round(cand.comp_100 / 3600) || 0
 
-            let imageUrl = cand.game_image || null
+            let imageUrl = cand.game_image || ''
             if (imageUrl && !imageUrl.startsWith('http')) imageUrl = `https://howlongtobeat.com/games/${imageUrl}`
+            const safeCandImg = escapeHtml(sanitizeUrl(imageUrl))
+            const safeCandName = escapeHtml(cand.game_name || '')
 
             html += `
                 <div class="hltb-candidate-card" style="background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; padding: 10px; cursor: pointer; transition: 0.2s;" 
-                     onclick="window.selectHLTBCandidate('${game.id}', ${mainH}, ${extraH}, ${compH})"
+                     data-game-id="${escapeHtml(game.id)}" data-main-h="${mainH}" data-extra-h="${extraH}" data-comp-h="${compH}"
                      onmouseover="this.style.background='rgba(255,255,255,0.1)'; this.style.borderColor='var(--primary)';"
                      onmouseout="this.style.background='rgba(255,255,255,0.03)'; this.style.borderColor='rgba(255,255,255,0.1)';">
                     
-                    <div style="height: 120px; background: url('${imageUrl}') center/cover; border-radius: 6px; margin-bottom: 10px;"></div>
-                    <strong style="font-size:0.9rem; display:block; margin-bottom:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${cand.game_name}">${cand.game_name}</strong>
+                    <div style="height: 120px; background: ${safeCandImg ? `url('${safeCandImg}') center/cover` : '#111'}; border-radius: 6px; margin-bottom: 10px;"></div>
+                    <strong style="font-size:0.9rem; display:block; margin-bottom:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${safeCandName}">${safeCandName}</strong>
                     
                     <div style="display:flex; flex-direction:column; gap:4px;">
                         <span style="font-size:0.75rem; color:#a78bfa;"><i class="fa-solid fa-clock"></i> Hist: ${mainH}h</span>
@@ -2546,6 +2579,16 @@ window.editHLTBForGame = async (game) => {
         `
 
         selectionModal.innerHTML = html
+        selectionModal.querySelectorAll('.hltb-candidate-card').forEach((card) => {
+            card.addEventListener('click', () => {
+                window.selectHLTBCandidate(
+                    card.dataset.gameId,
+                    Number(card.dataset.mainH) || 0,
+                    Number(card.dataset.extraH) || 0,
+                    Number(card.dataset.compH) || 0
+                )
+            })
+        })
         selectionModal.classList.remove('hidden')
 
     } catch (e) {

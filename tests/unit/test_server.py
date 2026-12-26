@@ -1,9 +1,12 @@
 import http.client
+import json
 import socketserver
 import threading
 import time
+import urllib.error
+import urllib.parse
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 
@@ -203,3 +206,128 @@ def test_get_rawg_api_key_warns_and_falls_back_when_env_missing(monkeypatch, cap
     captured = capsys.readouterr()
     assert resolved == server.RAWG_FALLBACK_KEY
     assert "RAWG_API_KEY" in (captured.out + captured.err)
+
+
+# ---------------------------------------------------------------------------
+# Fase 3 — Bloco 2 (TDD): POST /proxy/rawg/discover (whitelist, cache 6h, erros)
+# ---------------------------------------------------------------------------
+
+
+def _post_json(port: int, path: str, payload: dict | str) -> tuple[int, dict]:
+    raw_body = payload.encode("utf-8") if isinstance(payload, str) else json.dumps(payload).encode("utf-8")
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        conn.request("POST", path, body=raw_body, headers={"Content-Type": "application/json"})
+        resp = conn.getresponse()
+        body = json.loads(resp.read().decode("utf-8"))
+        return resp.status, body
+    finally:
+        conn.close()
+
+
+def test_rawg_discover_whitelists_params_caps_page_size_and_uses_server_key(
+    security_server_port, monkeypatch
+):
+    monkeypatch.setenv("RAWG_API_KEY", "server_only_secret_key_999")
+    server.GAME_DISCOVER_CACHE.clear()
+
+    captured_urls: list[str] = []
+
+    def fake_urlopen(req, timeout=0):
+        del timeout
+        captured_urls.append(req.full_url)
+        cm = MagicMock()
+        cm.__enter__.return_value.read.return_value = json.dumps(
+            {"results": [{"id": 101, "name": "Hades II"}]}
+        ).encode("utf-8")
+        return cm
+
+    with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+        status, body = _post_json(
+            security_server_port,
+            "/proxy/rawg/discover",
+            {
+                "platforms": "187,4",
+                "genres": "role-playing-games",
+                "ordering": "-rating",
+                "metacritic": "80,100",
+                "page": 2,
+                "page_size": 999,
+                "key": "attacker_supplied_key",
+                "evil_param": "drop_table",
+            },
+        )
+
+    assert status == 200
+    assert body["count"] == 1
+    assert body["results"][0]["name"] == "Hades II"
+    assert len(captured_urls) == 1
+
+    qs = urllib.parse.parse_qs(urllib.parse.urlsplit(captured_urls[0]).query)
+    assert qs["key"] == ["server_only_secret_key_999"]
+    assert qs["platforms"] == ["187,4"]
+    assert qs["genres"] == ["role-playing-games"]
+    assert qs["ordering"] == ["-rating"]
+    assert qs["metacritic"] == ["80,100"]
+    assert qs["page"] == ["2"]
+    assert qs["page_size"] == ["40"]
+    assert "evil_param" not in qs
+
+
+def test_rawg_discover_caches_results_for_6h(security_server_port, monkeypatch):
+    monkeypatch.setenv("RAWG_API_KEY", "server_cache_key_123")
+    server.GAME_DISCOVER_CACHE.clear()
+    assert server.GAME_DISCOVER_TTL == 21600
+
+    call_count = 0
+
+    def fake_urlopen(req, timeout=0):
+        del req, timeout
+        nonlocal call_count
+        call_count += 1
+        cm = MagicMock()
+        cm.__enter__.return_value.read.return_value = json.dumps(
+            {"results": [{"id": 202, "name": "Celeste"}]}
+        ).encode("utf-8")
+        return cm
+
+    payload = {"platforms": "7", "genres": "indie", "ordering": "-rating", "page": 1, "page_size": 20}
+    with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+        st1, body1 = _post_json(security_server_port, "/proxy/rawg/discover", payload)
+        st2, body2 = _post_json(security_server_port, "/proxy/rawg/discover", payload)
+
+    assert st1 == 200 and st2 == 200
+    assert body1["results"] == body2["results"]
+    assert call_count == 1
+
+
+def test_rawg_discover_handles_upstream_timeout_and_url_error_gracefully(
+    security_server_port, monkeypatch
+):
+    monkeypatch.setenv("RAWG_API_KEY", "server_err_key_123")
+    server.GAME_DISCOVER_CACHE.clear()
+
+    with patch("urllib.request.urlopen", side_effect=TimeoutError("RAWG timed out")):
+        st_to, body_to = _post_json(
+            security_server_port, "/proxy/rawg/discover", {"genres": "action", "page": 9}
+        )
+    assert st_to == 504
+    assert body_to["results"] == []
+    assert "error" in body_to
+    assert "Traceback" not in json.dumps(body_to)
+
+    with patch("urllib.request.urlopen", side_effect=urllib.error.URLError("upstream 522")):
+        st_ue, body_ue = _post_json(
+            security_server_port, "/proxy/rawg/discover", {"genres": "action", "page": 10}
+        )
+    assert st_ue == 502
+    assert body_ue["results"] == []
+    assert "error" in body_ue
+    assert "Traceback" not in json.dumps(body_ue)
+
+
+def test_rawg_discover_rejects_invalid_json_with_400(security_server_port):
+    status, body = _post_json(security_server_port, "/proxy/rawg/discover", "{not valid json")
+    assert status == 400
+    assert body["results"] == []
+    assert "error" in body

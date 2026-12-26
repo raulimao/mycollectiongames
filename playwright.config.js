@@ -19,7 +19,7 @@ module.exports = defineConfig({
   testDir: './tests/e2e',
   timeout: 30000,
   fullyParallel: true,
-  reporter: 'html',
+  reporter: [['html', { open: 'never' }]],
   use: {
     baseURL: 'http://localhost:5500',
     trace: 'on-first-retry',

@@ -1,6 +1,7 @@
 import { appStore } from './store.js'
 import { GameService, CacheService } from '../services/api.js'
-import { Config } from '../config.js'
+import { postProxyJson } from '../services/proxy.js'
+import { escapeHtml } from '../utils/sanitize.js'
 import { openGameDetails, showToast } from './ui.js'
 
 let tvBox = null
@@ -41,14 +42,6 @@ const SCOPE_META = {
     WISHLIST: 'DESEJADOS',
     ELITE: 'ELITE & ZERADOS',
 }
-
-const escapeHtml = (str = '') =>
-    String(str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;')
 
 const sanitizeQueryTitle = (title = '') =>
     String(title)
@@ -211,35 +204,19 @@ const fetchYoutubeVideoIds = async (query) => {
     const cachedIds = await CacheService.get(cacheKey)
     if (Array.isArray(cachedIds) && cachedIds.length > 0) return cachedIds
 
-    const endpoints = Config.proxyEndpoints('/proxy/youtube')
-
-    for (const endpoint of endpoints) {
-        const controller = new AbortController()
-        const timeoutId = setTimeout(() => controller.abort(), 6000)
-
-        try {
-            const response = await fetch(endpoint, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ query }),
-                signal: controller.signal,
-            })
-            clearTimeout(timeoutId)
-            if (!response.ok) continue
-
-            const data = await response.json()
-            const ids = Array.isArray(data?.videoIds)
-                ? data.videoIds
-                : data?.videoId
-                    ? [data.videoId]
-                    : []
-            if (ids.length > 0) {
-                await CacheService.set(cacheKey, ids, 1440)
-                return ids
-            }
-        } catch {
-            clearTimeout(timeoutId)
+    try {
+        const data = await postProxyJson('/proxy/youtube', { query }, 6000)
+        const ids = Array.isArray(data?.videoIds)
+            ? data.videoIds
+            : data?.videoId
+                ? [data.videoId]
+                : []
+        if (ids.length > 0) {
+            await CacheService.set(cacheKey, ids, 1440)
+            return ids
         }
+    } catch {
+        // Retorna vazio em caso de indisponibilidade do proxy YouTube
     }
     return []
 }

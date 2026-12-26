@@ -2,6 +2,7 @@
 // Provides game completion times via Local Smart Proxy (/proxy/hltb) with automatic RAWG fallback
 
 import { Config } from '../config.js'
+import { postProxyJson } from './proxy.js'
 
 const HLTB_STORAGE_KEY = 'hltb_cache_v2'
 const HLTB_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000 // 7 dias
@@ -61,9 +62,7 @@ const fetchRawgCandidatesFallback = async (gameName) => {
 }
 
 const fetchProxyCandidates = async (gameName) => {
-    const endpoints = Config.proxyEndpoints('/proxy/hltb')
-
-    const payload = JSON.stringify({
+    const payload = {
         searchType: 'games',
         searchTerms: [gameName],
         searchPage: 1,
@@ -83,29 +82,15 @@ const fetchProxyCandidates = async (gameName) => {
             sort: 0,
             randomizer: 0,
         },
-    })
+    }
 
-    for (const endpoint of endpoints) {
-        const controller = new AbortController()
-        const timeoutId = setTimeout(() => controller.abort(), 4500)
-
-        try {
-            const response = await fetch(endpoint, {
-                method: 'POST',
-                signal: controller.signal,
-                headers: { 'Content-Type': 'application/json' },
-                body: payload,
-            })
-            clearTimeout(timeoutId)
-            if (!response.ok) continue
-
-            const data = await response.json()
-            if (Array.isArray(data?.data) && data.data.length > 0) {
-                return data.data
-            }
-        } catch {
-            clearTimeout(timeoutId)
+    try {
+        const data = await postProxyJson('/proxy/hltb', payload, 4500)
+        if (Array.isArray(data?.data) && data.data.length > 0) {
+            return data.data
         }
+    } catch {
+        // Fallback direto para RAWG abaixo
     }
 
     return await fetchRawgCandidatesFallback(gameName)
