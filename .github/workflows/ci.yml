@@ -27,6 +27,9 @@ jobs:
       - name: Run Ruff lint
         run: ruff check server.py tests/
 
+      - name: Run Bandit SAST (Medium/High)
+        run: python -m bandit -r server.py -ll
+
       - name: Run Pytest suite
         run: python -m pytest tests/ -v
 

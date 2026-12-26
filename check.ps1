@@ -22,7 +22,7 @@ try {
         exit 1
     }
 
-    $TotalSteps = if ($E2E) { 5 } else { 4 }
+    $TotalSteps = if ($E2E) { 6 } else { 5 }
 
     Write-Host "=== [1/$TotalSteps] Ruff Lint (server.py + tests/) ===" -ForegroundColor Cyan
     & $RuffExe check server.py tests
@@ -31,21 +31,28 @@ try {
         exit $LASTEXITCODE
     }
 
-    Write-Host "`n=== [2/$TotalSteps] Pytest (tests/) ===" -ForegroundColor Cyan
+    Write-Host "`n=== [2/$TotalSteps] Bandit SAST (server.py -ll) ===" -ForegroundColor Cyan
+    & $PythonExe -m bandit -r server.py -ll
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "FALHA: bandit retornou código $LASTEXITCODE" -ForegroundColor Red
+        exit $LASTEXITCODE
+    }
+
+    Write-Host "`n=== [3/$TotalSteps] Pytest (tests/) ===" -ForegroundColor Cyan
     & $PythonExe -m pytest tests/ -v
     if ($LASTEXITCODE -ne 0) {
         Write-Host "FALHA: pytest retornou código $LASTEXITCODE" -ForegroundColor Red
         exit $LASTEXITCODE
     }
 
-    Write-Host "`n=== [3/$TotalSteps] ESLint (npm run lint) ===" -ForegroundColor Cyan
+    Write-Host "`n=== [4/$TotalSteps] ESLint (npm run lint) ===" -ForegroundColor Cyan
     & npm.cmd run lint
     if ($LASTEXITCODE -ne 0) {
         Write-Host "FALHA: npm run lint retornou código $LASTEXITCODE" -ForegroundColor Red
         exit $LASTEXITCODE
     }
 
-    Write-Host "`n=== [4/$TotalSteps] Jest (npx jest --no-coverage) ===" -ForegroundColor Cyan
+    Write-Host "`n=== [5/$TotalSteps] Jest (npx jest --no-coverage) ===" -ForegroundColor Cyan
     & npx.cmd jest --no-coverage
     if ($LASTEXITCODE -ne 0) {
         Write-Host "FALHA: jest retornou código $LASTEXITCODE" -ForegroundColor Red
@@ -53,7 +60,7 @@ try {
     }
 
     if ($E2E) {
-        Write-Host "`n=== [5/$TotalSteps] Playwright E2E ===" -ForegroundColor Cyan
+        Write-Host "`n=== [6/$TotalSteps] Playwright E2E ===" -ForegroundColor Cyan
         & npx.cmd playwright test
         if ($LASTEXITCODE -ne 0) {
             Write-Host "FALHA: playwright test retornou código $LASTEXITCODE" -ForegroundColor Red

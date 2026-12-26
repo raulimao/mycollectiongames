@@ -331,3 +331,225 @@ def test_rawg_discover_rejects_invalid_json_with_400(security_server_port):
     assert status == 400
     assert body["results"] == []
     assert "error" in body
+
+
+# ---------------------------------------------------------------------------
+# Fase 7 — Bloco 1 (TDD): Rate-Limit (429), CORS Anti-Open-Proxy (403),
+# Limite de Payload 64 KB (413) e Headers de Segurança + CSP
+# ---------------------------------------------------------------------------
+
+
+def _raw_request_full(
+    port: int,
+    method: str,
+    target: str,
+    *,
+    body: bytes | None = None,
+    headers: dict[str, str] | None = None,
+) -> tuple[int, dict[str, str], bytes]:
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        req_headers = dict(headers or {})
+        if body is not None and "Content-Length" not in req_headers:
+            req_headers["Content-Length"] = str(len(body))
+        conn.request(method, target, body=body, headers=req_headers)
+        resp = conn.getresponse()
+        resp_body = resp.read()
+        resp_headers = {k.lower(): v for k, v in resp.getheaders()}
+        return resp.status, resp_headers, resp_body
+    finally:
+        conn.close()
+
+
+def test_security_headers_and_csp_present_on_static_health_and_proxy(security_server_port):
+    server.reset_rate_limiter()
+
+    checks = [
+        ("GET", "/", None, {}),
+        ("GET", "/health", None, {}),
+        (
+            "POST",
+            "/proxy/rawg/discover",
+            b"{invalid",
+            {"Content-Type": "application/json"},
+        ),
+    ]
+
+    for method, path, body, extra_headers in checks:
+        status, headers, _ = _raw_request_full(
+            security_server_port, method, path, body=body, headers=extra_headers
+        )
+        assert status in (200, 400)
+        assert headers.get("x-content-type-options") == "nosniff"
+        assert headers.get("x-frame-options") == "DENY"
+        assert headers.get("referrer-policy") == "strict-origin-when-cross-origin"
+        assert headers.get("permissions-policy") == "camera=(), microphone=(), geolocation=()"
+        csp = headers.get("content-security-policy", "")
+        assert "frame-ancestors 'none'" in csp
+        assert "object-src 'none'" in csp
+        assert "base-uri 'self'" in csp
+        assert headers.get("access-control-allow-origin") != "*"
+
+
+def test_cors_blocks_unauthorized_third_party_origin_with_403(security_server_port, monkeypatch):
+    server.reset_rate_limiter()
+    monkeypatch.delenv("ALLOWED_ORIGINS", raising=False)
+
+    evil_headers = {
+        "Origin": "https://evil.example",
+        "Content-Type": "application/json",
+    }
+    st_post, hdr_post, body_post = _raw_request_full(
+        security_server_port,
+        "POST",
+        "/proxy/rawg/search",
+        body=json.dumps({"query": "zelda"}).encode("utf-8"),
+        headers=evil_headers,
+    )
+    assert st_post == 403
+    assert "access-control-allow-origin" not in hdr_post
+    assert "error" in json.loads(body_post.decode("utf-8"))
+
+    st_opt, hdr_opt, _ = _raw_request_full(
+        security_server_port,
+        "OPTIONS",
+        "/proxy/rawg/search",
+        headers={"Origin": "https://evil.example"},
+    )
+    assert st_opt == 403
+    assert "access-control-allow-origin" not in hdr_opt
+
+
+def test_cors_allows_same_origin_localhost_no_origin_and_allowed_origins_env(
+    security_server_port, monkeypatch
+):
+    server.reset_rate_limiter()
+    monkeypatch.setenv("ALLOWED_ORIGINS", "https://trusted.example, https://partner.example/")
+
+    with patch("server.search_games_hybrid", return_value=[{"id": 1, "name": "Zelda"}]):
+        payload = json.dumps({"query": "zelda"}).encode("utf-8")
+
+        # 1. Same-origin via X-Forwarded-Host (Render/Railway reverse proxy)
+        st_same, hdr_same, _ = _raw_request_full(
+            security_server_port,
+            "POST",
+            "/proxy/rawg/search",
+            body=payload,
+            headers={
+                "Origin": "https://gamevault.onrender.com",
+                "X-Forwarded-Host": "gamevault.onrender.com",
+                "Content-Type": "application/json",
+            },
+        )
+        assert st_same == 200
+        assert hdr_same.get("access-control-allow-origin") == "https://gamevault.onrender.com"
+        assert "Origin" in hdr_same.get("vary", "")
+
+        # 2. Localhost origin
+        st_local, hdr_local, _ = _raw_request_full(
+            security_server_port,
+            "POST",
+            "/proxy/rawg/search",
+            body=payload,
+            headers={
+                "Origin": "http://localhost:3000",
+                "Content-Type": "application/json",
+            },
+        )
+        assert st_local == 200
+        assert hdr_local.get("access-control-allow-origin") == "http://localhost:3000"
+        assert "Origin" in hdr_local.get("vary", "")
+
+        # 3. Explicitly configured ALLOWED_ORIGINS
+        st_allow, hdr_allow, _ = _raw_request_full(
+            security_server_port,
+            "POST",
+            "/proxy/rawg/search",
+            body=payload,
+            headers={
+                "Origin": "https://trusted.example",
+                "Content-Type": "application/json",
+            },
+        )
+        assert st_allow == 200
+        assert hdr_allow.get("access-control-allow-origin") == "https://trusted.example"
+        assert "Origin" in hdr_allow.get("vary", "")
+
+        # 4. No Origin header (curl / server-to-server)
+        st_no, hdr_no, _ = _raw_request_full(
+            security_server_port,
+            "POST",
+            "/proxy/rawg/search",
+            body=payload,
+            headers={"Content-Type": "application/json"},
+        )
+        assert st_no == 200
+        assert hdr_no.get("access-control-allow-origin") != "*"
+
+
+def test_payload_limit_rejects_body_above_64kb_with_413(security_server_port):
+    server.reset_rate_limiter()
+    oversized = b"{" + (b"a" * 65537) + b"}"
+
+    status, _, body = _raw_request_full(
+        security_server_port,
+        "POST",
+        "/proxy/rawg/search",
+        body=oversized,
+        headers={"Content-Type": "application/json"},
+    )
+    assert status == 413
+    assert "error" in json.loads(body.decode("utf-8"))
+
+
+def test_rate_limit_blocks_excessive_proxy_requests_per_ip_with_429_and_spares_health(
+    security_server_port, monkeypatch
+):
+    server.reset_rate_limiter()
+    monkeypatch.setenv("RATE_LIMIT_MAX_REQUESTS", "3")
+    monkeypatch.setenv("RATE_LIMIT_WINDOW_SECONDS", "60")
+
+    payload = json.dumps({"query": "mario"}).encode("utf-8")
+    with patch("server.search_games_hybrid", return_value=[{"id": 2, "name": "Mario"}]):
+        for _ in range(3):
+            st, _, _ = _raw_request_full(
+                security_server_port,
+                "POST",
+                "/proxy/rawg/search",
+                body=payload,
+                headers={"Content-Type": "application/json", "X-Forwarded-For": "203.0.113.10"},
+            )
+            assert st == 200
+
+        # 4th request from same IP hits 429 + Retry-After
+        st_429, hdr_429, body_429 = _raw_request_full(
+            security_server_port,
+            "POST",
+            "/proxy/rawg/search",
+            body=payload,
+            headers={"Content-Type": "application/json", "X-Forwarded-For": "203.0.113.10"},
+        )
+        assert st_429 == 429
+        assert int(hdr_429.get("retry-after", "0")) >= 1
+        assert "error" in json.loads(body_429.decode("utf-8"))
+
+        # Different IP continues unaffected
+        st_other, _, _ = _raw_request_full(
+            security_server_port,
+            "POST",
+            "/proxy/rawg/search",
+            body=payload,
+            headers={"Content-Type": "application/json", "X-Forwarded-For": "203.0.113.11"},
+        )
+        assert st_other == 200
+
+        # /health is never rate-limited for the blocked IP
+        st_health, _, _ = _raw_request_full(
+            security_server_port,
+            "GET",
+            "/health",
+            headers={"X-Forwarded-For": "203.0.113.10"},
+        )
+        assert st_health == 200
+
+    server.reset_rate_limiter()

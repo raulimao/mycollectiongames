@@ -739,7 +739,7 @@ const setupAdvancedFilters = () => {
                 chip.style.padding = '4px 10px'
                 chip.style.fontSize = '0.8rem'
                 chip.style.cursor = 'pointer'
-                chip.innerHTML = `<span>${text}</span> <i class="fa-solid fa-xmark" style="font-size:0.8em; opacity:0.7"></i>`
+                chip.innerHTML = `<span>${escapeHtml(text)}</span> <i class="fa-solid fa-xmark" style="font-size:0.8em; opacity:0.7"></i>`
                 chip.addEventListener('click', (e) => {
                     e.stopPropagation()
                     removeCallback()
@@ -979,7 +979,7 @@ const renderFacetButtons = (allGames, containerId, type) => {
             btn.type = 'button'
             btn.className = `tag-filter-btn ${type}-filter-btn`
             btn.dataset.value = val
-            btn.innerHTML = `${val} <span class="facet-count" style="font-size:0.85em; opacity:0.6; margin-left:4px;">(${counts.get(val)})</span>`
+            btn.innerHTML = `${escapeHtml(val)} <span class="facet-count" style="font-size:0.85em; opacity:0.6; margin-left:4px;">(${counts.get(val)})</span>`
             btn.addEventListener('click', () => {
                 btn.classList.toggle('active')
                 updateFacets()

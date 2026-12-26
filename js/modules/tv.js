@@ -2,7 +2,7 @@ import { appStore } from './store.js'
 import { Config } from '../config.js'
 import { GameService, CacheService } from '../services/api.js'
 import { postProxyJson } from '../services/proxy.js'
-import { escapeHtml } from '../utils/sanitize.js'
+import { escapeHtml, sanitizeUrl } from '../utils/sanitize.js'
 import { openGameDetails, showToast } from './ui.js'
 
 let tvBox = null
@@ -969,7 +969,7 @@ const renderTVResult = (result) => {
             : ''
 
         // Tarja MTV / PlayTV Lower Third para o canal OST ou músicas
-        const safeCover = encodeURI(result.game.image_url || '').replace(/'/g, '%27')
+        const safeCover = escapeHtml(sanitizeUrl(result.game.image_url)).replace(/'/g, '%27')
         const mtvLowerThirdHtml =
             result.format === 'OST' || result.type === 'artwork'
                 ? `

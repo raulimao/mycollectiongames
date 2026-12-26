@@ -104,10 +104,13 @@ def test_health_check_endpoint():
 
 def test_options_cors_preflight():
     req = urllib.request.Request(
-        f"http://localhost:{TEST_PORT}/proxy/rawg/search", method="OPTIONS"
+        f"http://localhost:{TEST_PORT}/proxy/rawg/search",
+        method="OPTIONS",
+        headers={"Origin": f"http://localhost:{TEST_PORT}"},
     )
     response = urllib.request.urlopen(req, timeout=5)
     assert response.status == 200
-    assert response.headers.get("Access-Control-Allow-Origin") == "*"
+    assert response.headers.get("Access-Control-Allow-Origin") == f"http://localhost:{TEST_PORT}"
+    assert "Origin" in (response.headers.get("Vary") or "")
     assert "Authorization" in response.headers.get("Access-Control-Allow-Headers", "")
     assert response.headers.get("Content-Length") == "0"

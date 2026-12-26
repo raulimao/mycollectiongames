@@ -47,10 +47,15 @@ window.updateVideoContext = async (type, btn, videoUrl = null) => {
     const container = document.getElementById('videoPlayerContainer')
 
     if (type === 'TRAILER' && videoUrl && videoUrl !== 'null' && videoUrl !== 'undefined') {
+        const safeVideoUrl = escapeHtml(sanitizeUrl(videoUrl))
+        if (!safeVideoUrl) {
+            container.innerHTML = '<div style="padding:20px; text-align:center; color:#888;">URL de vídeo inválida.</div>'
+            return
+        }
         container.innerHTML = `
             <div class="video-wrapper">
                 <video controls autoplay name="media" style="width:100%; height:100%; border-radius:12px;">
-                    <source src="${videoUrl}" type="video/mp4">
+                    <source src="${safeVideoUrl}" type="video/mp4">
                     Seu navegador não suporta a tag de vídeo.
                 </video>
             </div>`
@@ -72,13 +77,14 @@ window.updateVideoContext = async (type, btn, videoUrl = null) => {
             if (!response.ok) throw new Error('Proxy error')
             const data = await response.json()
 
-            if (data && data.videoId) {
+            const cleanVideoId = String(data?.videoId || '').replace(/[^a-zA-Z0-9_-]/g, '')
+            if (cleanVideoId) {
                 container.innerHTML = `
                     <div style="aspect-ratio: 16/9; width: 100%; border-radius: 12px; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,0.5);">
                         <iframe 
                             width="100%" 
                             height="100%" 
-                            src="https://www.youtube.com/embed/${data.videoId}?autoplay=1&controls=1&modestbranding=1" 
+                            src="https://www.youtube.com/embed/${encodeURIComponent(cleanVideoId)}?autoplay=1&controls=1&modestbranding=1" 
                             title="YouTube video player" 
                             frameborder="0" 
                             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" 
@@ -93,15 +99,22 @@ window.updateVideoContext = async (type, btn, videoUrl = null) => {
         } catch (e) {
             console.error('Youtube Proxy Error:', e)
             const encodedQuery = encodeURIComponent(query)
+            const safeTypeUpper = escapeHtml(String(type || '').toUpperCase())
             container.innerHTML = `
-                <div class="video-placeholder" onclick="window.open('https://www.youtube.com/results?search_query=${encodedQuery}', '_blank')">
+                <div class="video-placeholder" id="ytFallbackPlaceholder">
                     <div class="placeholder-content">
                         <i class="fa-brands fa-youtube fa-4x" style="color: #ff0000; margin-bottom: 15px; filter: drop-shadow(0 0 20px rgba(255,0,0,0.4));"></i>
-                        <h3 style="color:white; font-family:var(--font-num); margin-bottom:5px">ASSISTIR ${type.toUpperCase()}</h3>
+                        <h3 style="color:white; font-family:var(--font-num); margin-bottom:5px">ASSISTIR ${safeTypeUpper}</h3>
                         <p style="color:#aaa; font-size:0.9rem; text-transform:uppercase;">Falha na API. Clique para abrir no Youtube.</p>
                         <span class="btn-small" style="margin-top:15px; display:inline-block; pointer-events:none; border-color:rgba(255,255,255,0.2);">ABRIR NO YOUTUBE <i class="fa-solid fa-external-link-alt"></i></span>
                     </div>
                 </div>`
+            const placeholderEl = container.querySelector('#ytFallbackPlaceholder')
+            if (placeholderEl) {
+                placeholderEl.addEventListener('click', () => {
+                    window.open(`https://www.youtube.com/results?search_query=${encodedQuery}`, '_blank', 'noopener,noreferrer')
+                })
+            }
         }
     }
 }
@@ -920,9 +933,9 @@ const renderGrid = (visibleGames, isShared, totalCount = 0) => {
                 hltbOverlay.className = 'hltb-info-overlay'
 
                 let hltbHtml = ''
-                if (hltb.main > 0) hltbHtml += `<div class="hltb-metric" title="Main Story"><i class="fa-solid fa-clock"></i> ${hltb.main}h</div>`
-                if (hltb.extras > 0) hltbHtml += `<div class="hltb-metric" title="Main + Extras"><i class="fa-solid fa-plus"></i> ${hltb.extras}h</div>`
-                if (hltb.comp > 0) hltbHtml += `<div class="hltb-metric" title="Completionist"><i class="fa-solid fa-trophy"></i> ${hltb.comp}h</div>`
+                if (hltb.main > 0) hltbHtml += `<div class="hltb-metric" title="Main Story"><i class="fa-solid fa-clock"></i> ${escapeHtml(hltb.main)}h</div>`
+                if (hltb.extras > 0) hltbHtml += `<div class="hltb-metric" title="Main + Extras"><i class="fa-solid fa-plus"></i> ${escapeHtml(hltb.extras)}h</div>`
+                if (hltb.comp > 0) hltbHtml += `<div class="hltb-metric" title="Completionist"><i class="fa-solid fa-trophy"></i> ${escapeHtml(hltb.comp)}h</div>`
 
                 hltbOverlay.innerHTML = hltbHtml
                 imgWrapper.appendChild(hltbOverlay)
@@ -975,7 +988,7 @@ const renderGrid = (visibleGames, isShared, totalCount = 0) => {
         if (game.status === 'Desejado' && game.latest_deal) {
             const dealBadge = document.createElement('div')
             dealBadge.className = 'deal-badge'
-            dealBadge.innerHTML = `<i class="fa-solid fa-tags"></i> ${game.latest_deal.savings}% OFF`
+            dealBadge.innerHTML = `<i class="fa-solid fa-tags"></i> ${escapeHtml(game.latest_deal.savings)}% OFF`
             dealBadge.style.cssText = `
                 position: absolute; top: 10px; right: 10px;
                 background: var(--primary); color: white;
@@ -1197,19 +1210,19 @@ export const openGameDetails = async (game, isShared) => {
             tagSpan.style.cssText = 'padding: 4px 10px; border-radius: 6px; font-size: 0.8rem; border: 1px solid rgba(255,255,255,0.1); background: rgba(255,255,255,0.03); display: flex; align-items: center;'
 
             if (tag.startsWith('hltb:main:')) {
-                const hours = `${tag.replace('hltb:main:', '').replace(/h$/i, '').trim()}h`
+                const hours = escapeHtml(`${tag.replace('hltb:main:', '').replace(/h$/i, '').trim()}h`)
                 tagSpan.innerHTML = `<i class="fa-solid fa-clock" style="color:#a78bfa; margin-right:6px;"></i> História: <strong>${hours}</strong>`
                 tagSpan.style.background = 'rgba(167, 139, 250, 0.1)'
                 tagSpan.style.borderColor = 'rgba(167, 139, 250, 0.3)'
                 hltbList.appendChild(tagSpan)
             } else if (tag.startsWith('hltb:extras:')) {
-                const hours = `${tag.replace('hltb:extras:', '').replace(/h$/i, '').trim()}h`
+                const hours = escapeHtml(`${tag.replace('hltb:extras:', '').replace(/h$/i, '').trim()}h`)
                 tagSpan.innerHTML = `<i class="fa-solid fa-layer-group" style="color:#0ea5e9; margin-right:6px;"></i> +Extras: <strong>${hours}</strong>`
                 tagSpan.style.background = 'rgba(14, 165, 233, 0.1)'
                 tagSpan.style.borderColor = 'rgba(14, 165, 233, 0.3)'
                 hltbList.appendChild(tagSpan)
             } else if (tag.startsWith('hltb:100:')) {
-                const hours = `${tag.replace('hltb:100:', '').replace(/h$/i, '').trim()}h`
+                const hours = escapeHtml(`${tag.replace('hltb:100:', '').replace(/h$/i, '').trim()}h`)
                 tagSpan.innerHTML = `<i class="fa-solid fa-trophy" style="color:#eab308; margin-right:6px;"></i> 100%: <strong>${hours}</strong>`
                 tagSpan.style.background = 'rgba(234, 179, 8, 0.1)'
                 tagSpan.style.borderColor = 'rgba(234, 179, 8, 0.3)'
@@ -1292,28 +1305,36 @@ export const openGameDetails = async (game, isShared) => {
         }
         mcEl.innerText = details.metacritic ? `MC: ${details.metacritic}` : 'MC: N/A'
         mcEl.style.display = 'inline-block'
-        if (details.website) { linkEl.href = details.website; linkEl.classList.remove('hidden') } else { linkEl.classList.add('hidden') }
+        const safeWebsite = sanitizeUrl(details.website)
+        if (safeWebsite) { linkEl.href = safeWebsite; linkEl.classList.remove('hidden') } else { linkEl.classList.add('hidden') }
 
         if (videoArea) {
-            const hasTrailer = details.trailers && details.trailers.length > 0
-            const trailerUrl = hasTrailer ? details.trailers[0].data['480'] : null
-            // Removed 'initialType' logic as it was unused or implicit
+            const rawTrailerUrl = details.trailers && details.trailers.length > 0 ? details.trailers[0]?.data?.['480'] : null
+            const safeTrailerUrl = sanitizeUrl(rawTrailerUrl)
+            const hasTrailer = Boolean(safeTrailerUrl)
             videoArea.innerHTML = `
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
                     <h4 style="color: white; font-family: var(--font-num); font-size: 0.9rem; margin:0;"><i class="fa-brands fa-youtube" style="color: #ff0000; margin-right: 8px;"></i> MEDIA CENTER</h4>
                 </div>
                 <div class="video-controls">
-                    <button class="video-chip ${hasTrailer ? 'active' : ''}" onclick="window.updateVideoContext('TRAILER', this, '${trailerUrl}')">TRAILER</button>
-                    <button class="video-chip ${!hasTrailer ? 'active' : ''}" onclick="window.updateVideoContext('Gameplay', this, 'QUERY')">GAMEPLAY</button>
-                    <button class="video-chip" onclick="window.updateVideoContext('Review', this, 'QUERY')">ANÁLISE</button>
-                    <button class="video-chip" onclick="window.updateVideoContext('Soundtrack', this, 'QUERY')">SOUNDTRACK</button>
+                    <button class="video-chip ${hasTrailer ? 'active' : ''}" data-video-type="TRAILER">TRAILER</button>
+                    <button class="video-chip ${!hasTrailer ? 'active' : ''}" data-video-type="Gameplay">GAMEPLAY</button>
+                    <button class="video-chip" data-video-type="Review">ANÁLISE</button>
+                    <button class="video-chip" data-video-type="Soundtrack">SOUNDTRACK</button>
                 </div>
                 <div id="videoPlayerContainer">
                     <div class="video-wrapper">
-                        <iframe id="videoFrame" src="${hasTrailer ? trailerUrl : 'about:blank'}" frameborder="0" allowfullscreen></iframe>
+                        <iframe id="videoFrame" src="${hasTrailer ? escapeHtml(safeTrailerUrl) : 'about:blank'}" frameborder="0" allowfullscreen></iframe>
                     </div>
                 </div>
             `
+
+            videoArea.querySelectorAll('.video-chip').forEach((chipBtn) => {
+                chipBtn.addEventListener('click', () => {
+                    const vType = chipBtn.dataset.videoType
+                    window.updateVideoContext(vType, chipBtn, vType === 'TRAILER' ? safeTrailerUrl : 'QUERY')
+                })
+            })
 
             if (!hasTrailer) {
                 // Trigger gameplay search if no trailer
@@ -1721,9 +1742,11 @@ const renderChart = (games, mode = 'platform', context = 'collection', allGames 
 export const showToast = (msg, type = 'success') => {
     const DOM = getDOM()
     if (!DOM.toast) return
+    const safeType = ['success', 'info', 'error', 'warning'].includes(type) ? type : 'info'
+    const iconName = safeType === 'success' ? 'circle-check' : (safeType === 'info' ? 'circle-info' : 'triangle-exclamation')
     const el = document.createElement('div')
-    el.className = `toast ${type}`
-    el.innerHTML = `<i class="fa-solid fa-${type === 'success' ? 'circle-check' : (type === 'info' ? 'circle-info' : 'triangle-exclamation')}"></i> ${msg}`
+    el.className = `toast ${safeType}`
+    el.innerHTML = `<i class="fa-solid fa-${iconName}"></i> ${escapeHtml(msg)}`
     DOM.toast.appendChild(el)
     setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 300) }, 3000)
 }
@@ -2416,10 +2439,11 @@ window.openRecModal = async (recId) => {
             const response = await postProxy('/proxy/youtube', { query: query })
             if (response.ok) {
                 const data = await response.json()
-                if (data.videoId) {
+                const cleanVideoId = String(data?.videoId || '').replace(/[^a-zA-Z0-9_-]/g, '')
+                if (cleanVideoId) {
                     videoContainer.innerHTML = `
                         <iframe width="100%" height="100%" style="border:none;" 
-                                src="https://www.youtube.com/embed/${data.videoId}?autoplay=1&mute=1&start=600&controls=0&modestbranding=1" 
+                                src="https://www.youtube.com/embed/${encodeURIComponent(cleanVideoId)}?autoplay=1&mute=1&start=600&controls=0&modestbranding=1" 
                                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen>
                         </iframe>
                     `

@@ -1,14 +1,18 @@
 import hashlib
 import http.server
+import ipaddress
 import json
+import math
 import os
 import re
 import socketserver
+import threading
 import time
 import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -59,7 +63,35 @@ load_dotenv_file()
 
 PORT: int = int(os.environ.get("PORT", "5500"))
 MAX_CACHE_SIZE: int = 500
-MAX_PAYLOAD_SIZE: int = 10 * 1024 * 1024  # 10 MB
+MAX_PAYLOAD_SIZE: int = 65536  # 64 KB
+MAX_BODY_SIZE: int = MAX_PAYLOAD_SIZE
+
+DEFAULT_RATE_LIMIT_MAX_REQUESTS: int = 60
+DEFAULT_RATE_LIMIT_WINDOW_SECONDS: int = 60
+_RATE_LIMIT_MAX_TRACKED_IPS: int = 2000
+_RATE_LIMIT_LOCK = threading.Lock()
+_RATE_LIMIT_BUCKETS: dict[str, deque[float]] = {}
+
+SECURITY_CSP: str = (
+    "default-src 'self'; "
+    "base-uri 'self'; "
+    "object-src 'none'; "
+    "frame-ancestors 'none'; "
+    "script-src 'self' 'unsafe-inline' "
+    "https://cdn.jsdelivr.net https://unpkg.com https://cdn.sheetjs.com "
+    "https://www.youtube.com https://s.ytimg.com; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com; "
+    "font-src 'self' data: https://fonts.gstatic.com https://cdnjs.cloudflare.com; "
+    "img-src 'self' data: blob: https:; "
+    "media-src 'self' blob: https:; "
+    "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com "
+    "https://media.rawg.io https://*.steamstatic.com; "
+    "connect-src 'self' "
+    "https://hyeeclvizibfzeemiqle.supabase.co wss://hyeeclvizibfzeemiqle.supabase.co "
+    "https://api.rawg.io https://www.cheapshark.com "
+    "https://api.mymemory.translated.net https://howlongtobeat.com "
+    "https://cdn.jsdelivr.net http://localhost:5500 http://127.0.0.1:5500"
+)
 
 YOUTUBE_CACHE: dict[str, tuple[list[str], float]] = {}
 YOUTUBE_CACHE_TTL: int = 86400  # 24 horas
@@ -169,6 +201,137 @@ def _sanitize_query(query: str, max_length: int = 120) -> str:
         return ""
     clean = re.sub(r"[\r\n\t\x00-\x1f]", " ", str(query)).strip()
     return clean[:max_length]
+
+
+def _safe_https_urlopen(req: urllib.request.Request, timeout: float) -> Any:
+    """Executa urllib.request.urlopen apenas para URLs explicitamente validadas com esquema https://."""
+    parsed = urllib.parse.urlsplit(req.full_url)
+    if parsed.scheme != "https" or not parsed.netloc:
+        raise ValueError(f"Blocked non-HTTPS upstream URL: {parsed.scheme}")
+    # Esquema validado estritamente como https:// acima (mitiga B310 / CWE-22)
+    return urllib.request.urlopen(req, timeout=timeout)  # nosec B310
+
+
+def reset_rate_limiter() -> None:
+    """Limpa o estado do rate-limiter em memória (uso determinístico em testes)."""
+    with _RATE_LIMIT_LOCK:
+        _RATE_LIMIT_BUCKETS.clear()
+
+
+def _get_rate_limit_config() -> tuple[int, int]:
+    try:
+        max_req = max(
+            1,
+            int(os.environ.get("RATE_LIMIT_MAX_REQUESTS", str(DEFAULT_RATE_LIMIT_MAX_REQUESTS))),
+        )
+    except (ValueError, TypeError):
+        max_req = DEFAULT_RATE_LIMIT_MAX_REQUESTS
+
+    try:
+        window_sec = max(
+            1,
+            int(
+                os.environ.get(
+                    "RATE_LIMIT_WINDOW_SECONDS", str(DEFAULT_RATE_LIMIT_WINDOW_SECONDS)
+                )
+            ),
+        )
+    except (ValueError, TypeError):
+        window_sec = DEFAULT_RATE_LIMIT_WINDOW_SECONDS
+
+    return max_req, window_sec
+
+
+def get_client_ip(headers: Any, client_address: tuple[Any, ...] | None) -> str:
+    """Resolve IP real do cliente priorizando o primeiro IP válido em X-Forwarded-For."""
+    if headers is not None:
+        xff = str(headers.get("X-Forwarded-For") or "").strip()
+        if xff:
+            first_hop = xff.split(",", 1)[0].strip()
+            try:
+                return str(ipaddress.ip_address(first_hop))
+            except ValueError:
+                pass
+    if client_address and len(client_address) > 0:
+        return str(client_address[0])
+    return "unknown"
+
+
+def check_rate_limit(client_ip: str, now: float | None = None) -> tuple[bool, int]:
+    """Aplica janela deslizante thread-safe por IP; retorna (permitido, retry_after_segundos)."""
+    max_requests, window_seconds = _get_rate_limit_config()
+    current_time = time.monotonic() if now is None else now
+    cutoff = current_time - window_seconds
+
+    with _RATE_LIMIT_LOCK:
+        if len(_RATE_LIMIT_BUCKETS) > _RATE_LIMIT_MAX_TRACKED_IPS:
+            stale_ips = [
+                ip for ip, ts_q in _RATE_LIMIT_BUCKETS.items() if not ts_q or ts_q[-1] <= cutoff
+            ]
+            for ip in stale_ips:
+                _RATE_LIMIT_BUCKETS.pop(ip, None)
+
+        bucket = _RATE_LIMIT_BUCKETS.get(client_ip)
+        if bucket is None:
+            bucket = deque()
+            _RATE_LIMIT_BUCKETS[client_ip] = bucket
+
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+
+        if len(bucket) >= max_requests:
+            retry_after = max(1, math.ceil(window_seconds - (current_time - bucket[0])))
+            return False, retry_after
+
+        bucket.append(current_time)
+        return True, 0
+
+
+def _normalize_host_netloc(raw_host: str | None) -> str:
+    if not raw_host:
+        return ""
+    first = str(raw_host).split(",", 1)[0].strip().lower()
+    if first.endswith(":80"):
+        return first[:-3]
+    if first.endswith(":443"):
+        return first[:-4]
+    return first
+
+
+def is_origin_allowed(
+    origin: str | None,
+    host_header: str | None = None,
+    forwarded_host: str | None = None,
+) -> bool:
+    """Valida Origin contra same-origin, localhost/127.0.0.1 e ALLOWED_ORIGINS (anti-open-proxy)."""
+    clean_origin = str(origin or "").strip()
+    if not clean_origin:
+        return True
+
+    parsed = urllib.parse.urlsplit(clean_origin)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https") or not parsed.netloc:
+        return False
+
+    hostname = (parsed.hostname or "").lower()
+    if hostname in ("localhost", "127.0.0.1"):
+        return True
+
+    origin_netloc = _normalize_host_netloc(parsed.netloc)
+    allowed_hosts = {
+        h
+        for h in (_normalize_host_netloc(host_header), _normalize_host_netloc(forwarded_host))
+        if h
+    }
+    if origin_netloc and origin_netloc in allowed_hosts:
+        return True
+
+    normalized_origin = f"{scheme}://{parsed.netloc}".lower().rstrip("/")
+    raw_allowed = os.environ.get("ALLOWED_ORIGINS", "")
+    configured_origins = {
+        entry.strip().lower().rstrip("/") for entry in raw_allowed.split(",") if entry.strip()
+    }
+    return normalized_origin in configured_origins
 
 
 def get_rawg_api_key(request_key: str | None = None) -> str:
@@ -296,7 +459,7 @@ def get_hltb_token() -> str | None:
     try:
         init_url: str = f"https://howlongtobeat.com/api/search/site/init?t={int(now * 1000)}"
         req = urllib.request.Request(init_url, headers=HLTB_HEADERS)
-        with urllib.request.urlopen(req, timeout=4) as resp:
+        with _safe_https_urlopen(req, timeout=4) as resp:
             data: dict[str, Any] = json.loads(resp.read().decode("utf-8", errors="ignore"))
             token = data.get("token")
             if token:
@@ -355,7 +518,7 @@ def fetch_hltb_direct(query_name: str) -> list[dict[str, Any]]:
             search_url, data=post_data, headers=post_headers, method="POST"
         )
 
-        with urllib.request.urlopen(req, timeout=4) as resp:
+        with _safe_https_urlopen(req, timeout=4) as resp:
             data: dict[str, Any] = json.loads(resp.read().decode("utf-8", errors="ignore"))
             items: list[dict[str, Any]] = data.get("data") or []
             results: list[dict[str, Any]] = []
@@ -429,7 +592,7 @@ def fetch_rawg_hltb_fallback(query_name: str) -> list[dict[str, Any]]:
             url,
             headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
         )
-        with urllib.request.urlopen(req, timeout=2) as res:
+        with _safe_https_urlopen(req, timeout=2) as res:
             payload: dict[str, Any] = json.loads(res.read().decode("utf-8", errors="ignore"))
 
         items: list[dict[str, Any]] = payload.get("results") or []
@@ -517,7 +680,7 @@ def search_games_hybrid(query: str, rawg_key: str | None = None) -> list[dict[st
             f"&search={urllib.parse.quote(sanitized)}&page_size=10"
         )
         req = urllib.request.Request(rawg_url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=2.5) as res:
+        with _safe_https_urlopen(req, timeout=2.5) as res:
             rawg_data = json.loads(res.read().decode("utf-8", errors="ignore"))
             rawg_items = rawg_data.get("results") or []
             if rawg_items:
@@ -534,7 +697,7 @@ def search_games_hybrid(query: str, rawg_key: str | None = None) -> list[dict[st
                 f"?term={urllib.parse.quote(sanitized)}&l=portuguese&cc=BR"
             )
             req_steam = urllib.request.Request(steam_url, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req_steam, timeout=4) as s_res:
+            with _safe_https_urlopen(req_steam, timeout=4) as s_res:
                 s_data = json.loads(s_res.read().decode("utf-8", errors="ignore"))
                 s_items = s_data.get("items") or []
                 for it in s_items[:8]:
@@ -577,7 +740,7 @@ def search_games_hybrid(query: str, rawg_key: str | None = None) -> list[dict[st
                     img = h.get("game_image") or ""
                     if img and not img.startswith("http"):
                         img = f"https://howlongtobeat.com/games/{img}"
-                    det_id = f"hltb_{hashlib.md5(g_name.encode('utf-8')).hexdigest()[:10]}"
+                    det_id = f"hltb_{hashlib.sha256(g_name.encode('utf-8')).hexdigest()[:10]}"
                     results.append(
                         {
                             "id": det_id,
@@ -629,7 +792,7 @@ def get_game_details_hybrid(
             f"&search={urllib.parse.quote(sanitized)}&page_size=1"
         )
         req = urllib.request.Request(rawg_url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=2.5) as res:
+        with _safe_https_urlopen(req, timeout=2.5) as res:
             data = json.loads(res.read().decode("utf-8", errors="ignore"))
             results = data.get("results") or []
             if results:
@@ -639,8 +802,8 @@ def get_game_details_hybrid(
                 req_d = urllib.request.Request(det_url, headers={"User-Agent": "Mozilla/5.0"})
                 req_m = urllib.request.Request(mov_url, headers={"User-Agent": "Mozilla/5.0"})
                 with (
-                    urllib.request.urlopen(req_d, timeout=2.5) as rd,
-                    urllib.request.urlopen(req_m, timeout=2.5) as rm,
+                    _safe_https_urlopen(req_d, timeout=2.5) as rd,
+                    _safe_https_urlopen(req_m, timeout=2.5) as rm,
                 ):
                     full_d = json.loads(rd.read().decode("utf-8", errors="ignore"))
                     movies_d = json.loads(rm.read().decode("utf-8", errors="ignore"))
@@ -658,13 +821,13 @@ def get_game_details_hybrid(
             f"?term={urllib.parse.quote(sanitized)}&l=portuguese&cc=BR"
         )
         req_s = urllib.request.Request(search_url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req_s, timeout=4) as s_res:
+        with _safe_https_urlopen(req_s, timeout=4) as s_res:
             s_items = json.loads(s_res.read().decode("utf-8", errors="ignore")).get("items") or []
         if s_items:
             app_id = s_items[0].get("id")
             det_url = f"https://store.steampowered.com/api/appdetails?appids={app_id}&l=portuguese"
             req_d = urllib.request.Request(det_url, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req_d, timeout=4) as d_res:
+            with _safe_https_urlopen(req_d, timeout=4) as d_res:
                 app_data = (
                     json.loads(d_res.read().decode("utf-8", errors="ignore"))
                     .get(str(app_id), {})
@@ -777,7 +940,7 @@ def discover_games_rawg(raw_params: dict[str, Any]) -> list[dict[str, Any]]:
     query_params = {"key": get_rawg_api_key(), **clean_params}
     rawg_url = f"https://api.rawg.io/api/games?{urllib.parse.urlencode(query_params)}"
     req = urllib.request.Request(rawg_url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=6) as res:
+    with _safe_https_urlopen(req, timeout=6) as res:
         payload: dict[str, Any] = json.loads(res.read().decode("utf-8", errors="ignore"))
 
     results: list[dict[str, Any]] = payload.get("results") or []
@@ -806,7 +969,7 @@ def search_youtube_video_ids(query: str, limit: int = 15) -> list[str]:
         url,
         headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
     )
-    with urllib.request.urlopen(req, timeout=6) as response:
+    with _safe_https_urlopen(req, timeout=6) as response:
         html: str = response.read().decode("utf-8", errors="ignore")
 
     matches: list[str] = re.findall(r'"videoId":"([a-zA-Z0-9_-]{11})"', html)
@@ -826,14 +989,36 @@ class ThreadedTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
 
 class GameVaultHandler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self._cors_origin: str | None = None
         kwargs.setdefault("directory", str(PROJECT_ROOT))
         super().__init__(*args, **kwargs)
 
-    def _send_json(self, status_code: int, payload: dict[str, Any]) -> None:
+    def _evaluate_origin(self) -> tuple[bool, str | None]:
+        origin = str(self.headers.get("Origin") or "").strip()
+        if not origin:
+            self._cors_origin = None
+            return True, None
+        host_header = self.headers.get("Host")
+        forwarded_host = self.headers.get("X-Forwarded-Host")
+        if is_origin_allowed(origin, host_header, forwarded_host):
+            self._cors_origin = origin
+            return True, origin
+        self._cors_origin = None
+        return False, origin
+
+    def _send_json(
+        self,
+        status_code: int,
+        payload: dict[str, Any],
+        extra_headers: dict[str, str] | None = None,
+    ) -> None:
         response_bytes: bytes = json.dumps(payload).encode("utf-8")
         self.send_response(status_code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(response_bytes)))
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
         self.end_headers()
         self.wfile.write(response_bytes)
 
@@ -866,6 +1051,7 @@ class GameVaultHandler(http.server.SimpleHTTPRequestHandler):
         self._send_json(403, {"error": "Directory listing is disabled"})
 
     def do_HEAD(self) -> None:
+        self._evaluate_origin()
         if self.path == "/health":
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -877,6 +1063,7 @@ class GameVaultHandler(http.server.SimpleHTTPRequestHandler):
         super().do_HEAD()
 
     def do_GET(self) -> None:
+        self._evaluate_origin()
         if self.path == "/health":
             self._send_json(200, {"status": "ok", "timestamp": time.time()})
             return
@@ -885,6 +1072,10 @@ class GameVaultHandler(http.server.SimpleHTTPRequestHandler):
         super().do_GET()
 
     def do_OPTIONS(self) -> None:
+        allowed, _ = self._evaluate_origin()
+        if not allowed:
+            self._send_json(403, {"error": "Origin not allowed"})
+            return
         self.send_response(200, "ok")
         self.send_header("Access-Control-Allow-Methods", "POST, GET, OPTIONS")
         self.send_header(
@@ -896,14 +1087,30 @@ class GameVaultHandler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
 
     def do_POST(self) -> None:
+        allowed, _ = self._evaluate_origin()
+        if not allowed:
+            self._send_json(403, {"error": "Origin not allowed"})
+            return
+
         try:
             content_length: int = int(self.headers.get("Content-Length", 0))
         except (ValueError, TypeError):
             content_length = 0
 
-        if content_length > MAX_PAYLOAD_SIZE:
-            self._send_json(413, {"error": "Payload exceeds maximum allowed size (10 MB)"})
+        if content_length < 0 or content_length > MAX_PAYLOAD_SIZE:
+            self._send_json(413, {"error": "Payload exceeds maximum allowed size (64 KB)"})
             return
+
+        if self.path.startswith("/proxy/"):
+            client_ip = get_client_ip(self.headers, self.client_address)
+            rl_ok, retry_after = check_rate_limit(client_ip)
+            if not rl_ok:
+                self._send_json(
+                    429,
+                    {"error": "Rate limit exceeded. Try again later."},
+                    extra_headers={"Retry-After": str(retry_after)},
+                )
+                return
 
         post_data: bytes = self.rfile.read(content_length) if content_length > 0 else b""
 
@@ -1061,7 +1268,14 @@ class GameVaultHandler(http.server.SimpleHTTPRequestHandler):
         self._send_json(404, {"error": f"POST endpoint '{self.path}' not found"})
 
     def end_headers(self) -> None:
-        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        self.send_header("Content-Security-Policy", SECURITY_CSP)
+        if self._cors_origin:
+            self.send_header("Access-Control-Allow-Origin", self._cors_origin)
+            self.send_header("Vary", "Origin")
         super().end_headers()
 
 
