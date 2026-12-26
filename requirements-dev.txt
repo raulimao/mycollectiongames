@@ -1,5 +1,5 @@
 # Dependências de desenvolvimento e qualidade do MyCollection (.venv local)
 pytest>=9.0.0
 pytest-cov>=7.1.0
-ruff>=0.15.0
+ruff>=0.17.8
 bandit>=1.8.0
