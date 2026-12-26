@@ -7,6 +7,7 @@ jest.mock('../../../../js/services/proxy.js', () => ({
 import {
     resolveCollectionPlatforms,
     resolveTargetPlatformForRec,
+    formatPlatformBadge,
     getRecommendations,
     clearRecommendationCache,
 } from '../../../../js/modules/recommender.js'
@@ -124,5 +125,53 @@ describe('recommender.js - Multiplatform & Smart Proxy Unit Tests', () => {
         expect(mockPostProxyJson.mock.calls[0][1].platforms).toBe('187')
         expect(result.topMatch.length).toBeGreaterThan(0)
         expect(result.topMatch[0].targetPlatform).toBe('PlayStation 5')
+    })
+
+    describe('formatPlatformBadge', () => {
+        it('should display targetPlatform cleanly for single-platform recommendations', () => {
+            const badge = formatPlatformBadge({
+                targetPlatform: 'Nintendo Switch',
+                platforms: ['Nintendo Switch'],
+            })
+
+            expect(badge.targetPlatform).toBe('Nintendo Switch')
+            expect(badge.extraCount).toBe(0)
+            expect(badge.label).toBe('Nintendo Switch')
+            expect(badge.tooltip).toBe('Nintendo Switch')
+            expect(badge.platforms).toEqual(['Nintendo Switch'])
+        })
+
+        it('should include +N suffix and deduplicated full list tooltip for multiplatform games', () => {
+            const badge = formatPlatformBadge({
+                targetPlatform: 'PC',
+                platforms: ['PlayStation 5', 'PC', 'Nintendo Switch', 'PC'],
+            })
+
+            expect(badge.targetPlatform).toBe('PC')
+            expect(badge.extraCount).toBe(2)
+            expect(badge.label).toBe('PC +2')
+            expect(badge.platforms).toEqual(['PC', 'PlayStation 5', 'Nintendo Switch'])
+            expect(badge.tooltip).toBe('PC, PlayStation 5, Nintendo Switch')
+        })
+
+        it('should fallback safely to Multiplataforma when no platform data exists', () => {
+            const badge = formatPlatformBadge({ name: 'Unknown' })
+            expect(badge.targetPlatform).toBe('Multiplataforma')
+            expect(badge.extraCount).toBe(0)
+            expect(badge.label).toBe('Multiplataforma')
+            expect(badge.tooltip).toBe('Multiplataforma')
+        })
+
+        it('should sanitize XSS characters in safe HTML/tooltip fields', () => {
+            const badge = formatPlatformBadge({
+                targetPlatform: '<img src=x onerror=alert(1)>',
+                platforms: ['<img src=x onerror=alert(1)>', 'PC" onclick="evil()'],
+            })
+
+            expect(badge.safeLabel).not.toContain('<img')
+            expect(badge.safeLabel).toContain('&lt;img')
+            expect(badge.safeTooltip).not.toContain('" onclick=')
+            expect(badge.safeTooltip).toContain('&quot;')
+        })
     })
 })

@@ -1,18 +1,262 @@
 const { test, expect } = require('@playwright/test')
+const { setupMockSupabase } = require('./fixtures/mockSupabase')
 
-test('Fluxo Inicial: O ecossistema Híbrido (Python + Vanilla JS) carrega sem erros críticos', async ({ page }) => {
-    // Impede que erros severos no console do navegador passem despercebidos (registrado ANTES do goto)
-    const errors = []
-    page.on('pageerror', (error) => errors.push(error.message))
+test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase', () => {
+    test('1. Boot limpo & integridade: GET /health 200, zero pageerrors, zero console.error e zero 404/500 locais', async ({
+        page,
+        request,
+    }) => {
+        const healthRes = await request.get('/health')
+        expect(healthRes.status()).toBe(200)
+        const healthBody = await healthRes.json()
+        expect(healthBody.status).toBe('ok')
 
-    // Acessa a raiz local servida pelo server.py
-    await page.goto('/')
+        const pageErrors = []
+        const consoleErrors = []
+        const failedLocalResponses = []
 
-    // Validação dura: A página não pode estar em branco e o DOM precisa estar responsivo
-    await expect(page.locator('body')).toBeVisible()
+        page.on('pageerror', (err) => pageErrors.push(err.message))
+        page.on('console', (msg) => {
+            if (msg.type() === 'error') consoleErrors.push(msg.text())
+        })
+        page.on('response', (res) => {
+            if (res.url().startsWith('http://localhost:5500/') && res.status() >= 400) {
+                failedLocalResponses.push(`${res.status()} ${res.url()}`)
+            }
+        })
 
-    // Força espera do carregamento completo de rede
-    await page.waitForLoadState('networkidle')
+        const { tracker } = await setupMockSupabase(page)
+        await page.goto('/')
 
-    expect(errors.length).toBe(0)
+        await expect(page.locator('#globalLoader')).toHaveClass(/hidden/, { timeout: 15000 })
+        await expect(page.locator('#appContainer')).toBeVisible()
+        await expect(page.locator('.game-card')).toHaveCount(3) // Jogando, À venda, Platinado (Desejado fica na aba Desejados)
+
+        expect(pageErrors).toEqual([])
+        expect(consoleErrors).toEqual([])
+        expect(failedLocalResponses).toEqual([])
+        // Prova de isolamento: todo request ao host Supabase passou pelo page.route
+        expect(tracker.supabaseRequests.length).toBeGreaterThan(0)
+        expect(tracker.interceptedRequests.length).toBe(tracker.supabaseRequests.length)
+    })
+
+    test('2. Coleção & Preço-Alvo: editar preço-alvo em Desejados envia PATCH price_paid e atualiza UI', async ({
+        page,
+    }) => {
+        const pageErrors = []
+        page.on('pageerror', (err) => pageErrors.push(err.message))
+
+        const { tracker } = await setupMockSupabase(page)
+        await page.goto('/')
+        await expect(page.locator('#globalLoader')).toHaveClass(/hidden/, { timeout: 15000 })
+        await expect(page.locator('#appContainer')).toBeVisible()
+
+        // Ir para aba Desejados
+        await page.click('button.tab-btn[data-tab="wishlist"]')
+        const metroidCard = page.locator('.game-card', { hasText: 'Metroid Prime 4: Beyond' })
+        await expect(metroidCard).toBeVisible()
+
+        // Abrir detalhes e clicar no preço-alvo editável
+        await metroidCard.click()
+        await expect(page.locator('#gameDetailModal')).not.toHaveClass(/hidden/)
+        await expect(page.locator('#btnEditTargetPrice')).toBeVisible()
+        await page.click('#btnEditTargetPrice')
+
+        // Preencher novo preço-alvo no modal nativo
+        await expect(page.locator('#targetPricePromptModal')).not.toHaveClass(/hidden/)
+        await page.fill('#targetPriceInput', '199,50')
+        await page.click('#btnTargetPriceSave')
+
+        await expect(page.locator('#targetPricePromptModal')).toHaveClass(/hidden/)
+        await expect(page.locator('#detailPrice')).toContainText('199,50')
+
+        // Confirma mutação PATCH em /rest/v1/games com { price_paid: 199.5 }
+        const patchMutation = tracker.mutations.find((m) => m.method === 'PATCH' && m.table === 'games')
+        expect(patchMutation).toBeDefined()
+        expect(patchMutation.body).toEqual({ price_paid: 199.5 })
+        expect(pageErrors).toEqual([])
+        expect(tracker.interceptedRequests.length).toBe(tracker.supabaseRequests.length)
+    })
+
+    test('3. Gráficos Analytics (4 modos): alterna platform -> status -> dna -> cost sem ReferenceError e filtra por status', async ({
+        page,
+    }) => {
+        const pageErrors = []
+        page.on('pageerror', (err) => pageErrors.push(err.message))
+
+        const { tracker } = await setupMockSupabase(page)
+        await page.goto('/')
+        await expect(page.locator('#globalLoader')).toHaveClass(/hidden/, { timeout: 15000 })
+        await expect(page.locator('#appContainer')).toBeVisible()
+        await expect(page.locator('.game-card')).toHaveCount(3)
+
+        // Modo STATUS (coleção contém 'À venda', que antes disparava ReferenceError no modo status)
+        await page.click('button.chart-tab:has-text("STATUS")')
+        const statusChartState = await page.evaluate(() => {
+            const canvas = document.getElementById('collectionChart')
+            const chart = window.Chart?.getChart(canvas)
+            return chart
+                ? {
+                      type: chart.config.type,
+                      labels: chart.data.labels,
+                      data: chart.data.datasets[0].data,
+                  }
+                : null
+        })
+
+        expect(statusChartState).not.toBeNull()
+        expect(statusChartState.type).toBe('polarArea')
+        expect(statusChartState.labels).toEqual(expect.arrayContaining(['À venda', 'Jogando', 'Platinado']))
+        expect(statusChartState.data.reduce((a, b) => a + b, 0)).toBe(3)
+
+        // Simula clique na fatia 'À venda' do gráfico de status e confirma filtragem por g.status
+        await page.evaluate(() => {
+            const canvas = document.getElementById('collectionChart')
+            const chart = window.Chart.getChart(canvas)
+            const idx = chart.data.labels.indexOf('À venda')
+            chart.options.onClick({}, [{ index: idx }])
+        })
+
+        await expect(page.locator('#chartFilterBadge')).not.toHaveClass(/hidden/)
+        await expect(page.locator('#filterName')).toHaveText('À venda')
+        await expect(page.locator('.game-card')).toHaveCount(1)
+        await expect(page.locator('.game-card')).toContainText('Super Mario Odyssey')
+
+        // Limpa filtro e alterna pelos demais modos (DNA e GASTOS)
+        await page.click('#chartFilterBadge')
+        await expect(page.locator('.game-card')).toHaveCount(3)
+
+        await page.click('button.chart-tab:has-text("DNA")')
+        const dnaType = await page.evaluate(() => window.Chart?.getChart(document.getElementById('collectionChart'))?.config.type)
+        expect(dnaType).toBe('radar')
+
+        await page.click('button.chart-tab:has-text("GASTOS")')
+        const costType = await page.evaluate(() => window.Chart?.getChart(document.getElementById('collectionChart'))?.config.type)
+        expect(costType).toBe('bar')
+
+        // Também valida STATUS na aba Desejados (100% status 'Desejado')
+        await page.click('button.tab-btn[data-tab="wishlist"]')
+        await page.click('button.chart-tab:has-text("STATUS")')
+        const wishlistStatusLabels = await page.evaluate(
+            () => window.Chart?.getChart(document.getElementById('collectionChart'))?.data.labels || []
+        )
+        expect(wishlistStatusLabels).toEqual(['Desejado'])
+
+        expect(pageErrors).toEqual([])
+        expect(tracker.interceptedRequests.length).toBe(tracker.supabaseRequests.length)
+    })
+
+    test('4. Rede Social & Notificações (Desktop + Mobile): seguidores, seguir no modal, feed + curtida e painel notificações UUID', async ({
+        page,
+    }) => {
+        const pageErrors = []
+        page.on('pageerror', (err) => pageErrors.push(err.message))
+
+        const { tracker } = await setupMockSupabase(page)
+        await page.goto('/')
+        await expect(page.locator('#globalLoader')).toHaveClass(/hidden/, { timeout: 15000 })
+        await expect(page.locator('#appContainer')).toBeVisible()
+
+        // 4a. Contadores não-zerados no header (2 seguidores, 1 seguindo)
+        const followersBox = page.locator('#headerActions div[title="Seguidores"]')
+        const followingBox = page.locator('#headerActions div[title="Seguindo"]')
+        await expect(followersBox.locator('strong')).toHaveText('2')
+        await expect(followingBox.locator('strong')).toHaveText('1')
+
+        // 4b. Abrir #networkModal de seguidores e seguir bob_retro -> contador Seguindo sobe de 1 para 2
+        await followersBox.click()
+        await expect(page.locator('#networkModal')).not.toHaveClass(/hidden/)
+        await expect(page.locator('#networkList')).toContainText('@alice_gamer')
+        await expect(page.locator('#networkList')).toContainText('@bob_retro')
+
+        const bobFollowBtn = page.locator('#networkList button', { hasText: /^Seguir$/ })
+        await expect(bobFollowBtn).toBeVisible()
+        await bobFollowBtn.click()
+        await expect(followingBox.locator('strong')).toHaveText('2')
+        await page.click('#networkModal .close-btn')
+
+        // 4c. Aba Feed renderizada + curtida funcionando
+        await page.click('button.tab-btn[data-tab="feed"]')
+        const feedCard = page.locator('.feed-card', { hasText: 'Hollow Knight' })
+        await expect(feedCard).toBeVisible()
+        const likeBtn = feedCard.locator('.btn-like')
+        await expect(likeBtn.locator('span')).toHaveText('1')
+        await likeBtn.click()
+        await expect(likeBtn.locator('span')).toHaveText('2')
+
+        // 4d. Notificações no Desktop: abrir painel e validar clique em LIKE com ID UUID sem SyntaxError
+        await page.click('button[data-notif-trigger="true"]')
+        await expect(page.locator('#notifPanel')).not.toHaveClass(/hidden/)
+        const likeNotif = page.locator('#notifPanel .notif-item[data-action-type="LIKE"]')
+        await expect(likeNotif).toBeVisible()
+        await expect(likeNotif).toHaveAttribute('data-actor-nickname', 'bob_retro')
+        await likeNotif.click()
+        await expect(page.locator('#notifPanel')).toHaveClass(/hidden/)
+
+        // 4e. Notificações no Mobile (viewport < 768px): painel não pode fechar em 0ms ao clicar no item do menu mobile
+        await page.setViewportSize({ width: 390, height: 844 })
+        await page.goto('/')
+        await expect(page.locator('#globalLoader')).toHaveClass(/hidden/, { timeout: 15000 })
+        await expect(page.locator('#appContainer')).toBeVisible()
+
+        await page.click('#authActions button:has(.fa-bars)')
+        await expect(page.locator('#mobileMenu')).not.toHaveClass(/hidden/)
+        await page.click('#mobileMenu [data-notif-trigger="true"]')
+        await expect(page.locator('#notifPanel')).not.toHaveClass(/hidden/)
+
+        // Validar que clicar na notificação FOLLOW (UUID) navega para ?u=alice_gamer (sem SyntaxError nem ?u= vazio)
+        const followNotif = page.locator('#notifPanel .notif-item[data-action-type="FOLLOW"]')
+        await expect(followNotif).toBeVisible()
+        await Promise.all([
+            page.waitForURL((url) => url.searchParams.get('u') === 'alice_gamer'),
+            followNotif.click(),
+        ])
+
+        expect(pageErrors).toEqual([])
+        expect(tracker.interceptedRequests.length).toBe(tracker.supabaseRequests.length)
+    })
+
+    test('5. Sugestões (Recommender): exibe badge de plataforma nos cards, chips no modal e salva na Wishlist com plataforma alvo', async ({
+        page,
+    }) => {
+        const pageErrors = []
+        page.on('pageerror', (err) => pageErrors.push(err.message))
+
+        const { tracker } = await setupMockSupabase(page)
+        await page.goto('/')
+        await expect(page.locator('#globalLoader')).toHaveClass(/hidden/, { timeout: 15000 })
+        await expect(page.locator('#appContainer')).toBeVisible()
+
+        // Ir para aba Desejados onde o Recommender é renderizado
+        await page.click('button.tab-btn[data-tab="wishlist"]')
+        const silksongCard = page.locator('#carousel-top .rec-card', { hasText: 'Hollow Knight: Silksong' }).first()
+        await expect(silksongCard).toBeVisible()
+
+        // Badge de plataforma no card (coleção tem maioria Nintendo Switch + jogo tem 3 plataformas -> 'Nintendo Switch +2')
+        const badge = silksongCard.locator('.rec-platform-badge')
+        await expect(badge).toBeVisible()
+        await expect(badge).toContainText('Nintendo Switch +2')
+        await expect(badge).toHaveAttribute('title', 'Nintendo Switch, PC, PlayStation 5')
+
+        // Abrir modal de detalhes (#recRadarModal) e confirmar chips de plataformas
+        await silksongCard.click()
+        await expect(page.locator('#recRadarModal')).not.toHaveClass(/hidden/)
+        await expect(page.locator('#recRadarMeta .rec-modal-platform-chip.is-target')).toHaveText('Nintendo Switch')
+        await expect(page.locator('#recRadarMeta .rec-modal-platform-chip')).toHaveCount(3)
+
+        // Fechar modal e clicar em '+ Desejo' no card para enviar POST /rest/v1/games com a plataforma correta
+        await page.keyboard.press('Escape')
+        await expect(page.locator('#recRadarModal')).toHaveClass(/hidden/)
+
+        await silksongCard.locator('button', { hasText: 'Desejo' }).click()
+        await expect.poll(() => tracker.mutations.some((m) => m.method === 'POST' && m.table === 'games')).toBe(true)
+
+        const postMutation = tracker.mutations.find((m) => m.method === 'POST' && m.table === 'games')
+        expect(postMutation.body[0].title).toBe('Hollow Knight: Silksong')
+        expect(postMutation.body[0].platform).toBe('Nintendo Switch')
+        expect(postMutation.body[0].status).toBe('Desejado')
+
+        expect(pageErrors).toEqual([])
+        expect(tracker.interceptedRequests.length).toBe(tracker.supabaseRequests.length)
+    })
 })

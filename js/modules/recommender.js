@@ -7,6 +7,7 @@
  */
 
 import { postProxyJson } from '../services/proxy.js'
+import { escapeHtml } from '../utils/sanitize.js'
 
 const CACHE_KEY = 'recommender_cache_v3'
 const IGNORED_KEY = 'recommender_ignored'
@@ -124,6 +125,42 @@ export function resolveTargetPlatformForRec(rec, allGames = []) {
     }
 
     return predominantPlatform || recPlatforms[0] || 'PC'
+}
+
+export function formatPlatformBadge(rec = {}) {
+    const rawTarget = String(rec?.targetPlatform || '').trim()
+    const rawList = Array.isArray(rec?.platforms)
+        ? rec.platforms
+              .map((p) => (typeof p === 'string' ? p : p?.platform?.name || ''))
+              .map((p) => String(p).trim())
+              .filter(Boolean)
+        : []
+
+    const deduped = []
+    const pushUnique = (plat) => {
+        if (plat && !deduped.includes(plat)) deduped.push(plat)
+    }
+
+    if (rawTarget) pushUnique(rawTarget)
+    rawList.forEach(pushUnique)
+
+    const targetPlatform = deduped[0] || 'Multiplataforma'
+    const platforms = deduped.length > 0 ? deduped : [targetPlatform]
+    const extraCount = Math.max(0, platforms.length - 1)
+    const label = extraCount > 0 ? `${targetPlatform} +${extraCount}` : targetPlatform
+    const tooltip = platforms.join(', ')
+
+    return {
+        targetPlatform,
+        platforms,
+        extraCount,
+        label,
+        tooltip,
+        safeTargetPlatform: escapeHtml(targetPlatform),
+        safeLabel: escapeHtml(label),
+        safeTooltip: escapeHtml(tooltip),
+        safePlatforms: platforms.map((p) => escapeHtml(p)),
+    }
 }
 
 export function getIgnoredGames() {

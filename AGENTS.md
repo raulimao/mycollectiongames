@@ -21,10 +21,11 @@ O **MyCollection (GameVault — Cyberpunk Edition)** é uma aplicação Web Full
     - `POST /proxy/youtube` (extração de até 15 `videoId`s para trailers e Game TV)
 - **Frontend (Vanilla ES Modules + HTML5/CSS3):**
   - `index.html`, `css/` (`style.css`, `components.css`, `mobile.css`, `animations.css`).
-  - Estado reativo em Observer Pattern (`js/modules/store.js`), UI (`js/modules/ui.js`), controle principal (`js/main.js`), **Game TV** (`js/modules/tv.js`), **Recommender DNA Multiplataforma** (`js/modules/recommender.js`), mobile (`js/modules/mobile.js`), diagnóstico (`js/modules/diagnostics.js`), utilitários puros (`js/utils/priceTarget.js`, `js/utils/sanitize.js`) e serviços consolidados (`js/services/proxy.js`, `api.js`, `hltbService.js`, `supabase.js`).
+  - Estado reativo em Observer Pattern (`js/modules/store.js`), UI (`js/modules/ui.js`), controle principal (`js/main.js`), **Game TV** (`js/modules/tv.js`), **Recommender DNA Multiplataforma** (`js/modules/recommender.js`), mobile (`js/modules/mobile.js`), diagnóstico (`js/modules/diagnostics.js`), utilitários puros (`js/utils/priceTarget.js`, `js/utils/sanitize.js`, `js/utils/chartHelpers.js`) e serviços consolidados (`js/services/proxy.js`, `api.js`, `hltbService.js`, `supabase.js`).
   - Bibliotecas de terceiros carregadas via CDN em `index.html`: `@supabase/supabase-js@2`, `Chart.js`, `WinBox`, `SheetJS (xlsx)` e `FontAwesome`.
 - **Banco de Dados & Auth (Supabase):**
   - Autenticação via Google OAuth e persistência nas tabelas/views: `games`, `profiles`, `social_feed`, `social_likes`, `social_follows`, `notifications`, `profile_stats`.
+  - **RLS Social obrigatório:** `social_follows`, `social_feed` e `social_likes` operam com RLS ativo e exigem policies `SELECT` (`true`) + `INSERT`/`DELETE` restritas ao dono (`auth.uid()`), pois a view `profile_stats` executa com `security_invoker=true` (sem policy `SELECT`, o PostgREST retorna silenciosamente `HTTP 200 []` e zera `followers_count` / `following_count`).
 - **Plataformas suportadas (sincronizadas entre `index.html`, `js/main.js` e `js/modules/ui.js`):**
   - `PC`, `PlayStation 5`, `PlayStation 4`, `PlayStation 3`, `Xbox Series X/S`, `Xbox Series X`, `Xbox One`, `Xbox 360`, `Nintendo Switch`, `Nintendo Switch 2`, `Steam Deck`, `Mobile`, `Outros`.
 
@@ -44,7 +45,13 @@ O **MyCollection (GameVault — Cyberpunk Edition)** é uma aplicação Web Full
    - **Zero segredos hardcoded no frontend:** `RAWG_API_KEY` não existe no bundle JS (`js/config.js` lê opcionalmente `localStorage.rawg_api_key`); o caminho primário é o Smart Proxy (`server.py` + `.env`).
    - **Cliente proxy consolidado (`js/services/proxy.js`):** chamadas a `/proxy/*` (`api.js`, `hltbService.js`, `tv.js`, `ui.js`, `recommender.js`) centralizadas em `postProxy` / `postProxyJson` com timeout e fallback automático.
    - **Prontidão de Deploy & CI:** `Dockerfile` endurecido (usuário não-root `appuser`, cópia explícita apenas de runtime, `HEALTHCHECK` dinâmico em `/health`, `.dockerignore` estrito) e pipeline GitHub Actions em `.github/workflows/ci.yml` (`backend`: Ruff + Pytest; `frontend`: ESLint + Jest).
-   - **Estado de cruzeiro de qualidade:** **49 testes Python (Pytest)** + **23 testes JS (Jest)**, **Ruff `0` erros** e **ESLint `0` erros / `0` warnings** em `.\check.ps1`.
+4. **Restauração Social, Gráfico `STATUS`, Badge de Console & Suíte E2E Real (Fase 5 Concluída):**
+   - **Consultas Sociais (`.select('*')` obrigatório):** leituras nas views/tabelas sociais (`profile_stats`, `profiles`, `social_feed` com `'*, social_likes (count)'` e `notifications` com `'*, actor:profiles!actor_id(nickname)'`) devem usar `.select('*')` para evitar HTTP 400 PostgREST por divergência de colunas e sempre registrar erros com `console.error` (nunca silenciar falhas).
+   - **Notificações seguras (Desktop & Mobile):** itens renderizados com `data-notif-id` / `data-action-type` / `data-actor-nickname` + `addEventListener` (suporte seguro a IDs UUID e proteção anti-XSS) e `data-notif-trigger` + `stopPropagation()` para evitar fechamento instantâneo em viewports mobile.
+   - **Gráficos Analytics (`js/utils/chartHelpers.js`):** paleta completa para todos os status reais (`Coleção`, `Jogando`, `Zerado`, `Jogo Zerado`, `Platinado`, `Backlog`, `Desejado`, `À venda`, `Vendido`, `Abandonado`, `Emprestado`) com fallback seguro em `DISTINCT_COLORS`, filtro por fatia separado entre `activePlatform` e `activeStatus`, e remoção definitiva da global fantasma de cores e do badge PRO residual.
+   - **Recommender com Badge de Plataforma/Console (`formatPlatformBadge`):** cards (`.rec-platform-badge`) exibem o console alvo com sufixo `+{N}` e tooltip sanitizado; modal `#recRadarModal` exibe chips de todas as plataformas compatíveis destacando o alvo.
+   - **Suíte Playwright E2E com Isolamento Total (`tests/e2e/fixtures/mockSupabase.js` + `tests/e2e/app.spec.js`):** 5 fluxos reais ponta a ponta (Boot/Health, Coleção & Preço-Alvo, 4 modos de Analytics Chart, Rede Social & Notificações Desktop/Mobile, e Recommender + Wishlist) com interceptação 100% em memória de `https://hyeeclvizibfzeemiqle.supabase.co/**` e `wss://hyeeclvizibfzeemiqle.supabase.co/**` (zero leitura/escrita no Supabase de produção) + trava HTTP 400 contra regressão de `profile_stats.games_count`.
+   - **Estado de cruzeiro de qualidade:** **49 testes Python (Pytest)** + **38 testes JS (Jest)** + **5 fluxos E2E reais (Playwright)**, **Ruff `0` erros** e **ESLint `0` erros / `0` warnings** em `.\check.ps1 -E2E`.
 
 ---
 

@@ -234,14 +234,16 @@ window.openNotifications = () => {
 window.handleNotificationClick = async (notifId, type, actorNick) => {
     await SocialService.markNotificationRead(notifId)
     const { notifications } = appStore.get()
-    const newNotifs = notifications.map((n) => (n.id === notifId ? { ...n, read: true } : n))
+    const newNotifs = notifications.map((n) => (String(n.id) === String(notifId) ? { ...n, read: true } : n))
+    const safeNick = String(actorNick || '').trim()
 
-    if (type === 'FOLLOW') {
-        window.location.href = `?u=${actorNick}`
+    if (type === 'FOLLOW' && safeNick) {
+        window.location.href = `?u=${encodeURIComponent(safeNick)}`
     } else if (type === 'LIKE') {
         appStore.setState({ notifications: newNotifs, isNotificationsOpen: false })
-        document.querySelector('button[data-tab="feed"]').click()
-        showToast(`Atividade curtida por ${actorNick}`, 'info')
+        const feedBtn = document.querySelector('button[data-tab="feed"]')
+        if (feedBtn) feedBtn.click()
+        showToast(safeNick ? `Atividade curtida por @${safeNick}` : 'Atividade curtida!', 'info')
     } else {
         appStore.setState({ notifications: newNotifs })
     }
@@ -296,6 +298,7 @@ window.handleListFollow = async (targetId, btn) => {
             btn.style.borderColor = 'var(--primary)'
             btn.style.color = 'var(--primary)'
         }
+        await loadData(user.id, true)
     } catch {
         showToast('Erro.', 'error')
         btn.innerText = originalText
@@ -525,9 +528,10 @@ const setupGlobalEvents = () => {
     document.addEventListener('click', (e) => {
         const { isNotificationsOpen } = appStore.get()
         const panel = document.getElementById('notifPanel')
-        const btn = document.querySelector('button[title="Notificações"]')
+        const triggers = Array.from(document.querySelectorAll('[data-notif-trigger], button[title="Notificações"]'))
+        const clickedTrigger = triggers.some((el) => el.contains(e.target))
 
-        if (isNotificationsOpen && panel && !panel.contains(e.target) && (!btn || !btn.contains(e.target))) {
+        if (isNotificationsOpen && panel && !panel.contains(e.target) && !clickedTrigger) {
             appStore.setState({ isNotificationsOpen: false })
         }
     })
@@ -587,7 +591,8 @@ const setupGlobalEvents = () => {
                     } else {
                         appStore.setState({ filter: 'feed', feedData: feed })
                     }
-                } catch {
+                } catch (err) {
+                    console.error('Erro ao carregar feed:', err)
                     showToast('Erro no feed.', 'error')
                 }
             } else {
@@ -1589,7 +1594,7 @@ const loadCompareFriends = async (userId) => {
 }
 
 window.startComparison = async (friendId, friendNickname) => {
-    const { user, profile, allGamesStats } = appStore.get()
+    const { user, userProfile, allGamesStats } = appStore.get()
     if (!user) return
 
     // Use allGamesStats instead of games to get the FULL collection
@@ -1627,7 +1632,7 @@ window.startComparison = async (friendId, friendNickname) => {
         compareData.friendExclusive = friendExclusive
 
         // Update UI
-        document.getElementById('compareMyName').textContent = '@' + (profile?.nickname || 'você')
+        document.getElementById('compareMyName').textContent = '@' + (userProfile?.nickname || 'você')
         document.getElementById('compareMyCount').textContent = compareData.myGames.length
         document.getElementById('compareFriendName').textContent = '@' + friendNickname
         document.getElementById('compareFriendCount').textContent = compareData.friendGames.length
@@ -1818,12 +1823,12 @@ window.cleanupFeed = async function () {
         showToast(`✅ ${fixed} corrigidos, 🗑️ ${deleted} deletados`, 'success')
 
         // Reload feed if on feed view
-        const { currentView } = appStore.get()
-        if (currentView === 'feed') {
+        const { filter } = appStore.get()
+        if (filter === 'feed') {
             const feedData = await SocialService.getGlobalFeed()
             const userLikes = await SocialService.getUserLikes(user.id)
             appStore.setState({ feedData, userLikes })
-            renderApp()
+            renderApp(appStore.get())
         }
     } catch (error) {
         console.error('Cleanup feed error:', error)

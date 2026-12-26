@@ -45,6 +45,7 @@ class Store {
             filter: 'collection',
             searchTerm: '',
             activePlatform: null,
+            activeStatus: null,
             chartMode: 'platform',
             isSharedMode: false,
             sharedProfileName: ''

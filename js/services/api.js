@@ -248,8 +248,9 @@ const GameService = {
     translateText, // Exportado para tradução assíncrona
     async getMyProfile(userId) {
         if (!userId) return null
-        const { data } = await supabase.from('profiles').select('id, nickname, avatar_url, created_at').eq('id', userId).maybeSingle()
-        return data
+        const { data, error } = await supabase.from('profiles').select('*').eq('id', userId).maybeSingle()
+        if (error) console.error('Erro ao buscar perfil:', error)
+        return data || null
     },
 
     async createProfile(nickname) {
@@ -444,30 +445,47 @@ const SocialService = {
     async getGlobalFeed() {
         const { data, error } = await supabase
             .from('social_feed')
-            .select('id, user_id, user_nickname, action_type, game_title, game_image, platform, created_at, social_likes (count)')
+            .select('*, social_likes (count)')
             .order('created_at', { ascending: false })
             .limit(50)
         if (error) throw error
-        return data.map(post => ({ ...post, likes_count: post.social_likes[0]?.count || 0 }))
+        return (data || []).map(post => ({ ...post, likes_count: post.social_likes?.[0]?.count || 0 }))
     },
 
 
     async getUserLikes(userId) {
-        const { data } = await supabase.from('social_likes').select('feed_id').eq('user_id', userId)
+        const { data, error } = await supabase.from('social_likes').select('feed_id').eq('user_id', userId)
+        if (error) {
+            console.error('Erro ao buscar curtidas do usuário:', error)
+            return []
+        }
         return data ? data.map(l => l.feed_id) : []
     },
 
     async toggleLike(feedId, userId) {
-        const { data } = await supabase.from('social_likes').select('id').eq('user_id', userId).eq('feed_id', feedId).maybeSingle()
+        const { data, error: checkError } = await supabase.from('social_likes').select('id').eq('user_id', userId).eq('feed_id', feedId).maybeSingle()
+        if (checkError) {
+            console.error('Erro ao verificar curtida existente:', checkError)
+            throw checkError
+        }
         if (data) {
-            await supabase.from('social_likes').delete().eq('id', data.id)
+            const { error: delError } = await supabase.from('social_likes').delete().eq('id', data.id)
+            if (delError) {
+                console.error('Erro ao remover curtida:', delError)
+                throw delError
+            }
             return 'removed'
         } else {
             const { error } = await supabase.from('social_likes').insert([{ user_id: userId, feed_id: feedId }])
-            if (error) throw error
-            const { data: feedItem } = await supabase.from('social_feed').select('user_id').eq('id', feedId).maybeSingle()
+            if (error) {
+                console.error('Erro ao registrar curtida:', error)
+                throw error
+            }
+            const { data: feedItem, error: feedError } = await supabase.from('social_feed').select('user_id').eq('id', feedId).maybeSingle()
+            if (feedError) console.error('Erro ao consultar autor do post curtido:', feedError)
             if (feedItem && feedItem.user_id !== userId) {
-                await supabase.from('notifications').insert({ user_id: feedItem.user_id, actor_id: userId, action_type: 'LIKE', related_id: feedId })
+                const { error: notifError } = await supabase.from('notifications').insert({ user_id: feedItem.user_id, actor_id: userId, action_type: 'LIKE', related_id: feedId })
+                if (notifError) console.error('Erro ao criar notificação de curtida:', notifError)
             }
             return 'added'
         }
@@ -475,42 +493,71 @@ const SocialService = {
 
     async toggleFollow(currentUserId, targetUserId) {
         if (currentUserId === targetUserId) throw new Error('Ação inválida.')
-        const { data } = await supabase.from('social_follows').select('follower_id').eq('follower_id', currentUserId).eq('following_id', targetUserId).maybeSingle()
+        const { data, error: checkError } = await supabase.from('social_follows').select('follower_id').eq('follower_id', currentUserId).eq('following_id', targetUserId).maybeSingle()
+        if (checkError) {
+            console.error('Erro ao verificar vínculo de seguimento:', checkError)
+            throw checkError
+        }
         if (data) {
-            await supabase.from('social_follows').delete().eq('follower_id', currentUserId).eq('following_id', targetUserId)
+            const { error: delError } = await supabase.from('social_follows').delete().eq('follower_id', currentUserId).eq('following_id', targetUserId)
+            if (delError) {
+                console.error('Erro ao deixar de seguir usuário:', delError)
+                throw delError
+            }
             return false
         } else {
             const { error } = await supabase.from('social_follows').insert([{ follower_id: currentUserId, following_id: targetUserId }])
-            if (error) throw error
-            await supabase.from('notifications').insert({ user_id: targetUserId, actor_id: currentUserId, action_type: 'FOLLOW' })
+            if (error) {
+                console.error('Erro ao seguir usuário:', error)
+                throw error
+            }
+            const { error: notifError } = await supabase.from('notifications').insert({ user_id: targetUserId, actor_id: currentUserId, action_type: 'FOLLOW' })
+            if (notifError) console.error('Erro ao criar notificação de seguidor:', notifError)
             return true
         }
     },
 
     async checkIsFollowing(currentUserId, targetUserId) {
         if (!currentUserId || !targetUserId) return false
-        const { data } = await supabase.from('social_follows').select('follower_id').eq('follower_id', currentUserId).eq('following_id', targetUserId).maybeSingle()
+        const { data, error } = await supabase.from('social_follows').select('follower_id').eq('follower_id', currentUserId).eq('following_id', targetUserId).maybeSingle()
+        if (error) {
+            console.error('Erro ao checar se segue usuário:', error)
+            return false
+        }
         return !!data
     },
 
     async getUserFollowingIds(userId) {
         if (!userId) return []
-        const { data } = await supabase.from('social_follows').select('following_id').eq('follower_id', userId)
+        const { data, error } = await supabase.from('social_follows').select('following_id').eq('follower_id', userId)
+        if (error) {
+            console.error('Erro ao buscar IDs seguidos pelo usuário:', error)
+            return []
+        }
         return data ? data.map(r => r.following_id) : []
     },
 
     async getNetwork(userId, type) {
         const column = type === 'followers' ? 'following_id' : 'follower_id'
         const targetColumn = type === 'followers' ? 'follower_id' : 'following_id'
-        const { data: relations } = await supabase.from('social_follows').select(targetColumn).eq(column, userId)
+        const { data: relations, error: relError } = await supabase.from('social_follows').select(targetColumn).eq(column, userId)
+        if (relError) {
+            console.error('Erro ao buscar rede social:', relError)
+            return []
+        }
         if (!relations || relations.length === 0) return []
         const ids = relations.map(r => r[targetColumn])
-        const { data: profiles } = await supabase.from('profiles').select('id, nickname, avatar_url').in('id', ids)
+        const { data: profiles, error: profError } = await supabase.from('profiles').select('*').in('id', ids)
+        if (profError) {
+            console.error('Erro ao buscar perfis da rede:', profError)
+            return []
+        }
         return profiles || []
     },
 
     async getProfileStats(userId) {
-        const { data, error } = await supabase.from('profile_stats').select('followers_count, following_count, games_count').eq('user_id', userId).maybeSingle()
+        const { data, error } = await supabase.from('profile_stats').select('*').eq('user_id', userId).maybeSingle()
+        if (error) console.error('Erro ao buscar estatísticas do perfil:', error)
         if (error || !data) return { followers_count: 0, following_count: 0, games_count: 0 }
         return data
     },
@@ -518,7 +565,7 @@ const SocialService = {
     async getNotifications(userId) {
         const { data, error } = await supabase
             .from('notifications')
-            .select('id, user_id, actor_id, action_type, related_id, read, created_at, actor:profiles!actor_id(nickname)')
+            .select('*, actor:profiles!actor_id(nickname)')
             .eq('user_id', userId)
             .order('created_at', { ascending: false })
             .limit(20)
@@ -527,20 +574,30 @@ const SocialService = {
     },
 
     async markNotificationRead(notifId) {
-        await supabase.from('notifications').update({ read: true }).eq('id', notifId)
+        const { error } = await supabase.from('notifications').update({ read: true }).eq('id', notifId)
+        if (error) console.error('Erro ao marcar notificação como lida:', error)
     },
 
     async markAllNotificationsRead(userId) {
-        await supabase.from('notifications').update({ read: true }).eq('user_id', userId).eq('read', false)
+        const { error } = await supabase.from('notifications').update({ read: true }).eq('user_id', userId).eq('read', false)
+        if (error) console.error('Erro ao marcar todas as notificações como lidas:', error)
     },
 
     async cleanupOrphanedFeed(userId) {
         // 1. Get all User's Games (Source of Truth)
-        const { data: games } = await supabase.from('games').select('title, platform').eq('user_id', userId)
+        const { data: games, error: gamesError } = await supabase.from('games').select('title, platform').eq('user_id', userId)
+        if (gamesError) {
+            console.error('Erro ao ler jogos para limpeza do feed:', gamesError)
+            throw gamesError
+        }
         const userGames = games || []
 
         // 2. Get all User's Feed Items
-        const { data: feedItems } = await supabase.from('social_feed').select('id, game_title, platform').eq('user_id', userId)
+        const { data: feedItems, error: feedError } = await supabase.from('social_feed').select('id, game_title, platform').eq('user_id', userId)
+        if (feedError) {
+            console.error('Erro ao ler itens do feed para limpeza:', feedError)
+            throw feedError
+        }
         const userFeed = feedItems || []
 
         // 3. Find Orphans (Feed items with no matching Game)

@@ -42,7 +42,6 @@ export default tseslint.config(
                 AbortController: 'readonly',
                 updateWalletUI: 'readonly',
                 showToast: 'readonly',
-                fallbackColors: 'readonly',
                 getComputedStyle: 'readonly',
                 URLSearchParams: 'readonly',
                 Event: 'readonly',

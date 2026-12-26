@@ -3,6 +3,8 @@ import { GameService, CacheService } from '../services/api.js'
 import { postProxy } from '../services/proxy.js'
 import { parseTargetPrice } from '../utils/priceTarget.js'
 import { escapeHtml, sanitizeUrl } from '../utils/sanitize.js'
+import { DISTINCT_COLORS, getStatusChartColors, applyChartSliceFilter } from '../utils/chartHelpers.js'
+import { formatPlatformBadge } from './recommender.js'
 // blockchain import removed
 
 // Cache DOM Helper
@@ -34,7 +36,7 @@ window.switchChart = (mode) => {
 }
 
 window.clearChartFilter = () => {
-    appStore.setState({ activePlatform: null })
+    appStore.setState({ activePlatform: null, activeStatus: null })
 }
 
 window.updateVideoContext = async (type, btn, videoUrl = null) => {
@@ -203,12 +205,12 @@ export const renderApp = (state) => {
         })
     }
 
-    // Chart Platform Filter (existing)
-    if (state.activePlatform) {
-        filteredGames = filteredGames.filter(g => g.platform === state.activePlatform)
+    // Chart Platform / Status Filter
+    if (state.activePlatform || state.activeStatus) {
+        filteredGames = applyChartSliceFilter(filteredGames, state)
         if (DOM.filterBadge) {
             DOM.filterBadge.classList.remove('hidden')
-            if (DOM.filterName) DOM.filterName.innerText = state.activePlatform
+            if (DOM.filterName) DOM.filterName.innerText = state.activePlatform || state.activeStatus
         }
     } else {
         if (DOM.filterBadge) DOM.filterBadge.classList.add('hidden')
@@ -502,11 +504,18 @@ const renderHeader = (state, DOM, currentUser, isShared) => {
                 notifList = state.notifications.map(n => {
                     const isUnread = !n.read
                     const bg = isUnread ? 'rgba(217, 70, 239, 0.05)' : 'transparent'
+                    const safeActorNick = escapeHtml(n.actor?.nickname || '')
+                    const safeDisplayActor = escapeHtml(n.actor?.nickname || 'Sistema')
                     return `
-                        <div onclick="window.handleNotificationClick(${n.id}, '${n.action_type}', '', null)" style="padding:12px; border-bottom:1px solid rgba(255,255,255,0.05); background:${bg}; cursor:pointer; display:flex; gap:10px;">
+                        <div class="notif-item"
+                             data-notif-id="${escapeHtml(n.id)}"
+                             data-action-type="${escapeHtml(n.action_type || '')}"
+                             data-actor-nickname="${safeActorNick}"
+                             data-related-id="${escapeHtml(n.related_id ?? '')}"
+                             style="padding:12px; border-bottom:1px solid rgba(255,255,255,0.05); background:${bg}; cursor:pointer; display:flex; gap:10px;">
                             <div style="width:5px; height:5px; background:${isUnread ? 'var(--primary)' : '#444'}; border-radius:50%; margin-top:5px"></div>
                             <div>
-                                <strong style="color:#fff; font-size:0.8rem">@${escapeHtml(n.actor?.nickname || 'Sistema')}</strong>
+                                <strong style="color:#fff; font-size:0.8rem">@${safeDisplayActor}</strong>
                                 <p style="margin:0; font-size:0.75rem; color:#aaa">${n.action_type === 'FOLLOW' ? 'novo seguidor!' : 'atividade recente.'}</p>
                             </div>
                         </div>
@@ -541,7 +550,7 @@ const renderHeader = (state, DOM, currentUser, isShared) => {
                             </div>
 
                             <!-- Notifications -->
-                            <div onclick="window.openNotifications(); document.getElementById('mobileMenu').classList.add('hidden')" style="padding:10px; border-radius:8px; cursor:pointer; color:#ccc; font-size:0.85rem; display:flex; align-items:center; gap:10px; transition:0.2s; position:relative" onmouseover="this.style.background='rgba(255,255,255,0.05)'" onmouseout="this.style.background='transparent'">
+                            <div data-notif-trigger="true" title="Notificações" onclick="event.stopPropagation(); window.openNotifications(); document.getElementById('mobileMenu').classList.add('hidden')" style="padding:10px; border-radius:8px; cursor:pointer; color:#ccc; font-size:0.85rem; display:flex; align-items:center; gap:10px; transition:0.2s; position:relative" onmouseover="this.style.background='rgba(255,255,255,0.05)'" onmouseout="this.style.background='transparent'">
                                 <i class="fa-solid fa-bell" style="width:16px; color:var(--warning)"></i> Notificações
                                 ${unreadCount > 0 ? `<span style="background:var(--danger); color:#fff; padding:1px 6px; border-radius:10px; font-size:0.6rem; font-weight:bold">${unreadCount}</span>` : ''}
                             </div>
@@ -579,7 +588,7 @@ const renderHeader = (state, DOM, currentUser, isShared) => {
 
                     <!-- Notifications -->
                     <div style="position:relative">
-                        <button onclick="event.stopPropagation(); window.openNotifications()" class="icon-btn" style="width:32px; height:32px; border-radius:8px; border:none; background:rgba(255,255,255,0.05); color:#ccc; cursor:pointer; transition:0.2s">
+                        <button data-notif-trigger="true" title="Notificações" onclick="event.stopPropagation(); window.openNotifications()" class="icon-btn" style="width:32px; height:32px; border-radius:8px; border:none; background:rgba(255,255,255,0.05); color:#ccc; cursor:pointer; transition:0.2s">
                             <i class="fa-solid fa-bell"></i>
                             ${notifBadge}
                         </button>
@@ -630,6 +639,21 @@ const renderHeader = (state, DOM, currentUser, isShared) => {
         if (btnLink) btnLink.onclick = () => {
             const url = `${window.location.origin}${window.location.pathname}?u=${encodeURIComponent(state.sharedProfileName || '')}`
             navigator.clipboard.writeText(url).then(() => showToast('Link do perfil copiado!', 'success'))
+        }
+
+        const notifPanel = document.getElementById('notifPanel')
+        if (notifPanel) {
+            notifPanel.querySelectorAll('.notif-item').forEach(item => {
+                item.addEventListener('click', (event) => {
+                    event.stopPropagation()
+                    window.handleNotificationClick(
+                        item.dataset.notifId,
+                        item.dataset.actionType,
+                        item.dataset.actorNickname || '',
+                        item.dataset.relatedId || null
+                    )
+                })
+            })
         }
     }
 }
@@ -723,18 +747,19 @@ const renderFeed = (feedItems, userLikes = []) => {
         const userDiv = document.createElement('div')
         userDiv.className = 'feed-user'
 
+        const rawFeedNick = String(item.user_nickname || 'Gamer')
         const avatar = document.createElement('img')
         avatar.className = 'feed-avatar'
-        avatar.src = `https://ui-avatars.com/api/?name=${item.user_nickname}&background=random`
+        avatar.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(rawFeedNick)}&background=random`
         avatar.style.cursor = 'pointer'
-        avatar.onclick = () => window.location.href = `?u=${item.user_nickname}`
+        avatar.onclick = () => window.location.href = `?u=${encodeURIComponent(rawFeedNick)}`
         avatar.title = 'Ver Perfil'
 
         const infoDiv = document.createElement('div')
         const nickSpan = document.createElement('span')
         nickSpan.className = 'feed-nick'
-        nickSpan.textContent = `@${item.user_nickname}`
-        nickSpan.onclick = () => window.location.href = `?u=${item.user_nickname}`
+        nickSpan.textContent = `@${rawFeedNick}`
+        nickSpan.onclick = () => window.location.href = `?u=${encodeURIComponent(rawFeedNick)}`
 
         const dateSpan = document.createElement('span')
         dateSpan.className = 'feed-date'
@@ -764,7 +789,8 @@ const renderFeed = (feedItems, userLikes = []) => {
 
         const feedImg = document.createElement('div')
         feedImg.className = 'feed-img'
-        feedImg.style.backgroundImage = `url('${item.game_image || ''}')`
+        const safeFeedImg = sanitizeUrl(item.game_image)
+        feedImg.style.backgroundImage = safeFeedImg ? `url('${safeFeedImg.replace(/'/g, '\\\'')}')` : 'none'
 
         const feedInfo = document.createElement('div')
         feedInfo.className = 'feed-info'
@@ -1435,7 +1461,7 @@ const generateOwnerKPI = (investLiq, taxa, recuperado, lucroReal) => {
     const lucroTitle = lucroReal >= 0 ? 'Lucro em Vendas' : 'Prejuízo em Vendas'
 
     return `
-    <div class="kpi-card"><div><span class="kpi-label">Investimento Líquido <span class="badge-pro">PRO</span></span><div class="kpi-value">${investLiq}</div></div><i class="fa-solid fa-wallet fa-2x" style="opacity:0.2; color:#FFD700"></i></div>
+    <div class="kpi-card"><div><span class="kpi-label">Investimento Líquido</span><div class="kpi-value">${investLiq}</div></div><i class="fa-solid fa-wallet fa-2x" style="opacity:0.2; color:#FFD700"></i></div>
     <div class="kpi-card"><div style="width: 100%"><span class="kpi-label">Taxa de Conclusão</span><div style="display:flex; justify-content:space-between; align-items:baseline"><span class="kpi-value" style="color:var(--primary)">${taxa}%</span></div><div class="progress-container"><div class="progress-bar" style="width: ${taxa}%"></div></div></div></div>
     <div class="kpi-card">
         <div>
@@ -1464,25 +1490,7 @@ const renderChart = (games, mode = 'platform', context = 'collection', allGames 
     }
 
     // SIMPLE & DISTINCT - Maximum visual separation between all platforms
-    // Each color chosen for maximum contrast with neighbors
-    const distinctColors = [
-        '#8b5cf6',  // Violet
-        '#00d4ff',  // Cyan  
-        '#10b981',  // Emerald
-        '#f97316',  // Orange
-        '#ec4899',  // Pink
-        '#facc15',  // Yellow
-        '#3b82f6',  // Blue
-        '#ef4444',  // Red
-        '#14b8a6',  // Teal
-        '#f472b6',  // Rose
-        '#84cc16',  // Lime
-        '#a855f7',  // Purple
-        '#06b6d4',  // Light Cyan
-        '#fb923c',  // Light Orange
-        '#22c55e',  // Green
-        '#f43f5e',  // Coral
-    ]
+    const distinctColors = DISTINCT_COLORS
 
     // Center text plugin
     const centerTextPlugin = {
@@ -1582,24 +1590,11 @@ const renderChart = (games, mode = 'platform', context = 'collection', allGames 
                 ...config,
                 cutout: '60%',
                 onClick: (evt, el) => {
-                    if (el.length > 0) appStore.setState({ activePlatform: labels[el[0].index], chartMode: 'platform' })
+                    if (el.length > 0) appStore.setState({ activePlatform: labels[el[0].index], activeStatus: null, chartMode: 'platform' })
                 }
             }
         })
     } else if (mode === 'status') {
-        // Semantic colors for game statuses
-        const statusColors = {
-            'Coleção': '#0ea5e9',        // Sky blue - Owned
-            'Backlog': '#8b5cf6',        // Purple - To Play
-            'Jogando': '#22d3ee',        // Cyan - Playing
-            'Jogo Zerado': '#10b981',    // Green - Completed
-            'Platinado': '#facc15',      // Gold - Platinum
-            'Wishlist': '#f97316',       // Orange - Want
-            'Abandonado': '#ef4444',     // Red - Abandoned
-            'Emprestado': '#ec4899',     // Pink - Lent
-            'Vendido': '#64748b',        // Gray - Sold
-        }
-
         const statuses = {}
         games.forEach(g => statuses[g.status] = (statuses[g.status] || 0) + 1)
 
@@ -1607,7 +1602,7 @@ const renderChart = (games, mode = 'platform', context = 'collection', allGames 
         const sortedStatuses = Object.entries(statuses).sort((a, b) => b[1] - a[1])
         const labels = sortedStatuses.map(([name]) => name)
         const data = sortedStatuses.map(([, count]) => count)
-        const chartColors = labels.map((name, i) => statusColors[name] || fallbackColors[i % fallbackColors.length])
+        const chartColors = getStatusChartColors(labels)
 
         if (chartInstance && currentChartMode === 'status') {
             chartInstance.data.labels = labels
@@ -1636,7 +1631,7 @@ const renderChart = (games, mode = 'platform', context = 'collection', allGames 
                 onClick: (evt, elements) => {
                     if (elements.length > 0) {
                         const index = elements[0].index
-                        appStore.setState({ activePlatform: labels[index], chartMode: 'status' })
+                        appStore.setState({ activeStatus: labels[index], activePlatform: null, chartMode: 'status' })
                     }
                 }
             }
@@ -1955,6 +1950,7 @@ export const renderRecommendations = async (allGames) => {
                 const ringStyle = `background: conic-gradient(${ringColor} ${rec.matchScore}%, #222 ${rec.matchScore}%);`
                 const safeShots = (rec.screenshots || []).map((s) => sanitizeUrl(s)).filter(Boolean)
                 const screenshotsObj = JSON.stringify(safeShots).replace(/"/g, '&quot;')
+                const platBadge = formatPlatformBadge(rec)
 
                 return `
                 <div class="rec-card" style="animation-delay: ${(i % 10) * 0.05}s" 
@@ -1969,6 +1965,10 @@ export const renderRecommendations = async (allGames) => {
                     
                     <div class="rec-image">
                         <img class="rec-img-tag" src="${safeImg}" loading="lazy" onerror="this.onerror=null; this.src='https://placehold.co/300x140/0f0f14/a78bfa?text=Sem+Capa';" style="width: 100%; height: 100%; object-fit: cover; position: absolute; top: 0; left: 0;" />
+                        <span class="rec-platform-badge" title="${platBadge.safeTooltip}">
+                            <i class="fa-solid fa-gamepad"></i>
+                            <span class="rec-platform-badge-text">${platBadge.safeLabel}</span>
+                        </span>
                         <div class="rec-score-ring" style="${ringStyle}">
                             <div class="rec-score-inner">${escapeHtml(rec.matchScore)}</div>
                         </div>
@@ -2238,14 +2238,25 @@ window.openRecModal = async (recId) => {
     document.getElementById('recRadarBg').style.backgroundImage = safeRecImage ? `url('${safeRecImage}')` : 'none'
     document.getElementById('recRadarCover').src = safeRecImage
     const safeGenresText = rec.genres ? escapeHtml(rec.genres.slice(0, 3).join(', ')) : 'Gênero Misto'
+    const modalPlatBadge = formatPlatformBadge(rec)
+    const modalPlatChips = modalPlatBadge.platforms
+        .map((plat, idx) => {
+            const isTarget = plat === modalPlatBadge.targetPlatform
+            return `<span class="rec-modal-platform-chip${isTarget ? ' is-target' : ''}">${modalPlatBadge.safePlatforms[idx]}</span>`
+        })
+        .join('')
     document.getElementById('recRadarMeta').innerHTML = `
-        <i class="fa-solid fa-star" style="color: #facc15;"></i> ${escapeHtml(rec.rating)} 
-        <span style="margin: 0 8px;">|</span> 
-        ${safeGenresText}
+        <div>
+            <i class="fa-solid fa-star" style="color: #facc15;"></i> ${escapeHtml(rec.rating)} 
+            <span style="margin: 0 8px;">|</span> 
+            ${safeGenresText}
+        </div>
+        <div class="rec-modal-platforms" aria-label="Plataformas compatíveis">${modalPlatChips}</div>
     `
 
     const addBtn = document.getElementById('recRadarAddBtn')
     addBtn.innerHTML = '<i class="fa-solid fa-heart"></i>'
+    addBtn.title = `Adicionar aos Desejados (${modalPlatBadge.targetPlatform})`
     addBtn.style.background = ''
     addBtn.style.color = ''
     addBtn.style.pointerEvents = 'auto'

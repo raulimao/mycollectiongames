@@ -1,0 +1,624 @@
+/**
+ * Fixture de isolamento 100% em memória para Playwright E2E.
+ * Intercepta todo o tráfego de https://hyeeclvizibfzeemiqle.supabase.co (HTTP + Realtime WS)
+ * garantindo ZERO leitura/escrita no banco Supabase de produção (protegendo o cacador-switch).
+ */
+
+const SUPABASE_HOST = 'hyeeclvizibfzeemiqle.supabase.co'
+const STORAGE_KEY = 'sb-hyeeclvizibfzeemiqle-auth-token'
+
+// JWT sintético com exp no ano 2100 (apenas para satisfazer parsing local do supabase-js v2)
+const MOCK_JWT =
+    'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.' +
+    'eyJzdWIiOiJ1c2VyLWUyZS0xIiwiZW1haWwiOiJlMmVAZ2FtZXZhdWx0LmxvY2FsIiwicm9sZSI6ImF1dGhlbnRpY2F0ZWQiLCJleHAiOjQxMDI0NDQ4MDB9.' +
+    'mock-e2e-signature'
+
+// PNG 1x1 transparente para evitar chamadas externas a capas/avatares
+const TINY_PNG = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+    'base64'
+)
+
+// Cache em memória dos bundles reais de cdn.jsdelivr.net (@supabase/supabase-js@2 e Chart.js)
+// Evita travamentos intermitentes de socket em múltiplos testes mantendo os SDKs 100% reais.
+const cdnMemoryCache = new Map()
+
+function createDefaultDb() {
+    const userId = 'user-e2e-1'
+    const friendAliceId = 'user-e2e-alice'
+    const friendBobId = 'user-e2e-bob'
+
+    return {
+        currentUser: {
+            id: userId,
+            aud: 'authenticated',
+            role: 'authenticated',
+            email: 'e2e@gamevault.local',
+            user_metadata: {
+                nickname: 'raul_e2e',
+                avatar_url: 'https://img.local/avatar-raul.png',
+            },
+        },
+        profiles: [
+            {
+                id: userId,
+                nickname: 'raul_e2e',
+                avatar_url: 'https://img.local/avatar-raul.png',
+            },
+            {
+                id: friendAliceId,
+                nickname: 'alice_gamer',
+                avatar_url: 'https://img.local/avatar-alice.png',
+            },
+            {
+                id: friendBobId,
+                nickname: 'bob_retro',
+                avatar_url: 'https://img.local/avatar-bob.png',
+            },
+        ],
+        games: [
+            {
+                id: 'game-e2e-1',
+                user_id: userId,
+                title: 'The Legend of Zelda: Tears of the Kingdom',
+                platform: 'Nintendo Switch',
+                status: 'Jogando',
+                price_paid: 299.9,
+                price_sold: 0,
+                metacritic: 96,
+                image_url: 'https://img.local/zelda.png',
+                tags: ['Genre:Action', 'Genre:Adventure', 'Sub:Open World', 'hltb:main:58h'],
+                created_at: '2026-01-10T12:00:00Z',
+            },
+            {
+                id: 'game-e2e-2',
+                user_id: userId,
+                title: 'Super Mario Odyssey',
+                platform: 'Nintendo Switch',
+                status: 'À venda',
+                price_paid: 250.0,
+                price_sold: 220.0,
+                metacritic: 97,
+                image_url: 'https://img.local/mario.png',
+                tags: ['Genre:Platformer', 'Genre:Adventure'],
+                created_at: '2026-01-11T12:00:00Z',
+            },
+            {
+                id: 'game-e2e-3',
+                user_id: userId,
+                title: 'Elden Ring',
+                platform: 'PlayStation 5',
+                status: 'Platinado',
+                price_paid: 249.9,
+                price_sold: 0,
+                metacritic: 96,
+                image_url: 'https://img.local/elden.png',
+                tags: ['Genre:RPG', 'Genre:Action', 'Sub:Souls-like', 'hltb:main:60h'],
+                created_at: '2026-01-12T12:00:00Z',
+            },
+            {
+                id: 'game-e2e-4',
+                user_id: userId,
+                title: 'Metroid Prime 4: Beyond',
+                platform: 'Nintendo Switch 2',
+                status: 'Desejado',
+                price_paid: 280.0,
+                price_sold: 0,
+                metacritic: 92,
+                image_url: 'https://img.local/metroid.png',
+                tags: ['Genre:Action', 'Genre:Adventure', 'Sub:Sci-fi'],
+                created_at: '2026-01-13T12:00:00Z',
+            },
+        ],
+        social_follows: [
+            // alice_gamer segue raul_e2e (seguidor), bob_retro também segue raul_e2e (seguidor)
+            { follower_id: friendAliceId, following_id: userId },
+            { follower_id: friendBobId, following_id: userId },
+            // raul_e2e segue alice_gamer (seguindo)
+            { follower_id: userId, following_id: friendAliceId },
+        ],
+        social_feed: [
+            {
+                id: 'feed-e2e-1',
+                user_id: friendAliceId,
+                user_nickname: 'alice_gamer',
+                action_type: 'PLATINUM',
+                game_title: 'Hollow Knight',
+                game_image: 'https://img.local/hollow.png',
+                platform: 'Nintendo Switch',
+                created_at: '2026-02-01T15:30:00Z',
+            },
+        ],
+        social_likes: [
+            { id: 'like-e2e-1', feed_id: 'feed-e2e-1', user_id: friendBobId },
+        ],
+        notifications: [
+            {
+                id: '550e8400-e29b-41d4-a716-446655440000',
+                user_id: userId,
+                actor_id: friendAliceId,
+                action_type: 'FOLLOW',
+                related_id: null,
+                read: false,
+                created_at: '2026-02-02T10:00:00Z',
+            },
+            {
+                id: '550e8400-e29b-41d4-a716-446655440001',
+                user_id: userId,
+                actor_id: friendBobId,
+                action_type: 'LIKE',
+                related_id: 'feed-e2e-1',
+                read: false,
+                created_at: '2026-02-02T11:00:00Z',
+            },
+        ],
+    }
+}
+
+function parseFilter(paramVal) {
+    if (!paramVal) return null
+    if (paramVal.startsWith('eq.')) return { op: 'eq', value: paramVal.slice(3) }
+    if (paramVal.startsWith('ilike.')) return { op: 'ilike', value: paramVal.slice(6).toLowerCase() }
+    if (paramVal.startsWith('in.(') && paramVal.endsWith(')')) {
+        const inner = paramVal.slice(4, -1)
+        const values = inner
+            .split(',')
+            .map((s) => s.trim().replace(/^"|"$/g, ''))
+            .filter(Boolean)
+        return { op: 'in', values }
+    }
+    return null
+}
+
+function applyQueryFilters(rows, searchParams) {
+    let result = [...rows]
+    for (const [key, rawVal] of searchParams.entries()) {
+        if (['select', 'order', 'limit', 'offset'].includes(key)) continue
+        const filter = parseFilter(rawVal)
+        if (!filter) continue
+        if (filter.op === 'eq') {
+            result = result.filter((row) => String(row[key]) === String(filter.value))
+        } else if (filter.op === 'ilike') {
+            result = result.filter((row) => String(row[key] || '').toLowerCase() === filter.value)
+        } else if (filter.op === 'in') {
+            result = result.filter((row) => filter.values.includes(String(row[key])))
+        }
+    }
+    return result
+}
+
+async function setupMockSupabase(page, options = {}) {
+    const db = createDefaultDb()
+    const tracker = {
+        supabaseRequests: [],
+        interceptedRequests: [],
+        mutations: [],
+    }
+
+    const sessionObj = {
+        access_token: MOCK_JWT,
+        refresh_token: 'mock-e2e-refresh',
+        token_type: 'bearer',
+        expires_in: 86400,
+        expires_at: Math.floor(Date.now() / 1000) + 86400,
+        user: db.currentUser,
+    }
+
+    // 1. Injeta sessão mockada no localStorage antes do boot da página
+    await page.addInitScript(
+        ({ key, session }) => {
+            try {
+                window.localStorage.setItem(key, JSON.stringify(session))
+                window.localStorage.removeItem('recommender_cache_v3')
+                window.localStorage.removeItem('recommender_ignored')
+            } catch {
+                // ignore
+            }
+        },
+        { key: STORAGE_KEY, session: sessionObj }
+    )
+
+    // Rastreia todos os requests ao domínio Supabase para provar zero vazamento
+    page.on('request', (req) => {
+        if (req.url().includes(SUPABASE_HOST)) {
+            tracker.supabaseRequests.push({ method: req.method(), url: req.url() })
+        }
+    })
+
+    // 2. Intercepta Realtime WebSocket para evitar conexões externas
+    if (typeof page.routeWebSocket === 'function') {
+        await page.routeWebSocket(`wss://${SUPABASE_HOST}/**`, (ws) => {
+            ws.onMessage(() => {
+                // No-op em E2E
+            })
+        })
+    }
+
+    // 3. Intercepta 100% do tráfego HTTP do Supabase
+    await page.route(`https://${SUPABASE_HOST}/**`, async (route) => {
+        const req = route.request()
+        const method = req.method()
+        const url = new URL(req.url())
+        const pathname = url.pathname
+        const headers = req.headers()
+        const accept = headers['accept'] || ''
+        const wantsObject = accept.includes('application/vnd.pgrst.object+json')
+
+        tracker.interceptedRequests.push({ method, url: req.url() })
+
+        const sendJson = (status, body) =>
+            route.fulfill({
+                status,
+                contentType: 'application/json',
+                headers: {
+                    'access-control-allow-origin': '*',
+                    'access-control-allow-headers': '*',
+                },
+                body: JSON.stringify(body),
+            })
+
+        if (method === 'OPTIONS') {
+            return route.fulfill({
+                status: 204,
+                headers: {
+                    'access-control-allow-origin': '*',
+                    'access-control-allow-methods': 'GET,POST,PATCH,DELETE,OPTIONS',
+                    'access-control-allow-headers': '*',
+                },
+            })
+        }
+
+        // Auth endpoints
+        if (pathname.startsWith('/auth/v1/user')) {
+            return sendJson(200, db.currentUser)
+        }
+        if (pathname.startsWith('/auth/v1/token')) {
+            return sendJson(200, sessionObj)
+        }
+        if (pathname.startsWith('/auth/v1/logout')) {
+            return sendJson(200, {})
+        }
+
+        // REST endpoints
+        if (pathname.startsWith('/rest/v1/')) {
+            const table = pathname.replace('/rest/v1/', '').split('/')[0]
+            const selectParam = url.searchParams.get('select') || ''
+
+            // Trava de regressão: rejeita com HTTP 400 se pedir games_count em profile_stats
+            if (table === 'profile_stats' && selectParam.includes('games_count')) {
+                return sendJson(400, {
+                    code: '42703',
+                    message: 'column profile_stats.games_count does not exist',
+                })
+            }
+
+            let bodyJson = null
+            if (['POST', 'PATCH', 'PUT'].includes(method)) {
+                try {
+                    bodyJson = req.postDataJSON()
+                } catch {
+                    bodyJson = null
+                }
+            }
+
+            const respondRows = (rows) => {
+                if (wantsObject) {
+                    if (!rows || rows.length === 0) {
+                        return sendJson(406, {
+                            code: 'PGRST116',
+                            details: 'The result contains 0 rows',
+                            message: 'JSON object requested, multiple (or no) rows returned',
+                        })
+                    }
+                    return sendJson(200, rows[0])
+                }
+                return sendJson(200, rows)
+            }
+
+            // --- profile_stats (view dinâmica sobre social_follows) ---
+            if (table === 'profile_stats' && method === 'GET') {
+                const userFilter = parseFilter(url.searchParams.get('user_id'))
+                const targetId = userFilter?.value || db.currentUser.id
+                const followersCount = db.social_follows.filter((f) => f.following_id === targetId).length
+                const followingCount = db.social_follows.filter((f) => f.follower_id === targetId).length
+                return respondRows([
+                    {
+                        user_id: targetId,
+                        followers_count: followersCount,
+                        following_count: followingCount,
+                    },
+                ])
+            }
+
+            // --- profiles ---
+            if (table === 'profiles') {
+                if (method === 'GET') {
+                    return respondRows(applyQueryFilters(db.profiles, url.searchParams))
+                }
+                if (method === 'PATCH') {
+                    const matched = applyQueryFilters(db.profiles, url.searchParams)
+                    matched.forEach((p) => Object.assign(p, bodyJson || {}))
+                    tracker.mutations.push({ method, table, body: bodyJson })
+                    return respondRows(matched)
+                }
+            }
+
+            // --- games ---
+            if (table === 'games') {
+                if (method === 'GET') {
+                    return respondRows(applyQueryFilters(db.games, url.searchParams))
+                }
+                if (method === 'POST') {
+                    const items = Array.isArray(bodyJson) ? bodyJson : [bodyJson]
+                    const created = items.map((item, idx) => {
+                        const row = {
+                            id: `game-e2e-new-${Date.now()}-${idx}`,
+                            created_at: new Date().toISOString(),
+                            price_paid: 0,
+                            price_sold: 0,
+                            tags: [],
+                            ...item,
+                        }
+                        db.games.push(row)
+                        return row
+                    })
+                    tracker.mutations.push({ method, table, body: items })
+                    return sendJson(201, wantsObject ? created[0] : created)
+                }
+                if (method === 'PATCH') {
+                    const matched = applyQueryFilters(db.games, url.searchParams)
+                    matched.forEach((g) => Object.assign(g, bodyJson || {}))
+                    tracker.mutations.push({ method, table, query: url.search, body: bodyJson })
+                    return respondRows(matched)
+                }
+                if (method === 'DELETE') {
+                    const matched = applyQueryFilters(db.games, url.searchParams)
+                    const ids = new Set(matched.map((g) => g.id))
+                    db.games = db.games.filter((g) => !ids.has(g.id))
+                    tracker.mutations.push({ method, table, query: url.search })
+                    return sendJson(200, matched)
+                }
+            }
+
+            // --- social_follows ---
+            if (table === 'social_follows') {
+                if (method === 'GET') {
+                    return respondRows(applyQueryFilters(db.social_follows, url.searchParams))
+                }
+                if (method === 'POST') {
+                    const items = Array.isArray(bodyJson) ? bodyJson : [bodyJson]
+                    items.forEach((item) => {
+                        const exists = db.social_follows.some(
+                            (f) => f.follower_id === item.follower_id && f.following_id === item.following_id
+                        )
+                        if (!exists) db.social_follows.push(item)
+                    })
+                    tracker.mutations.push({ method, table, body: items })
+                    return sendJson(201, items)
+                }
+                if (method === 'DELETE') {
+                    const matched = applyQueryFilters(db.social_follows, url.searchParams)
+                    db.social_follows = db.social_follows.filter((f) => !matched.includes(f))
+                    tracker.mutations.push({ method, table, query: url.search })
+                    return sendJson(200, matched)
+                }
+            }
+
+            // --- social_feed ---
+            if (table === 'social_feed' && method === 'GET') {
+                const rows = applyQueryFilters(db.social_feed, url.searchParams).map((post) => ({
+                    ...post,
+                    social_likes: [{ count: db.social_likes.filter((l) => l.feed_id === post.id).length }],
+                }))
+                return respondRows(rows)
+            }
+
+            // --- social_likes ---
+            if (table === 'social_likes') {
+                if (method === 'GET') {
+                    return respondRows(applyQueryFilters(db.social_likes, url.searchParams))
+                }
+                if (method === 'POST') {
+                    const items = Array.isArray(bodyJson) ? bodyJson : [bodyJson]
+                    const created = items.map((item, idx) => {
+                        const row = { id: `like-e2e-new-${Date.now()}-${idx}`, ...item }
+                        db.social_likes.push(row)
+                        return row
+                    })
+                    tracker.mutations.push({ method, table, body: items })
+                    return sendJson(201, created)
+                }
+                if (method === 'DELETE') {
+                    const matched = applyQueryFilters(db.social_likes, url.searchParams)
+                    const ids = new Set(matched.map((l) => l.id))
+                    db.social_likes = db.social_likes.filter((l) => !ids.has(l.id))
+                    tracker.mutations.push({ method, table, query: url.search })
+                    return sendJson(200, matched)
+                }
+            }
+
+            // --- notifications ---
+            if (table === 'notifications') {
+                if (method === 'GET') {
+                    const rows = applyQueryFilters(db.notifications, url.searchParams).map((n) => {
+                        const actor = db.profiles.find((p) => p.id === n.actor_id)
+                        return {
+                            ...n,
+                            actor: actor ? { nickname: actor.nickname } : null,
+                        }
+                    })
+                    return respondRows(rows)
+                }
+                if (method === 'POST') {
+                    const items = Array.isArray(bodyJson) ? bodyJson : [bodyJson]
+                    const created = items.map((item, idx) => {
+                        const row = {
+                            id: `550e8400-e29b-41d4-a716-4466554499${idx}`,
+                            read: false,
+                            created_at: new Date().toISOString(),
+                            ...item,
+                        }
+                        db.notifications.unshift(row)
+                        return row
+                    })
+                    tracker.mutations.push({ method, table, body: items })
+                    return sendJson(201, created)
+                }
+                if (method === 'PATCH') {
+                    const matched = applyQueryFilters(db.notifications, url.searchParams)
+                    matched.forEach((n) => Object.assign(n, bodyJson || {}))
+                    tracker.mutations.push({ method, table, query: url.search, body: bodyJson })
+                    return respondRows(matched)
+                }
+            }
+
+            return respondRows([])
+        }
+
+        return sendJson(200, {})
+    })
+
+    // 4. Intercepta Smart Proxy de Recommender e HLTB com payloads determinísticos
+    if (options.mockProxy !== false) {
+        await page.route('**/proxy/rawg/discover', async (route) => {
+            await route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify({
+                    results: [
+                        {
+                            id: 7001,
+                            name: 'Hollow Knight: Silksong',
+                            background_image: 'https://img.local/silksong.png',
+                            rating: 4.9,
+                            metacritic: 95,
+                            released: '2026-03-01',
+                            genres: [{ name: 'Action' }, { name: 'Adventure' }],
+                            tags: [{ name: 'Metroidvania' }, { name: 'Open World' }],
+                            platforms: [
+                                { platform: { id: 7, name: 'Nintendo Switch' } },
+                                { platform: { id: 4, name: 'PC' } },
+                                { platform: { id: 187, name: 'PlayStation 5' } },
+                            ],
+                            short_screenshots: [],
+                            slug: 'hollow-knight-silksong',
+                        },
+                        {
+                            id: 7002,
+                            name: 'Astral Chain 2',
+                            background_image: 'https://img.local/astral.png',
+                            rating: 4.5,
+                            metacritic: 88,
+                            released: '2026-04-15',
+                            genres: [{ name: 'Action' }],
+                            tags: [{ name: 'Sci-fi' }],
+                            platforms: [{ platform: { id: 7, name: 'Nintendo Switch' } }],
+                            short_screenshots: [],
+                            slug: 'astral-chain-2',
+                        },
+                    ],
+                    count: 2,
+                }),
+            })
+        })
+
+        await page.route('**/proxy/hltb', async (route) => {
+            await route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify({
+                    data: [
+                        {
+                            game_name: 'Hollow Knight: Silksong',
+                            game_image: '',
+                            comp_main: 30 * 3600,
+                            comp_plus: 45 * 3600,
+                            comp_100: 65 * 3600,
+                        },
+                    ],
+                }),
+            })
+        })
+
+        await page.route('**/proxy/rawg/details', async (route) => {
+            await route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify({
+                    details: {
+                        name: 'Metroid Prime 4: Beyond',
+                        description_raw: 'Aventura sci-fi em primeira pessoa.',
+                        metacritic: 92,
+                        trailers: [],
+                    },
+                }),
+            })
+        })
+
+        await page.route('**/proxy/youtube', async (route) => {
+            await route.fulfill({
+                status: 404,
+                contentType: 'application/json',
+                body: JSON.stringify({ error: 'Mocked no video' }),
+            })
+        })
+    }
+
+    // 5. Intercepta imagens fictícias e CDNs terciários lentos (mantendo supabase-js e Chart.js reais)
+    await page.route('https://img.local/**', (route) =>
+        route.fulfill({ status: 200, contentType: 'image/png', body: TINY_PNG })
+    )
+    await page.route('https://ui-avatars.com/**', (route) =>
+        route.fulfill({ status: 200, contentType: 'image/png', body: TINY_PNG })
+    )
+    await page.route('https://placehold.co/**', (route) =>
+        route.fulfill({ status: 200, contentType: 'image/png', body: TINY_PNG })
+    )
+    await page.route('https://unpkg.com/**', (route) =>
+        route.fulfill({ status: 200, contentType: 'application/javascript', body: 'window.WinBox = window.WinBox || function(){};' })
+    )
+    await page.route('https://cdn.sheetjs.com/**', (route) =>
+        route.fulfill({ status: 200, contentType: 'application/javascript', body: 'window.XLSX = window.XLSX || {};' })
+    )
+    await page.route('https://fonts.googleapis.com/**', (route) =>
+        route.fulfill({ status: 200, contentType: 'text/css', body: '' })
+    )
+    await page.route('https://fonts.gstatic.com/**', (route) =>
+        route.fulfill({ status: 200, contentType: 'font/woff2', body: '' })
+    )
+    await page.route('https://cdnjs.cloudflare.com/**', (route) =>
+        route.fulfill({ status: 200, contentType: 'text/css', body: '' })
+    )
+    await page.route('https://cdn.jsdelivr.net/**', async (route) => {
+        const reqUrl = route.request().url()
+        if (cdnMemoryCache.has(reqUrl)) {
+            const cached = cdnMemoryCache.get(reqUrl)
+            return route.fulfill({
+                status: cached.status,
+                contentType: cached.contentType,
+                body: cached.body,
+            })
+        }
+        let lastErr = null
+        for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+                const resp = await route.fetch({ timeout: 8000 })
+                const body = await resp.body()
+                const contentType = resp.headers()['content-type'] || 'application/javascript'
+                cdnMemoryCache.set(reqUrl, { status: resp.status(), contentType, body })
+                return route.fulfill({ status: resp.status(), contentType, body })
+            } catch (err) {
+                lastErr = err
+            }
+        }
+        throw lastErr
+    })
+
+    return { db, tracker }
+}
+
+module.exports = {
+    SUPABASE_HOST,
+    STORAGE_KEY,
+    setupMockSupabase,
+}
