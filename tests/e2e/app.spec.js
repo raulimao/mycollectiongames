@@ -367,4 +367,213 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         expect(consoleErrors).toEqual([])
         expect(tracker.interceptedRequests.length).toBe(tracker.supabaseRequests.length)
     })
+
+    test('8. Experiência Mobile App-Like (390x844 e 360x800 com touch): zero overflow, 1º card acima da dobra, HLTB 2x2, Bottom Nav e modais íntegros', async ({
+        browser,
+    }) => {
+        for (const viewport of [
+            { width: 390, height: 844 },
+            { width: 360, height: 800 },
+        ]) {
+            const context = await browser.newContext({
+                viewport,
+                isMobile: true,
+                hasTouch: true,
+            })
+            const page = await context.newPage()
+            const pageErrors = []
+            const consoleErrors = []
+            const cspViolations = []
+
+            page.on('pageerror', (err) => pageErrors.push(err.message))
+            page.on('console', (msg) => {
+                if (msg.type() === 'error') {
+                    const txt = msg.text()
+                    consoleErrors.push(txt)
+                    if (txt.toLowerCase().includes('content security policy')) {
+                        cspViolations.push(txt)
+                    }
+                }
+            })
+
+            const { tracker } = await setupMockSupabase(page)
+            await page.route('**/proxy/rawg/details', async (route) => {
+                await route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        name: 'The Legend of Zelda: Tears of the Kingdom',
+                        description_raw: 'Aventura épica em Hyrule.',
+                        website: 'https://zelda.nintendo.com',
+                        metacritic: 96,
+                    }),
+                })
+            })
+            await page.route('**/proxy/youtube', async (route) => {
+                await route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({ videoId: 'dQw4w9WgXcQ', videos: ['dQw4w9WgXcQ'] }),
+                })
+            })
+
+            await page.goto('http://localhost:5500/')
+            await expect(page.locator('#globalLoader')).toHaveClass(/hidden/, { timeout: 15000 })
+            await expect(page.locator('#appContainer')).toBeVisible()
+            await expect(page.locator('.game-card')).toHaveCount(3)
+
+            // 8a. Zero overflow horizontal na Coleção + 1º card acima da dobra (Y <= 380) em grade de 2 colunas
+            const colecaoMetrics = await page.evaluate(() => {
+                const grid = document.querySelector('.games-grid')
+                const firstCard = document.querySelector('.game-card')
+                const cols = grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').length : 0
+                return {
+                    scrollWidth: document.documentElement.scrollWidth,
+                    innerWidth: window.innerWidth,
+                    firstCardY: firstCard ? firstCard.getBoundingClientRect().top : 9999,
+                    gridCols: cols,
+                }
+            })
+            expect(colecaoMetrics.scrollWidth).toBeLessThanOrEqual(colecaoMetrics.innerWidth)
+            expect(colecaoMetrics.firstCardY).toBeLessThanOrEqual(380)
+            expect(colecaoMetrics.gridCols).toBe(2)
+
+            // 8b. Toggle 'Resumo & Gráficos' expande KPIs + Gráfico + HLTB 2x2 sem overflow horizontal
+            await expect(page.locator('#dashboardGrid')).toBeHidden()
+            await page.click('#btnToggleMobileDashboard')
+            await expect(page.locator('#dashboardGrid')).toBeVisible()
+            await expect(page.locator('#timeStatsContainer')).toBeVisible()
+            const timeStatsBox = await page.evaluate(() => {
+                const el = document.getElementById('timeStatsContainer')
+                return {
+                    scrollWidth: el.scrollWidth,
+                    clientWidth: el.clientWidth,
+                    docScrollWidth: document.documentElement.scrollWidth,
+                    innerWidth: window.innerWidth,
+                }
+            })
+            expect(timeStatsBox.scrollWidth).toBeLessThanOrEqual(timeStatsBox.clientWidth + 1)
+            expect(timeStatsBox.docScrollWidth).toBeLessThanOrEqual(timeStatsBox.innerWidth)
+            // Recolhe novamente
+            await page.click('#btnToggleMobileDashboard')
+
+            // 8c. Menu hambúrguer clicável sem interceptação de backdrop
+            await page.click('#btnMobileMenuToggle')
+            await expect(page.locator('#mobileMenu')).not.toHaveClass(/hidden/)
+            const menuHitOk = await page.evaluate(() => {
+                const item = document.querySelector('#mobileMenu [data-action="open-feedback"]')
+                const r = item.getBoundingClientRect()
+                const topEl = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+                return Boolean(topEl && item.contains(topEl))
+            })
+            expect(menuHitOk).toBe(true)
+            await page.click('#btnMobileMenuToggle')
+
+            // 8d. Modal de Detalhes do Jogo: zero overflow e .close-btn <= 56px de largura / >= 40px de altura
+            await page.locator('.game-card').first().click()
+            await expect(page.locator('#gameDetailModal')).not.toHaveClass(/hidden/)
+            const detailModalMetrics = await page.evaluate(() => {
+                const mc = document.querySelector('#gameDetailModal .modal-content')
+                const closeBtn = mc.querySelector('.close-btn')
+                const cr = closeBtn.getBoundingClientRect()
+                return {
+                    scrollWidth: mc.scrollWidth,
+                    clientWidth: mc.clientWidth,
+                    closeW: Math.round(cr.width),
+                    closeH: Math.round(cr.height),
+                    closeRight: Math.round(cr.right),
+                    vw: window.innerWidth,
+                }
+            })
+            expect(detailModalMetrics.scrollWidth).toBeLessThanOrEqual(detailModalMetrics.clientWidth + 1)
+            expect(detailModalMetrics.closeW).toBeLessThanOrEqual(56)
+            expect(detailModalMetrics.closeH).toBeGreaterThanOrEqual(40)
+            expect(detailModalMetrics.closeRight).toBeLessThanOrEqual(detailModalMetrics.vw)
+            await page.click('#gameDetailModal .modal-floating-close')
+
+            // 8e. Bottom Nav -> Desejados + Modal #recRadarModal sem overflow horizontal
+            await page.click('#mobileBottomNav [data-mobile-tab="wishlist"]')
+            const silksongCard = page.locator('#carousel-top .rec-card', { hasText: 'Hollow Knight: Silksong' }).first()
+            await expect(silksongCard).toBeVisible()
+            await silksongCard.click()
+            await expect(page.locator('#recRadarModal')).not.toHaveClass(/hidden/)
+            const recModalMetrics = await page.evaluate(() => {
+                const mc = document.querySelector('#recRadarModal .modal-content')
+                const closeBtn = mc.querySelector('.close-btn')
+                const cr = closeBtn.getBoundingClientRect()
+                return {
+                    scrollWidth: mc.scrollWidth,
+                    clientWidth: mc.clientWidth,
+                    closeW: Math.round(cr.width),
+                    closeH: Math.round(cr.height),
+                    closeRight: Math.round(cr.right),
+                    vw: window.innerWidth,
+                }
+            })
+            expect(recModalMetrics.scrollWidth).toBeLessThanOrEqual(recModalMetrics.clientWidth + 1)
+            expect(recModalMetrics.closeW).toBeLessThanOrEqual(56)
+            expect(recModalMetrics.closeH).toBeGreaterThanOrEqual(40)
+            expect(recModalMetrics.closeRight).toBeLessThanOrEqual(recModalMetrics.vw)
+            await page.click('#btnRecRadarClose')
+
+            // 8f. Bottom Nav -> Feed: oculta .recommendations-section e zero overflow
+            await page.click('#mobileBottomNav [data-mobile-tab="feed"]')
+            await expect(page.locator('.feed-card', { hasText: 'Hollow Knight' })).toBeVisible()
+            await expect(page.locator('#recommendationsSection')).toBeHidden()
+            const feedOverflow = await page.evaluate(
+                () => document.documentElement.scrollWidth <= window.innerWidth
+            )
+            expect(feedOverflow).toBe(true)
+
+            // 8g. Bottom Nav -> Sheet 'Mais' -> abrir #feedbackModal (Bottom Sheet sem overflow nem botão esticado)
+            await page.click('#mobileBottomNav [data-mobile-action="open-more"]')
+            await expect(page.locator('#mobileMoreSheet')).not.toHaveClass(/hidden/)
+            await page.click('#mobileMoreSheet [data-sheet-action="feedback"]')
+            await expect(page.locator('#feedbackModal')).not.toHaveClass(/hidden/)
+            const fbModalMetrics = await page.evaluate(() => {
+                const mc = document.querySelector('#feedbackModal .modal-content')
+                const closeBtn = mc.querySelector('.close-btn')
+                const cr = closeBtn.getBoundingClientRect()
+                return {
+                    scrollWidth: mc.scrollWidth,
+                    clientWidth: mc.clientWidth,
+                    closeW: Math.round(cr.width),
+                    closeH: Math.round(cr.height),
+                }
+            })
+            expect(fbModalMetrics.scrollWidth).toBeLessThanOrEqual(fbModalMetrics.clientWidth + 1)
+            expect(fbModalMetrics.closeW).toBeLessThanOrEqual(56)
+            expect(fbModalMetrics.closeH).toBeGreaterThanOrEqual(40)
+            await page.click('#btnFeedbackClose')
+
+            // 8h. Modo Visitante (?u=alice_gamer): zero overflow, HLTB 2x2 totalmente visível após expandir resumo
+            await page.goto('http://localhost:5500/?u=alice_gamer')
+            await expect(page.locator('#globalLoader')).toHaveClass(/hidden/, { timeout: 15000 })
+            await expect(page.locator('#appContainer')).toBeVisible()
+            await page.click('#btnToggleMobileDashboard')
+            await expect(page.locator('#timeStatsContainer')).toBeVisible()
+            const visitorMetrics = await page.evaluate(() => {
+                const ts = document.getElementById('timeStatsContainer')
+                return {
+                    docScrollWidth: document.documentElement.scrollWidth,
+                    innerWidth: window.innerWidth,
+                    tsScrollWidth: ts.scrollWidth,
+                    tsClientWidth: ts.clientWidth,
+                    text: ts.textContent || '',
+                }
+            })
+            expect(visitorMetrics.docScrollWidth).toBeLessThanOrEqual(visitorMetrics.innerWidth)
+            expect(visitorMetrics.tsScrollWidth).toBeLessThanOrEqual(visitorMetrics.tsClientWidth + 1)
+            expect(visitorMetrics.text).toContain('História Principal')
+            expect(visitorMetrics.text).toContain('Completista (100%)')
+            expect(visitorMetrics.text).toContain('Horas Jogadas')
+
+            expect(pageErrors).toEqual([])
+            expect(consoleErrors).toEqual([])
+            expect(cspViolations).toEqual([])
+            expect(tracker.interceptedRequests.length).toBe(tracker.supabaseRequests.length)
+
+            await context.close()
+        }
+    })
 })

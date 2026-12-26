@@ -114,3 +114,30 @@ def test_options_cors_preflight():
     assert "Origin" in (response.headers.get("Vary") or "")
     assert "Authorization" in response.headers.get("Access-Control-Allow-Headers", "")
     assert response.headers.get("Content-Length") == "0"
+
+
+def test_pwa_manifest_and_icons_served():
+    manifest_req = urllib.request.Request(f"http://localhost:{TEST_PORT}/manifest.json", method="GET")
+    manifest_res = urllib.request.urlopen(manifest_req, timeout=5)
+    assert manifest_res.status == 200
+    manifest = json.loads(manifest_res.read().decode("utf-8"))
+    assert manifest["display"] == "standalone"
+    assert manifest["short_name"] == "GameVault"
+    icon_srcs = {item["src"] for item in manifest.get("icons", [])}
+    assert "icons/icon-192.png" in icon_srcs
+    assert "icons/icon-512.png" in icon_srcs
+
+    for icon_path in ("/icons/icon-192.png", "/icons/icon-512.png"):
+        icon_req = urllib.request.Request(f"http://localhost:{TEST_PORT}{icon_path}", method="GET")
+        icon_res = urllib.request.urlopen(icon_req, timeout=5)
+        assert icon_res.status == 200
+        assert "image/png" in (icon_res.headers.get("Content-Type") or "")
+        raw_bytes = icon_res.read()
+        assert raw_bytes.startswith(b"\x89PNG\r\n\x1a\n")
+        assert len(raw_bytes) > 100
+
+    svg_req = urllib.request.Request(f"http://localhost:{TEST_PORT}/icons/icon.svg", method="GET")
+    svg_res = urllib.request.urlopen(svg_req, timeout=5)
+    assert svg_res.status == 200
+    assert b"<svg" in svg_res.read()
+

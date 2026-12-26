@@ -177,19 +177,29 @@ export const renderApp = (state) => {
 
     }
 
+    const dashboardGrid = document.getElementById('dashboardGrid')
+    const mobileSummaryBar = document.getElementById('mobileSummaryBar')
+
     if (state.filter === 'feed') {
         if (DOM.kpi) DOM.kpi.style.display = 'none'
         const chartContainer = document.querySelector('.chart-container')
         if (chartContainer) chartContainer.style.display = 'none'
         const timeStatsContainer = document.getElementById('timeStatsContainer')
         if (timeStatsContainer) timeStatsContainer.style.display = 'none'
+        const recSection = document.getElementById('recommendationsSection')
+        if (recSection) recSection.style.display = 'none'
+        if (dashboardGrid) dashboardGrid.classList.add('hidden')
+        if (mobileSummaryBar) mobileSummaryBar.classList.add('hidden')
+        renderMobileBottomNav(state)
         renderFeed(state.feedData || [], state.userLikes || [])
         return
     }
 
-    if (DOM.kpi) DOM.kpi.style.display = 'flex'
+    if (dashboardGrid) dashboardGrid.classList.remove('hidden')
+    if (mobileSummaryBar) mobileSummaryBar.classList.remove('hidden')
+    if (DOM.kpi) DOM.kpi.style.display = ''
     const chartContainer = document.querySelector('.chart-container')
-    if (chartContainer) chartContainer.style.display = 'flex'
+    if (chartContainer) chartContainer.style.display = ''
 
     // BLOCKCHAIN REMOVED - functionality disabled
 
@@ -251,6 +261,8 @@ export const renderApp = (state) => {
     // Se estiver pesquisando ativamente, os KPIs refletem a pesquisa (dinâmico). Senão, mostram o global.
     const kpiSource = term ? filteredGames : statsSource
     renderKPIs(kpiSource, isShared, activeFilter, filteredGames)
+    renderMobileSummaryBar(kpiSource, isShared, activeFilter, filteredGames)
+    renderMobileBottomNav(state)
 
     // Pass Visible Games AND Total Available for this filter to Grid
     renderGrid(visibleGames, isShared, filteredGames.length)
@@ -415,51 +427,46 @@ const renderHeader = (state, DOM, currentUser, isShared) => {
     let centerHtml = ''
 
     if (isShared) {
-        // VISITOR MODE: Identity Badge + XP + Stats + Games Count
+        // VISITOR MODE: Identity Badge + Stats + Games Count
         const visitorStats = state.allGamesStats || []
         const totalGames = visitorStats.length
 
-
-
         centerHtml = `
-            <div style="display:flex; align-items:center; gap:20px">
-                <div style="display:flex; flex-direction:column; align-items:center; gap:4px">
-                    <span style="font-size:0.65rem; color:#888; letter-spacing:2px; text-transform:uppercase">Visitando</span>
-                    <div class="badge bg-playing" style="font-size:0.9rem; padding: 5px 15px; border-radius:12px; border-color:var(--primary)">
+            <div class="header-center-wrap is-visitor">
+                <div class="header-visitor-badge-col">
+                    <span class="header-visitor-label">Visitando</span>
+                    <div class="badge bg-playing header-visitor-pill">
                         <i class="fa-solid fa-eye"></i> ${escapeHtml(state.sharedProfileName ? state.sharedProfileName.toUpperCase() : 'GAMER')}
                     </div>
                 </div>
-                
-                
-                
-                <div style="display:flex; gap:15px; border-left:1px solid rgba(255,255,255,0.1); padding-left:20px; align-items:center">
-                    <div title="Seguidores" onclick="window.openNetwork('followers')" style="cursor:pointer; text-align:center">
-                        <strong style="color:white; display:block; line-height:1; font-size:1.1rem">${followers_count}</strong>
-                        <span style="font-size:0.6rem; color:#888; text-transform:uppercase">Seguidores</span>
+
+                <div class="header-social-stats">
+                    <div class="header-stat-btn" title="Seguidores" onclick="window.openNetwork('followers')">
+                        <strong>${followers_count}</strong>
+                        <span>Seguidores</span>
                     </div>
-                    <div title="Seguindo" onclick="window.openNetwork('following')" style="cursor:pointer; text-align:center">
-                        <strong style="color:white; display:block; line-height:1; font-size:1.1rem">${following_count}</strong>
-                        <span style="font-size:0.6rem; color:#888; text-transform:uppercase">Seguindo</span>
+                    <div class="header-stat-btn" title="Seguindo" onclick="window.openNetwork('following')">
+                        <strong>${following_count}</strong>
+                        <span>Seguindo</span>
                     </div>
                 </div>
-                <div style="cursor:default; padding:6px 12px; border-radius:10px; background:rgba(0,212,255,0.1); border:1px solid var(--secondary)" title="Total de jogos na coleção">
-                    <i class="fa-solid fa-gamepad"></i> <span style="font-family:var(--font-num); font-weight:bold">${totalGames}</span> JOGOS
+                <div class="header-visitor-games-pill" title="Total de jogos na coleção">
+                    <i class="fa-solid fa-gamepad"></i> <span>${totalGames}</span> JOGOS
                 </div>
             </div>
         `
     } else if (currentUser) {
         // OWNER MODE: Stats
-
         centerHtml = `
-            <div style="display:flex; align-items:center;">
-                <div style="display:flex; gap:15px; border-left:1px solid rgba(255,255,255,0.1); padding-left:20px; align-items:center">
-                     <div title="Seguidores" onclick="window.openNetwork('followers')" style="cursor:pointer; text-align:center">
-                        <strong style="color:white; display:block; line-height:1; font-size:1.1rem">${followers_count}</strong>
-                        <span style="font-size:0.6rem; color:#888; text-transform:uppercase">Seguidores</span>
+            <div class="header-center-wrap">
+                <div class="header-social-stats">
+                    <div class="header-stat-btn" title="Seguidores" onclick="window.openNetwork('followers')">
+                        <strong>${followers_count}</strong>
+                        <span>Seguidores</span>
                     </div>
-                    <div title="Seguindo" onclick="window.openNetwork('following')" style="cursor:pointer; text-align:center">
-                        <strong style="color:white; display:block; line-height:1; font-size:1.1rem">${following_count}</strong>
-                        <span style="font-size:0.6rem; color:#888; text-transform:uppercase">Seguindo</span>
+                    <div class="header-stat-btn" title="Seguindo" onclick="window.openNetwork('following')">
+                        <strong>${following_count}</strong>
+                        <span>Seguindo</span>
                     </div>
                 </div>
             </div>
@@ -468,6 +475,18 @@ const renderHeader = (state, DOM, currentUser, isShared) => {
 
     if (DOM.headerActions) DOM.headerActions.innerHTML = centerHtml
 
+    // Root-level portal for floating panels (#mobileMenu & #notifPanel) so they never get trapped inside .glass-header stacking context
+    let floatingRoot = document.getElementById('floatingPanelsRoot')
+    if (!floatingRoot) {
+        floatingRoot = document.createElement('div')
+        floatingRoot.id = 'floatingPanelsRoot'
+        floatingRoot.className = 'floating-panels-root'
+        document.body.appendChild(floatingRoot)
+    }
+    const wasMobileMenuOpen = Boolean(
+        document.getElementById('mobileMenu') && !document.getElementById('mobileMenu').classList.contains('hidden')
+    )
+    floatingRoot.innerHTML = ''
 
     // 2. RIGHT SECTION (User Profile & Actions)
     let rightHtml
@@ -481,13 +500,11 @@ const renderHeader = (state, DOM, currentUser, isShared) => {
     const finalAvatar = escapeHtml(sanitizeUrl(avatarSource, defaultAvatarUrl))
 
     if (currentUser || isShared) {
-        // Hide the old avatar element since we'll include it in HTML
         if (DOM.userAvatar) {
             DOM.userAvatar.style.display = 'none'
         }
 
         if (isShared) {
-            // VISITOR ACTIONS (Follow Button Only)
             if (currentUser) {
                 const isFollowing = state.isFollowingCurrent
                 const btnIcon = isFollowing ? 'fa-user-check' : 'fa-user-plus'
@@ -495,31 +512,34 @@ const renderHeader = (state, DOM, currentUser, isShared) => {
                 const btnBorder = isFollowing ? 'var(--success)' : 'rgba(255,255,255,0.3)'
 
                 rightHtml = `
-                    <div style="margin-right:15px">
-                        <button onclick="window.handleFollow()" class="btn-small" style="background:transparent; border:1px solid ${btnBorder}; color:${btnColor}; padding:6px 12px; border-radius:8px; font-weight:bold; transition:0.2s">
+                    <div class="header-visitor-actions">
+                        <button type="button" onclick="window.handleFollow()" class="btn-small header-follow-btn" style="background:transparent; border:1px solid ${btnBorder}; color:${btnColor};">
                             <i class="fa-solid ${btnIcon}"></i> ${isFollowing ? 'SEGUINDO' : 'SEGUIR'}
                         </button>
-                    </div>
-                    <img src="${finalAvatar}" style="width:40px; height:40px; border-radius:12px; border:2px solid rgba(255,255,255,0.1); object-fit:cover; margin-right:10px">
-                    <div style="text-align:right; line-height:1.2">
-                        <span class="user-name" style="display:block; font-size:0.9rem; color:#fff">${safeDisplayNickUpper}</span>
-                        <small style="color:#666; font-size:0.65rem;">PERFIL</small>
+                        <img src="${finalAvatar}" class="header-avatar-img" alt="${safeDisplayNick}">
+                        <div class="header-desktop-only" style="text-align:right; line-height:1.2">
+                            <span class="user-name" style="display:block; font-size:0.9rem; color:#fff">${safeDisplayNickUpper}</span>
+                            <small style="color:#666; font-size:0.65rem;">PERFIL</small>
+                        </div>
                     </div>
                 `
             } else {
                 rightHtml = `
-                    <img src="${finalAvatar}" style="width:40px; height:40px; border-radius:12px; border:2px solid rgba(255,255,255,0.1); object-fit:cover; margin-right:10px">
-                    <div style="text-align:right; line-height:1.2; margin-right:10px">
-                        <span class="user-name" style="display:block; font-size:0.9rem">${safeDisplayNickUpper}</span>
+                    <div class="header-visitor-actions">
+                        <img src="${finalAvatar}" class="header-avatar-img" alt="${safeDisplayNick}">
+                        <div class="header-desktop-only" style="text-align:right; line-height:1.2; margin-right:6px">
+                            <span class="user-name" style="display:block; font-size:0.9rem">${safeDisplayNickUpper}</span>
+                        </div>
+                        <button type="button" onclick="window.handleLoginRequest()" class="btn-primary header-login-btn">ENTRAR</button>
                     </div>
-                    <button onclick="window.handleLoginRequest()" class="btn-primary" style="font-size:0.7rem; padding:5px 10px">ENTRAR</button>
                 `
             }
         } else {
-            // OWNER ACTIONS - Define notification variables first
+            // OWNER ACTIONS — single CSS-driven responsive header + root-level floating panels
             const unreadCount = state.notifications ? state.notifications.filter(n => !n.read).length : 0
-            const notifBadge = unreadCount > 0 ? '<span style="position:absolute; top:-2px; right:-2px; width:8px; height:8px; background:var(--danger); border-radius:50%; box-shadow:0 0 5px var(--danger)"></span>' : ''
-            const panelClass = state.isNotificationsOpen ? 'glass-panel' : 'glass-panel hidden'
+            const notifBadge = unreadCount > 0 ? '<span class="notif-dot-badge"></span>' : ''
+            const panelClass = state.isNotificationsOpen ? 'glass-panel notif-panel' : 'glass-panel notif-panel hidden'
+            const mobileMenuClass = wasMobileMenuOpen ? 'glass-panel mobile-menu-panel' : 'glass-panel mobile-menu-panel hidden'
 
             let notifList = '<div style="padding:20px; text-align:center; color:#666; font-size:0.8rem">Sem novidades por enquanto.</div>'
             if (state.notifications && state.notifications.length > 0) {
@@ -545,139 +565,175 @@ const renderHeader = (state, DOM, currentUser, isShared) => {
                 }).join('')
             }
 
-            // Detect mobile viewport
-            const isMobile = window.innerWidth < 768
-
-            if (isMobile) {
-                // MOBILE OWNER LAYOUT: Hamburger Menu
-                rightHtml = `
-                    <div style="display:flex; align-items:center; gap:8px">
-                        <!-- Avatar -->
-                        <img src="${finalAvatar}" style="width:32px; height:32px; border-radius:10px; border:2px solid rgba(255,255,255,0.1); object-fit:cover">
-                        
-                        <!-- Nick -->
-                        <span style="font-size:0.75rem; color:#fff; font-weight:600">${safeDisplayNick}</span>
-                        
-                        <!-- Hamburger Menu -->
-                        <button onclick="document.getElementById('mobileMenu').classList.toggle('hidden')" class="icon-btn" style="width:32px; height:32px; border-radius:8px; border:none; background:rgba(255,255,255,0.08); color:#fff; cursor:pointer; display:flex; align-items:center; justify-content:center; position:relative">
-                            <i class="fa-solid fa-bars"></i>
-                            ${unreadCount > 0 ? '<span style="position:absolute; top:2px; right:2px; width:8px; height:8px; background:var(--danger); border-radius:50%; box-shadow:0 0 5px var(--danger)"></span>' : ''}
-                        </button>
-                        
-                        <!-- Mobile Dropdown Menu -->
-                        <div id="mobileMenu" class="hidden glass-panel" style="position:fixed; top:60px; right:10px; width:200px; padding:8px; background:#141416; border:1px solid rgba(255,255,255,0.1); z-index:9999; border-radius:12px; box-shadow:0 10px 40px rgba(0,0,0,0.8)">
-                            <!-- Link -->
-                            <div id="btnShareProfile" style="padding:10px; border-radius:8px; cursor:pointer; color:#ccc; font-size:0.85rem; display:flex; align-items:center; gap:10px; transition:0.2s" onmouseover="this.style.background='rgba(255,255,255,0.05)'" onmouseout="this.style.background='transparent'">
-                                <i class="fa-solid fa-link" style="width:16px; color:var(--secondary)"></i> Link Público
-                            </div>
-
-                            <!-- Notifications -->
-                            <div data-notif-trigger="true" title="Notificações" onclick="event.stopPropagation(); window.openNotifications(); document.getElementById('mobileMenu').classList.add('hidden')" style="padding:10px; border-radius:8px; cursor:pointer; color:#ccc; font-size:0.85rem; display:flex; align-items:center; gap:10px; transition:0.2s; position:relative" onmouseover="this.style.background='rgba(255,255,255,0.05)'" onmouseout="this.style.background='transparent'">
-                                <i class="fa-solid fa-bell" style="width:16px; color:var(--warning)"></i> Notificações
-                                ${unreadCount > 0 ? `<span style="background:var(--danger); color:#fff; padding:1px 6px; border-radius:10px; font-size:0.6rem; font-weight:bold">${unreadCount}</span>` : ''}
-                            </div>
-                            <div style="height:1px; background:rgba(255,255,255,0.1); margin:5px 0"></div>
-                            <!-- Edit Profile -->
-                            <div onclick="window.handleEditProfile()" style="padding:10px; border-radius:8px; cursor:pointer; color:#ccc; font-size:0.85rem; display:flex; align-items:center; gap:10px; transition:0.2s" onmouseover="this.style.background='rgba(255,255,255,0.05)'" onmouseout="this.style.background='transparent'">
-                                <i class="fa-solid fa-user-pen" style="width:16px"></i> Editar Perfil
-                            </div>
-                            <!-- Feedback -->
-                            <div class="menu-item-feedback" data-action="open-feedback" style="padding:10px; border-radius:8px; cursor:pointer; color:#ccc; font-size:0.85rem; display:flex; align-items:center; gap:10px; transition:0.2s">
-                                <i class="fa-solid fa-comment-dots" style="width:16px; color:var(--primary)"></i> Enviar Feedback
-                            </div>
-                            <!-- Logout -->
-                            <div onclick="window.handleLogout()" style="padding:10px; border-radius:8px; cursor:pointer; color:var(--danger); font-size:0.85rem; display:flex; align-items:center; gap:10px; transition:0.2s" onmouseover="this.style.background='rgba(255,0,0,0.1)'" onmouseout="this.style.background='transparent'">
-                                <i class="fa-solid fa-power-off" style="width:16px"></i> Sair
-                            </div>
-                        </div>
-                        
-                        <!-- Notifications Panel (shows when clicked) -->
-                        <div id="notifPanel" class="${panelClass}" style="position:fixed; top:60px; right:10px; width:280px; max-height:400px; overflow-y:auto; background:#141416; border:1px solid rgba(255,255,255,0.1); border-radius:12px; box-shadow:0 10px 40px rgba(0,0,0,0.8); z-index:10000">
-                            <div style="padding:10px; border-bottom:1px solid rgba(255,255,255,0.1); display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.02)">
-                                <span style="font-size:0.7rem; color:#888; font-weight:bold">NOTIFICAÇÕES</span>
-                                <i class="fa-solid fa-xmark" onclick="event.stopPropagation(); window.openNotifications()" style="cursor:pointer; color:#666"></i>
-                            </div>
-                            <div style="max-height:300px; overflow-y:auto">
-                                ${notifList}
-                            </div>
-                        </div>
-                    </div>
-                `
-            } else {
-                // DESKTOP OWNER LAYOUT (existing)
-                rightHtml = `
-                <div class="action-bar" style="display:flex; align-items:center; gap:5px; margin-right:15px; padding-right:15px; border-right:1px solid rgba(255,255,255,0.1)">
-                    <!-- Public Link -->
-                    <button id="btnShareProfile" class="icon-btn" title="Copiar Link Público" style="width:32px; height:32px; border-radius:8px; border:none; background:rgba(255,255,255,0.05); color:#ccc; cursor:pointer; transition:0.2s">
+            rightHtml = `
+                <div class="action-bar header-owner-actions">
+                    <button type="button" id="btnShareProfile" class="icon-btn header-desktop-only" title="Copiar Link Público" aria-label="Copiar Link Público">
                         <i class="fa-solid fa-link"></i>
                     </button>
 
-                    <!-- Notifications -->
-                    <div style="position:relative">
-                        <button data-notif-trigger="true" title="Notificações" onclick="event.stopPropagation(); window.openNotifications()" class="icon-btn" style="width:32px; height:32px; border-radius:8px; border:none; background:rgba(255,255,255,0.05); color:#ccc; cursor:pointer; transition:0.2s">
-                            <i class="fa-solid fa-bell"></i>
-                            ${notifBadge}
-                        </button>
-                        <!-- Dropdown -->
-                        <div id="notifPanel" class="${panelClass}" style="position:absolute; top:45px; right:0; width:280px; max-height:400px; overflow-y:auto; background:#141416; border:1px solid rgba(255,255,255,0.1); border-radius:12px; box-shadow:0 10px 40px rgba(0,0,0,0.5); z-index:9999">
-                            <div style="padding:10px; border-bottom:1px solid rgba(255,255,255,0.1); display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.02)">
-                                <span style="font-size:0.7rem; color:#888; font-weight:bold">NOTIFICAÇÕES</span>
-                                <i class="fa-solid fa-xmark" onclick="event.stopPropagation(); window.openNotifications()" style="cursor:pointer; color:#666"></i>
-                            </div>
-                            <div style="max-height:300px; overflow-y:auto">
-                                ${notifList}
-                            </div>
-                        </div>
-                    </div>
+                    <button type="button" data-notif-trigger="true" title="Notificações" aria-label="Notificações" class="icon-btn notif-bell-btn">
+                        <i class="fa-solid fa-bell"></i>
+                        ${notifBadge}
+                    </button>
                 </div>
 
-                <!-- Avatar -->
-                <img src="${finalAvatar}" style="width:40px; height:40px; border-radius:12px; border:2px solid rgba(255,255,255,0.1); object-fit:cover; margin-right:10px">
+                <img src="${finalAvatar}" class="header-avatar-img" alt="${safeDisplayNick}">
 
-                <!-- User Dropdown Area -->
-                 <div style="text-align:right; line-height:1.2; position:relative; cursor:pointer" onclick="document.getElementById('userDropdown').classList.toggle('hidden')">
-                    <span class="user-name" style="display:block; font-size:0.9rem; color:#fff">${safeDisplayNickUpper} <i class="fa-solid fa-caret-down" style="font-size:0.7rem; color:#666; margin-left:3px"></i></span>
-                    
-                    <!-- Simple Dropdown Menu -->
-                    <div id="userDropdown" class="hidden glass-panel" style="position:absolute; top:40px; right:0; width:175px; padding:5px; background:#141416; border:1px solid rgba(255,255,255,0.1); z-index:9999; text-align:left">
-                        <div onclick="window.handleEditProfile()" style="padding:10px; border-radius:6px; cursor:pointer; color:#ccc; font-size:0.8rem; display:flex; align-items:center; gap:10px; transition:0.2s" onmouseover="this.style.background='rgba(255,255,255,0.05)'" onmouseout="this.style.background='transparent'">
+                <div class="header-desktop-only user-dropdown-wrap">
+                    <span class="user-name" id="userDropdownTrigger">${safeDisplayNickUpper} <i class="fa-solid fa-caret-down" style="font-size:0.7rem; color:#666; margin-left:3px"></i></span>
+                    <div id="userDropdown" class="hidden glass-panel user-dropdown-menu">
+                        <div class="user-dropdown-item" data-action="edit-profile">
                             <i class="fa-solid fa-user-pen" style="width:16px"></i> Editar Perfil
                         </div>
-                        <div class="menu-item-feedback" data-action="open-feedback" style="padding:10px; border-radius:6px; cursor:pointer; color:#ccc; font-size:0.8rem; display:flex; align-items:center; gap:10px; transition:0.2s">
+                        <div class="user-dropdown-item menu-item-feedback" data-action="open-feedback">
                             <i class="fa-solid fa-comment-dots" style="width:16px; color:var(--primary)"></i> Enviar Feedback
                         </div>
-                        <div onclick="window.handleLogout()" style="padding:10px; border-radius:6px; cursor:pointer; color:var(--danger); font-size:0.8rem; display:flex; align-items:center; gap:10px; transition:0.2s" onmouseover="this.style.background='rgba(255,0,0,0.1)'" onmouseout="this.style.background='transparent'">
+                        <div class="user-dropdown-item is-danger" data-action="logout">
                             <i class="fa-solid fa-power-off" style="width:16px"></i> Sair
                         </div>
                     </div>
                 </div>
+
+                <button type="button" id="btnMobileMenuToggle" class="icon-btn header-mobile-only mobile-menu-toggle-btn" aria-label="Menu do usuário">
+                    <i class="fa-solid fa-bars"></i>
+                    ${notifBadge}
+                </button>
             `
-            }
+
+            floatingRoot.innerHTML = `
+                <div id="mobileMenu" class="${mobileMenuClass}">
+                    <div class="mobile-menu-item" data-action="share-profile">
+                        <i class="fa-solid fa-link" style="width:18px; color:var(--secondary)"></i> Link Público
+                    </div>
+                    <div class="mobile-menu-item" data-notif-trigger="true" title="Notificações">
+                        <i class="fa-solid fa-bell" style="width:18px; color:var(--warning)"></i> Notificações
+                        ${unreadCount > 0 ? `<span class="mobile-menu-badge">${unreadCount}</span>` : ''}
+                    </div>
+                    <div class="mobile-menu-divider"></div>
+                    <div class="mobile-menu-item" data-action="edit-profile">
+                        <i class="fa-solid fa-user-pen" style="width:18px"></i> Editar Perfil
+                    </div>
+                    <div class="mobile-menu-item menu-item-feedback" data-action="open-feedback">
+                        <i class="fa-solid fa-comment-dots" style="width:18px; color:var(--primary)"></i> Enviar Feedback
+                    </div>
+                    <div class="mobile-menu-item is-danger" data-action="logout">
+                        <i class="fa-solid fa-power-off" style="width:18px"></i> Sair
+                    </div>
+                </div>
+
+                <div id="notifPanel" class="${panelClass}">
+                    <div class="notif-panel-header">
+                        <span>NOTIFICAÇÕES</span>
+                        <button type="button" id="btnCloseNotifPanel" class="notif-close-btn" aria-label="Fechar notificações">
+                            <i class="fa-solid fa-xmark"></i>
+                        </button>
+                    </div>
+                    <div class="notif-panel-body">
+                        ${notifList}
+                    </div>
+                </div>
+            `
         }
     } else {
         // GUEST
         if (DOM.userAvatar) DOM.userAvatar.style.display = 'none'
-        rightHtml = '<button onclick="window.handleLoginRequest()" class="btn-primary" style="padding: 8px 16px; font-size: 0.75rem;"><i class="fa-brands fa-google"></i> ENTRAR</button>'
+        rightHtml = '<button type="button" onclick="window.handleLoginRequest()" class="btn-primary header-login-btn"><i class="fa-brands fa-google"></i> ENTRAR</button>'
     }
 
     if (DOM.authActions) DOM.authActions.innerHTML = rightHtml
 
-    // Attach Listeners for new Buttons
+    // Attach Listeners for Header & Floating Panels
     if (!isShared && currentUser) {
-        const btnLink = document.getElementById('btnShareProfile')
-        if (btnLink) btnLink.onclick = () => {
+        const copyShareLink = () => {
             const url = `${window.location.origin}${window.location.pathname}?u=${encodeURIComponent(state.sharedProfileName || '')}`
             navigator.clipboard.writeText(url).then(() => showToast('Link do perfil copiado!', 'success'))
         }
 
-        if (DOM.authActions) {
-            DOM.authActions.querySelectorAll('[data-action="open-feedback"]').forEach(btn => {
-                btn.addEventListener('click', (event) => {
+        const btnLink = document.getElementById('btnShareProfile')
+        if (btnLink) btnLink.addEventListener('click', copyShareLink)
+
+        const notifBellBtn = DOM.authActions?.querySelector('button[data-notif-trigger="true"]')
+        if (notifBellBtn) {
+            notifBellBtn.addEventListener('click', (event) => {
+                event.stopPropagation()
+                document.getElementById('mobileMenu')?.classList.add('hidden')
+                document.getElementById('userDropdown')?.classList.add('hidden')
+                window.openNotifications?.()
+            })
+        }
+
+        const userDropdownTrigger = document.getElementById('userDropdownTrigger')
+        if (userDropdownTrigger) {
+            userDropdownTrigger.addEventListener('click', (event) => {
+                event.stopPropagation()
+                document.getElementById('userDropdown')?.classList.toggle('hidden')
+            })
+        }
+
+        const mobileMenuToggleBtn = document.getElementById('btnMobileMenuToggle')
+        if (mobileMenuToggleBtn) {
+            mobileMenuToggleBtn.addEventListener('click', (event) => {
+                event.stopPropagation()
+                if (appStore.get().isNotificationsOpen) {
+                    appStore.setState({ isNotificationsOpen: false })
+                }
+                const menu = document.getElementById('mobileMenu')
+                if (menu) menu.classList.toggle('hidden')
+            })
+        }
+
+        const wireMenuActions = (container) => {
+            if (!container) return
+            container.querySelectorAll('[data-action="share-profile"]').forEach(el => {
+                el.addEventListener('click', (event) => {
+                    event.stopPropagation()
+                    document.getElementById('mobileMenu')?.classList.add('hidden')
+                    copyShareLink()
+                })
+            })
+            container.querySelectorAll('[data-action="edit-profile"]').forEach(el => {
+                el.addEventListener('click', (event) => {
+                    event.stopPropagation()
+                    document.getElementById('mobileMenu')?.classList.add('hidden')
+                    document.getElementById('userDropdown')?.classList.add('hidden')
+                    window.handleEditProfile?.()
+                })
+            })
+            container.querySelectorAll('[data-action="open-feedback"]').forEach(el => {
+                el.addEventListener('click', (event) => {
                     event.stopPropagation()
                     document.getElementById('mobileMenu')?.classList.add('hidden')
                     document.getElementById('userDropdown')?.classList.add('hidden')
                     openFeedbackModal()
                 })
+            })
+            container.querySelectorAll('[data-action="logout"]').forEach(el => {
+                el.addEventListener('click', (event) => {
+                    event.stopPropagation()
+                    document.getElementById('mobileMenu')?.classList.add('hidden')
+                    document.getElementById('userDropdown')?.classList.add('hidden')
+                    window.handleLogout?.()
+                })
+            })
+        }
+
+        wireMenuActions(DOM.authActions)
+        wireMenuActions(floatingRoot)
+
+        const mobileNotifTrigger = floatingRoot.querySelector('#mobileMenu [data-notif-trigger="true"]')
+        if (mobileNotifTrigger) {
+            mobileNotifTrigger.addEventListener('click', (event) => {
+                event.stopPropagation()
+                document.getElementById('mobileMenu')?.classList.add('hidden')
+                window.openNotifications?.()
+            })
+        }
+
+        const closeNotifBtn = document.getElementById('btnCloseNotifPanel')
+        if (closeNotifBtn) {
+            closeNotifBtn.addEventListener('click', (event) => {
+                event.stopPropagation()
+                window.openNotifications?.()
             })
         }
 
@@ -1395,49 +1451,46 @@ const renderKPIs = (allGames = [], isShared = false, currentFilter = 'collection
             timeStatsContainer.style.display = 'none'
             timeStatsContainer.innerHTML = ''
         } else {
-            timeStatsContainer.style.display = 'flex'
-            timeStatsContainer.style.padding = '0'
-            timeStatsContainer.style.overflow = 'hidden'
+            timeStatsContainer.style.display = ''
             timeStatsContainer.innerHTML = `
-                <div style="display: flex; width: 100%; justify-content: space-between; align-items: stretch; border-radius: 12px;">
-                    
-                    <div class="time-stat-item" style="flex: 1; display: flex; align-items: center; justify-content: center; gap: 15px; padding: 18px 20px; border-right: 1px solid rgba(255,255,255,0.05); transition: all 0.3s ease; cursor: default;" onmouseover="this.style.background='rgba(167, 139, 250, 0.05)'" onmouseout="this.style.background='transparent'" title="Tempo estimado para finalizar apenas a campanha principal de todos os jogos na base">
-                        <div style="width: 48px; height: 48px; border-radius: 14px; background: rgba(167, 139, 250, 0.1); border: 1px solid rgba(167, 139, 250, 0.2); display: flex; align-items: center; justify-content: center; color: #a78bfa; font-size: 1.3rem; flex-shrink: 0; box-shadow: inset 0 0 12px rgba(167, 139, 250, 0.05);">
+                <div class="time-stats-grid">
+                    <div class="time-stat-item is-purple" title="Tempo estimado para finalizar apenas a campanha principal de todos os jogos na base">
+                        <div class="time-stat-icon is-purple">
                             <i class="fa-solid fa-clock"></i>
                         </div>
-                        <div style="display: flex; flex-direction: column;">
-                            <span style="font-size: 0.7rem; color: #a78bfa; text-transform: uppercase; letter-spacing: 1px; font-weight: 700; margin-bottom: 2px;">História Principal</span>
-                            <strong style="font-size: 1.5rem; color: #fff; font-family: var(--font-display); line-height: 1;">${mainHours}<span style="font-size:0.9rem; color:rgba(255,255,255,0.4); margin-left:3px; font-family: sans-serif; font-weight: 500;">h</span></strong>
+                        <div class="time-stat-text">
+                            <span class="time-stat-label is-purple">História Principal</span>
+                            <strong class="time-stat-value">${mainHours}<span>h</span></strong>
                         </div>
                     </div>
 
-                    <div class="time-stat-item" style="flex: 1; display: flex; align-items: center; justify-content: center; gap: 15px; padding: 18px 20px; border-right: 1px solid rgba(255,255,255,0.05); transition: all 0.3s ease; cursor: default;" onmouseover="this.style.background='rgba(14, 165, 233, 0.05)'" onmouseout="this.style.background='transparent'" title="Tempo estimado com extras para todos os jogos">
-                        <div style="width: 48px; height: 48px; border-radius: 14px; background: rgba(14, 165, 233, 0.1); border: 1px solid rgba(14, 165, 233, 0.2); display: flex; align-items: center; justify-content: center; color: #0ea5e9; font-size: 1.3rem; flex-shrink: 0; box-shadow: inset 0 0 12px rgba(14, 165, 233, 0.05);">
+                    <div class="time-stat-item is-blue" title="Tempo estimado com extras para todos os jogos">
+                        <div class="time-stat-icon is-blue">
                             <i class="fa-solid fa-layer-group"></i>
                         </div>
-                        <div style="display: flex; flex-direction: column;">
-                            <span style="font-size: 0.7rem; color: #0ea5e9; text-transform: uppercase; letter-spacing: 1px; font-weight: 700; margin-bottom: 2px;">História + Extras</span>
-                            <strong style="font-size: 1.5rem; color: #fff; font-family: var(--font-display); line-height: 1;">${extraHours}<span style="font-size:0.9rem; color:rgba(255,255,255,0.4); margin-left:3px; font-family: sans-serif; font-weight: 500;">h</span></strong>
+                        <div class="time-stat-text">
+                            <span class="time-stat-label is-blue">História + Extras</span>
+                            <strong class="time-stat-value">${extraHours}<span>h</span></strong>
                         </div>
                     </div>
 
-                    <div class="time-stat-item" style="flex: 1; display: flex; align-items: center; justify-content: center; gap: 15px; padding: 18px 20px; border-right: 1px solid rgba(255,255,255,0.05); transition: all 0.3s ease; cursor: default;" onmouseover="this.style.background='rgba(234, 179, 8, 0.05)'" onmouseout="this.style.background='transparent'" title="Tempo estimado para completar 100% de todos os jogos">
-                        <div style="width: 48px; height: 48px; border-radius: 14px; background: rgba(234, 179, 8, 0.1); border: 1px solid rgba(234, 179, 8, 0.2); display: flex; align-items: center; justify-content: center; color: #eab308; font-size: 1.3rem; flex-shrink: 0; box-shadow: inset 0 0 12px rgba(234, 179, 8, 0.05);">
+                    <div class="time-stat-item is-gold" title="Tempo estimado para completar 100% de todos os jogos">
+                        <div class="time-stat-icon is-gold">
                             <i class="fa-solid fa-trophy"></i>
                         </div>
-                        <div style="display: flex; flex-direction: column;">
-                            <span style="font-size: 0.7rem; color: #eab308; text-transform: uppercase; letter-spacing: 1px; font-weight: 700; margin-bottom: 2px;">Completista (100%)</span>
-                            <strong style="font-size: 1.5rem; color: #fff; font-family: var(--font-display); line-height: 1;">${compHours}<span style="font-size:0.9rem; color:rgba(255,255,255,0.4); margin-left:3px; font-family: sans-serif; font-weight: 500;">h</span></strong>
+                        <div class="time-stat-text">
+                            <span class="time-stat-label is-gold">Completista (100%)</span>
+                            <strong class="time-stat-value">${compHours}<span>h</span></strong>
                         </div>
                     </div>
 
-                    <div class="time-stat-item" style="flex: 1; display: flex; align-items: center; justify-content: center; gap: 15px; padding: 18px 20px; transition: all 0.3s ease; cursor: default;" onmouseover="this.style.background='rgba(34, 197, 94, 0.05)'" onmouseout="this.style.background='transparent'" title="Estimativa de horas dos jogos já zerados ou jogando">
-                        <div style="width: 48px; height: 48px; border-radius: 14px; background: rgba(34, 197, 94, 0.1); border: 1px solid rgba(34, 197, 94, 0.2); display: flex; align-items: center; justify-content: center; color: #22c55e; font-size: 1.3rem; flex-shrink: 0; box-shadow: inset 0 0 12px rgba(34, 197, 94, 0.05);">
+                    <div class="time-stat-item is-green" title="Estimativa de horas dos jogos já zerados ou jogando">
+                        <div class="time-stat-icon is-green">
                             <i class="fa-solid fa-gamepad"></i>
                         </div>
-                        <div style="display: flex; flex-direction: column;">
-                            <span style="font-size: 0.7rem; color: #22c55e; text-transform: uppercase; letter-spacing: 1px; font-weight: 700; margin-bottom: 2px;">Horas Jogadas</span>
-                            <strong style="font-size: 1.5rem; color: #fff; font-family: var(--font-display); line-height: 1;">${playedHours}<span style="font-size:0.9rem; color:rgba(255,255,255,0.4); margin-left:3px; font-family: sans-serif; font-weight: 500;">h</span></strong>
+                        <div class="time-stat-text">
+                            <span class="time-stat-label is-green">Horas Jogadas</span>
+                            <strong class="time-stat-value">${playedHours}<span>h</span></strong>
                         </div>
                     </div>
                 </div>
@@ -2214,49 +2267,53 @@ window.openRecModal = async (recId) => {
     if (!modal) {
         modal = document.createElement('div')
         modal.id = 'recRadarModal'
-        modal.className = 'modal-overlay hidden'
+        modal.className = 'modal-overlay modal-fullscreen-mobile hidden'
         modal.innerHTML = `
-            <button class="modal-nav-btn prev" style="position:absolute; left: 40px; top: 50%; transform: translateY(-50%); font-size: 3rem; color: rgba(255,255,255,0.3); background: none; border: none; cursor: pointer; z-index: 100; transition: all 0.2s; padding: 20px;" onmouseover="this.style.color='#fff'; this.style.transform='translateY(-50%) scale(1.2)';" onmouseout="this.style.color='rgba(255,255,255,0.3)'; this.style.transform='translateY(-50%) scale(1)';" id="recRadarPrevBtnOuter"><i class="fa-solid fa-chevron-left"></i></button>
-            <button class="modal-nav-btn next" style="position:absolute; right: 40px; top: 50%; transform: translateY(-50%); font-size: 3rem; color: rgba(255,255,255,0.3); background: none; border: none; cursor: pointer; z-index: 100; transition: all 0.2s; padding: 20px;" onmouseover="this.style.color='#fff'; this.style.transform='translateY(-50%) scale(1.2)';" onmouseout="this.style.color='rgba(255,255,255,0.3)'; this.style.transform='translateY(-50%) scale(1)';" id="recRadarNextBtnOuter"><i class="fa-solid fa-chevron-right"></i></button>
+            <button type="button" class="modal-nav-btn prev" id="recRadarPrevBtnOuter" aria-label="Sugestão anterior"><i class="fa-solid fa-chevron-left"></i></button>
+            <button type="button" class="modal-nav-btn next" id="recRadarNextBtnOuter" aria-label="Próxima sugestão"><i class="fa-solid fa-chevron-right"></i></button>
 
-            <div id="recRadarContent" class="modal-content glass-panel" style="max-width: 900px; display:flex; flex-direction:row; background: rgba(15,15,20,0.95); position: relative; overflow: hidden; padding: 0;">
-                <!-- Background Image Layer -->
-                <div id="recRadarBg" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; background-size: cover; background-position: center; filter: blur(20px) brightness(0.2); z-index: 0; pointer-events: none;"></div>
-                
-                <!-- Left Column: DNA -->
-                <div style="flex: 1; min-width: 400px; padding: 25px; z-index: 1; display:flex; flex-direction:column; justify-content: space-between; position: relative;">
-                    
-                    <button type="button" class="btn-secondary btn-small" style="position: absolute; top: 15px; right: 15px; width: 32px; height: 32px; padding: 0; display: flex; align-items: center; justify-content: center; border-radius: 50%; z-index: 10; font-size: 1.1rem;" onclick="document.getElementById('recRadarModal').classList.add('hidden'); document.getElementById('recRadarVideoContainer').innerHTML = '';" title="Fechar">
+            <div id="recRadarContent" class="modal-content glass-panel rec-radar-content">
+                <div id="recRadarBg" class="rec-radar-bg"></div>
+
+                <div class="rec-radar-left">
+                    <button type="button" class="close-btn rec-radar-close-btn" id="btnRecRadarClose" title="Fechar" aria-label="Fechar">
                         <i class="fa-solid fa-xmark"></i>
                     </button>
 
                     <div>
-                        <div style="display: flex; align-items: flex-start; gap: 15px; margin-bottom: 20px;">
-                            <img id="recRadarCover" src="" style="width: 70px; height: 95px; object-fit: cover; border-radius: 6px; box-shadow: 0 4px 10px rgba(0,0,0,0.5);" />
-                            <div>
-                                <h3 id="recRadarTitle" style="margin-top:0; color:var(--primary); font-family:var(--font-display); font-size:1.3rem; margin-bottom: 5px;"></h3>
-                                <div id="recRadarMeta" style="font-size: 0.75rem; color: #aaa; margin-bottom: 8px;"></div>
-                                <p id="recRadarSubtitle" style="color:#a78bfa; font-size:0.8rem; margin-bottom: 0; font-style:italic; line-height: 1.3;"></p>
+                        <div class="rec-radar-header-row">
+                            <img id="recRadarCover" src="" class="rec-radar-cover" alt="Capa do jogo" />
+                            <div class="rec-radar-title-col">
+                                <h3 id="recRadarTitle" class="rec-radar-title"></h3>
+                                <div id="recRadarMeta" class="rec-radar-meta"></div>
+                                <p id="recRadarSubtitle" class="rec-radar-subtitle"></p>
                             </div>
                         </div>
-                        
-                        <div style="position: relative; height: 260px; width: 100%;">
+
+                        <div class="rec-radar-chart-wrap">
                             <canvas id="recRadarCanvas"></canvas>
                         </div>
                     </div>
-                    
-                    <div style="margin-top:20px; display: flex; flex-direction: row; gap: 10px; width: 100%;">
-                        <button type="button" class="btn-primary" style="flex: 1; justify-content: center; font-size: 1.2rem;" id="recRadarAddBtn" title="Adicionar aos Desejados"><i class="fa-solid fa-heart"></i></button>
-                        <button type="button" class="btn-danger" style="flex: 1; justify-content: center; font-size: 1.2rem;" id="recRadarIgnoreBtn" title="Rejeitar Sugestão"><i class="fa-solid fa-xmark"></i></button>
+
+                    <div class="rec-radar-actions">
+                        <button type="button" class="btn-primary" id="recRadarAddBtn" title="Adicionar aos Desejados"><i class="fa-solid fa-heart"></i></button>
+                        <button type="button" class="btn-danger" id="recRadarIgnoreBtn" title="Rejeitar Sugestão"><i class="fa-solid fa-xmark"></i></button>
                     </div>
                 </div>
 
-                <!-- Right Column: Video -->
-                <div style="flex: 1; z-index: 1; background: rgba(0,0,0,0.5); display: flex; flex-direction: column; justify-content: center; align-items: center; border-left: 1px solid rgba(255,255,255,0.05); min-height: 400px;" id="recRadarVideoContainer">
-                </div>
+                <div class="rec-radar-right" id="recRadarVideoContainer"></div>
             </div>
         `
         document.body.appendChild(modal)
+
+        const closeBtn = modal.querySelector('#btnRecRadarClose')
+        if (closeBtn) {
+            closeBtn.addEventListener('click', () => {
+                modal.classList.add('hidden')
+                const videoEl = document.getElementById('recRadarVideoContainer')
+                if (videoEl) videoEl.innerHTML = ''
+            })
+        }
     }
 
     const safeRecImage = sanitizeUrl(rec.image)
@@ -2484,7 +2541,7 @@ window.editHLTBForGame = async (game) => {
     if (!promptModal) {
         promptModal = document.createElement('div')
         promptModal.id = 'hltbPromptModal'
-        promptModal.className = 'modal-overlay hidden'
+        promptModal.className = 'modal-overlay modal-bottom-sheet hidden'
         promptModal.style.zIndex = '4005'
         document.body.appendChild(promptModal)
     }
@@ -2695,7 +2752,7 @@ window.editTargetPrice = async (gameId, currentPrice) => {
     if (!promptModal) {
         promptModal = document.createElement('div')
         promptModal.id = 'targetPricePromptModal'
-        promptModal.className = 'modal-overlay hidden'
+        promptModal.className = 'modal-overlay modal-bottom-sheet hidden'
         promptModal.style.zIndex = '4010'
         document.body.appendChild(promptModal)
     }
@@ -2786,7 +2843,7 @@ export const openFeedbackModal = () => {
     if (!modal) {
         modal = document.createElement('div')
         modal.id = 'feedbackModal'
-        modal.className = 'modal-overlay hidden'
+        modal.className = 'modal-overlay modal-bottom-sheet hidden'
         modal.style.zIndex = '4020'
         modal.innerHTML = `
             <div class="modal-content glass-panel feedback-modal-content">
@@ -2911,3 +2968,255 @@ export const openFeedbackModal = () => {
 }
 
 window.openFeedbackModal = openFeedbackModal
+
+// =====================================================
+// MOBILE APP-LIKE SUMMARY BAR, BOTTOM NAV & MORE SHEET
+// =====================================================
+let mobileDashboardExpanded = false
+
+const renderMobileSummaryBar = (allGames = [], isShared = false, currentFilter = 'collection', filteredGamesForTime = null) => {
+    const bar = document.getElementById('mobileSummaryBar')
+    const dashboardGrid = document.getElementById('dashboardGrid')
+    if (!bar) return
+
+    const jogosNaBase = allGames.filter(g => g.status !== 'Desejado' && g.status !== 'Vendido')
+    const count = currentFilter === 'wishlist'
+        ? allGames.filter(g => g.status === 'Desejado').length
+        : currentFilter === 'sold'
+            ? allGames.filter(g => g.status === 'Vendido').length
+            : currentFilter === 'store'
+                ? allGames.filter(g => g.status === 'À venda').length
+                : jogosNaBase.length
+
+    const { gamesWithData, mainHours } = computeHLTBTimeStats(filteredGamesForTime || allGames)
+    const secondaryChip = !isShared && currentFilter !== 'wishlist' && gamesWithData === 0
+        ? `<span class="mobile-summary-chip"><i class="fa-solid fa-coins"></i> ${escapeHtml(formatMoney(calculateInvestment(jogosNaBase)))}</span>`
+        : gamesWithData > 0
+            ? `<span class="mobile-summary-chip is-accent"><i class="fa-solid fa-clock"></i> ${mainHours}h</span>`
+            : ''
+
+    if (dashboardGrid) {
+        dashboardGrid.classList.toggle('mobile-expanded', mobileDashboardExpanded)
+    }
+
+    bar.innerHTML = `
+        <div class="mobile-summary-chips">
+            <span class="mobile-summary-chip"><i class="fa-solid fa-gamepad"></i> <strong>${count}</strong> jogos</span>
+            ${secondaryChip}
+        </div>
+        <button type="button" id="btnToggleMobileDashboard" class="mobile-summary-toggle" aria-expanded="${mobileDashboardExpanded ? 'true' : 'false'}">
+            <i class="fa-solid fa-chart-pie"></i>
+            <span>${mobileDashboardExpanded ? 'Ocultar' : 'Resumo & Gráficos'}</span>
+            <i class="fa-solid fa-chevron-${mobileDashboardExpanded ? 'up' : 'down'}"></i>
+        </button>
+    `
+
+    const toggleBtn = bar.querySelector('#btnToggleMobileDashboard')
+    if (toggleBtn) {
+        toggleBtn.addEventListener('click', () => {
+            mobileDashboardExpanded = !mobileDashboardExpanded
+            if (dashboardGrid) {
+                dashboardGrid.classList.toggle('mobile-expanded', mobileDashboardExpanded)
+            }
+            toggleBtn.setAttribute('aria-expanded', mobileDashboardExpanded ? 'true' : 'false')
+            toggleBtn.innerHTML = `
+                <i class="fa-solid fa-chart-pie"></i>
+                <span>${mobileDashboardExpanded ? 'Ocultar' : 'Resumo & Gráficos'}</span>
+                <i class="fa-solid fa-chevron-${mobileDashboardExpanded ? 'up' : 'down'}"></i>
+            `
+            if (mobileDashboardExpanded && typeof window.Chart !== 'undefined') {
+                window.requestAnimationFrame(() => {
+                    const canvas = document.getElementById('collectionChart')
+                    const chart = canvas ? window.Chart.getChart(canvas) : null
+                    if (chart) chart.resize()
+                })
+            }
+        })
+    }
+}
+
+export const closeMobileMoreSheet = () => {
+    document.getElementById('mobileMoreSheet')?.classList.add('hidden')
+    document.getElementById('mobileSheetBackdrop')?.classList.add('hidden')
+}
+
+window.closeMobileMoreSheet = closeMobileMoreSheet
+
+const openMobileMoreSheet = () => {
+    const sheet = document.getElementById('mobileMoreSheet')
+    const backdrop = document.getElementById('mobileSheetBackdrop')
+    if (!sheet || !backdrop) return
+
+    const state = appStore.get()
+    const isShared = state.isSharedMode
+    const currentUser = state.user
+    const activeTab = state.filter || 'collection'
+
+    const ownerToolsHtml = !isShared && currentUser
+        ? `
+            <div class="mobile-sheet-section-label">Ferramentas & Conta</div>
+            <div class="mobile-sheet-grid">
+                <button type="button" class="mobile-sheet-item" data-sheet-action="gametv">
+                    <i class="fa-solid fa-tv" style="color:#f43f5e"></i><span>Game TV</span>
+                </button>
+                <button type="button" class="mobile-sheet-item" data-sheet-action="compare">
+                    <i class="fa-solid fa-code-compare" style="color:#8b5cf6"></i><span>Comparar</span>
+                </button>
+                <button type="button" class="mobile-sheet-item" data-sheet-action="export">
+                    <i class="fa-solid fa-download" style="color:var(--secondary)"></i><span>Backup JSON</span>
+                </button>
+                <button type="button" class="mobile-sheet-item" data-sheet-action="followers">
+                    <i class="fa-solid fa-users" style="color:#a78bfa"></i><span>Seguidores</span>
+                </button>
+                <button type="button" class="mobile-sheet-item" data-sheet-action="following">
+                    <i class="fa-solid fa-user-group" style="color:#38bdf8"></i><span>Seguindo</span>
+                </button>
+                <button type="button" class="mobile-sheet-item" data-sheet-action="share">
+                    <i class="fa-solid fa-link" style="color:var(--secondary)"></i><span>Link Público</span>
+                </button>
+                <button type="button" class="mobile-sheet-item" data-sheet-action="edit-profile">
+                    <i class="fa-solid fa-user-pen"></i><span>Editar Perfil</span>
+                </button>
+                <button type="button" class="mobile-sheet-item" data-sheet-action="feedback">
+                    <i class="fa-solid fa-comment-dots" style="color:var(--primary)"></i><span>Feedback</span>
+                </button>
+                <button type="button" class="mobile-sheet-item is-danger" data-sheet-action="logout">
+                    <i class="fa-solid fa-power-off"></i><span>Sair</span>
+                </button>
+            </div>
+        `
+        : `
+            <div class="mobile-sheet-section-label">Rede & Navegação</div>
+            <div class="mobile-sheet-grid">
+                <button type="button" class="mobile-sheet-item" data-sheet-action="followers">
+                    <i class="fa-solid fa-users" style="color:#a78bfa"></i><span>Seguidores</span>
+                </button>
+                <button type="button" class="mobile-sheet-item" data-sheet-action="following">
+                    <i class="fa-solid fa-user-group" style="color:#38bdf8"></i><span>Seguindo</span>
+                </button>
+                <button type="button" class="mobile-sheet-item" data-sheet-action="home">
+                    <i class="fa-solid fa-house" style="color:var(--primary)"></i><span>${currentUser ? 'Minha Coleção' : 'Entrar'}</span>
+                </button>
+            </div>
+        `
+
+    sheet.innerHTML = `
+        <div class="mobile-sheet-handle" aria-hidden="true"></div>
+        <div class="mobile-sheet-header">
+            <h3>MAIS OPÇÕES</h3>
+            <button type="button" id="btnCloseMoreSheet" class="close-btn mobile-sheet-close" aria-label="Fechar menu">&times;</button>
+        </div>
+        <div class="mobile-sheet-body">
+            <div class="mobile-sheet-section-label">Categorias</div>
+            <div class="mobile-sheet-grid">
+                <button type="button" class="mobile-sheet-item${activeTab === 'backlog' ? ' is-active' : ''}" data-sheet-tab="backlog">
+                    <i class="fa-solid fa-layer-group" style="color:#a78bfa"></i><span>Backlog</span>
+                </button>
+                <button type="button" class="mobile-sheet-item${activeTab === 'store' ? ' is-active' : ''}" data-sheet-tab="store">
+                    <i class="fa-solid fa-shop" style="color:var(--warning)"></i><span>À Venda</span>
+                </button>
+                <button type="button" class="mobile-sheet-item${activeTab === 'sold' ? ' is-active' : ''}" data-sheet-tab="sold">
+                    <i class="fa-solid fa-handshake" style="color:var(--success)"></i><span>Vendidos</span>
+                </button>
+            </div>
+            ${ownerToolsHtml}
+        </div>
+    `
+
+    sheet.querySelector('#btnCloseMoreSheet')?.addEventListener('click', closeMobileMoreSheet)
+    backdrop.onclick = closeMobileMoreSheet
+
+    sheet.querySelectorAll('[data-sheet-tab]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const tab = btn.dataset.sheetTab
+            closeMobileMoreSheet()
+            document.querySelector(`.tab-btn[data-tab="${tab}"]`)?.click()
+        })
+    })
+
+    sheet.querySelectorAll('[data-sheet-action]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const action = btn.dataset.sheetAction
+            closeMobileMoreSheet()
+            if (action === 'gametv') window.gameTV?.toggle()
+            else if (action === 'compare') document.getElementById('btnCompare')?.click()
+            else if (action === 'export') document.getElementById('btnExport')?.click()
+            else if (action === 'followers') window.openNetwork?.('followers')
+            else if (action === 'following') window.openNetwork?.('following')
+            else if (action === 'share') {
+                const url = `${window.location.origin}${window.location.pathname}?u=${encodeURIComponent(state.sharedProfileName || '')}`
+                navigator.clipboard.writeText(url).then(() => showToast('Link do perfil copiado!', 'success'))
+            } else if (action === 'edit-profile') window.handleEditProfile?.()
+            else if (action === 'feedback') openFeedbackModal()
+            else if (action === 'logout') window.handleLogout?.()
+            else if (action === 'home') window.handleLogoClick?.()
+        })
+    })
+
+    backdrop.classList.remove('hidden')
+    sheet.classList.remove('hidden')
+}
+
+const renderMobileBottomNav = (state) => {
+    const nav = document.getElementById('mobileBottomNav')
+    if (!nav) return
+
+    const isShared = state.isSharedMode
+    const currentUser = state.user
+    const activeTab = state.filter || 'collection'
+    const isMoreActive = ['backlog', 'store', 'sold'].includes(activeTab)
+
+    nav.classList.remove('hidden')
+
+    const addButtonHtml = !isShared && currentUser
+        ? `
+            <button type="button" class="mobile-nav-btn is-cta" data-mobile-action="add-game" aria-label="Adicionar novo jogo">
+                <span class="mobile-nav-cta-pill"><i class="fa-solid fa-plus"></i></span>
+                <span>Novo</span>
+            </button>
+        `
+        : ''
+
+    nav.innerHTML = `
+        <button type="button" class="mobile-nav-btn${activeTab === 'collection' ? ' active' : ''}" data-mobile-tab="collection">
+            <i class="fa-solid fa-gamepad"></i>
+            <span>Coleção</span>
+        </button>
+        <button type="button" class="mobile-nav-btn${activeTab === 'wishlist' ? ' active' : ''}" data-mobile-tab="wishlist">
+            <i class="fa-solid fa-star"></i>
+            <span>Desejados</span>
+        </button>
+        ${addButtonHtml}
+        <button type="button" class="mobile-nav-btn${activeTab === 'feed' ? ' active' : ''}" data-mobile-tab="feed">
+            <i class="fa-solid fa-satellite-dish"></i>
+            <span>Feed</span>
+        </button>
+        <button type="button" class="mobile-nav-btn${isMoreActive ? ' active' : ''}" data-mobile-action="open-more">
+            <i class="fa-solid fa-ellipsis"></i>
+            <span>Mais</span>
+        </button>
+    `
+
+    nav.querySelectorAll('[data-mobile-tab]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            closeMobileMoreSheet()
+            const tab = btn.dataset.mobileTab
+            document.querySelector(`.tab-btn[data-tab="${tab}"]`)?.click()
+            window.scrollTo({ top: 0, behavior: 'smooth' })
+        })
+    })
+
+    nav.querySelector('[data-mobile-action="add-game"]')?.addEventListener('click', () => {
+        closeMobileMoreSheet()
+        document.getElementById('btnOpenAddModal')?.click()
+    })
+
+    nav.querySelector('[data-mobile-action="open-more"]')?.addEventListener('click', () => {
+        const sheet = document.getElementById('mobileMoreSheet')
+        if (sheet && !sheet.classList.contains('hidden')) {
+            closeMobileMoreSheet()
+        } else {
+            openMobileMoreSheet()
+        }
+    })
+}

@@ -534,11 +534,39 @@ const setupGlobalEvents = () => {
         if (isNotificationsOpen && panel && !panel.contains(e.target) && !clickedTrigger) {
             appStore.setState({ isNotificationsOpen: false })
         }
+
+        const mobileMenu = document.getElementById('mobileMenu')
+        const mobileToggle = document.getElementById('btnMobileMenuToggle')
+        if (
+            mobileMenu &&
+            !mobileMenu.classList.contains('hidden') &&
+            !mobileMenu.contains(e.target) &&
+            !(mobileToggle && mobileToggle.contains(e.target))
+        ) {
+            mobileMenu.classList.add('hidden')
+        }
+
+        const userDropdown = document.getElementById('userDropdown')
+        const dropdownTrigger = document.getElementById('userDropdownTrigger')
+        if (
+            userDropdown &&
+            !userDropdown.classList.contains('hidden') &&
+            !userDropdown.contains(e.target) &&
+            !(dropdownTrigger && dropdownTrigger.contains(e.target))
+        ) {
+            userDropdown.classList.add('hidden')
+        }
     })
 
     // --- NOVO: FECHAR COM ESC (HIERÁRQUICO) ---
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
+            const moreSheet = document.getElementById('mobileMoreSheet')
+            if (moreSheet && !moreSheet.classList.contains('hidden')) {
+                window.closeMobileMoreSheet?.()
+                return
+            }
+
             const visibleModals = Array.from(document.querySelectorAll('.modal-overlay:not(.hidden)'))
 
             if (visibleModals.length > 0) {

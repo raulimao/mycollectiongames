@@ -1,957 +1,1063 @@
 /* =====================================================
-   MOBILE RESPONSIVENESS - GAMEVAULT COLLECTION
-   Mobile-First Architecture
-   ===================================================== */
-
-/* =====================================================
-   CRITICAL MOBILE FIXES (<576px)
-   Using correct class names from style.css
-   ===================================================== */
-
-/* Ensure no horizontal scroll */
-html,
-body {
-    max-width: 100% !important;
-    overflow-x: hidden !important;
-}
-
-/* =====================================================
-   APP CONTAINER - CRITICAL FIX
-   style.css has: padding: 30px which is too much
-   ===================================================== */
-@media (max-width: 767px) {
-    .app-container {
-        padding: 10px !important;
-        padding-bottom: 80px !important;
-        max-width: 100% !important;
-        margin: 0 !important;
-    }
-}
-
-@media (max-width: 480px) {
-    .app-container {
-        padding: 8px !important;
-        padding-bottom: 60px !important;
-    }
-}
-
-/* =====================================================
-   GLASS HEADER - CRITICAL FIX
-   style.css has: padding: 20px 30px which is too much
-   ===================================================== */
-@media (max-width: 767px) {
-    .glass-header {
-        padding: 10px 12px !important;
-        margin-bottom: 15px !important;
-        gap: 8px !important;
-        flex-wrap: wrap !important;
-        top: 8px !important;
-        border-radius: 12px !important;
-    }
-
-    .header-left {
-        gap: 8px !important;
-        flex: 1 !important;
-        min-width: 0 !important;
-    }
-
-    .logo h1 {
-        font-size: 1rem !important;
-        letter-spacing: 0.5px !important;
-    }
-
-    .logo .icon {
-        font-size: 1rem !important;
-        margin-right: 5px !important;
-    }
-}
-
-@media (max-width: 400px) {
-    .glass-header {
-        padding: 8px 10px !important;
-        margin-bottom: 10px !important;
-    }
-
-    .header-left {
-        gap: 6px !important;
-    }
-
-    .logo h1 {
-        font-size: 0.9rem !important;
-    }
-}
-
-/* =====================================================
-   HEADER MOBILE - ULTRA OPTIMIZED
+   MOBILE APP-LIKE ARCHITECTURE — GAMEVAULT (<= 767px)
+   100% scoped inside @media (max-width: 767px).
+   Zero desktop leaks, zero dead selectors, zero !important abuse.
    ===================================================== */
 
 @media (max-width: 767px) {
-
-    /* Container adjustments */
-    body,
     html,
-    #appContainer {
-        max-width: 100vw !important;
-        overflow-x: hidden !important;
-    }
-
-    .app-header {
-        padding: 6px !important;
-        display: flex !important;
-        flex-direction: row !important;
-        justify-content: space-between !important;
-        /* Safe area for notch devices */
-        padding-left: max(6px, env(safe-area-inset-left)) !important;
-        padding-right: max(6px, env(safe-area-inset-right)) !important;
-        align-items: center !important;
-        gap: 6px !important;
-        flex-wrap: nowrap !important;
-        max-width: 100% !important;
-        overflow: visible !important;
-    }
-
-    /* LEFT SECTION: Brand + Blocks */
-    .header-left {
-        display: flex !important;
-        align-items: center !important;
-        gap: 6px !important;
-        flex: 1 1 auto !important;
-        min-width: 0 !important;
-        overflow: hidden !important;
-    }
-
-    .brand {
-        display: flex !important;
-        align-items: center !important;
-        gap: 4px !important;
-        flex-shrink: 0 !important;
-    }
-
-    .brand img {
-        width: 24px !important;
-        height: 24px !important;
-        flex-shrink: 0 !important;
-    }
-
-    .brand h1 {
-        font-size: 0.95rem !important;
-        margin: 0 !important;
-        letter-spacing: 1px !important;
-        white-space: nowrap !important;
-    }
-
-    .wallet-badge {
-        padding: 3px 6px !important;
-        font-size: 0.65rem !important;
-        white-space: nowrap !important;
-        flex-shrink: 0 !important;
-        max-width: none !important;
-        overflow: visible !important;
-    }
-
-    /* Hide "BLOCKS" text, keep only number + icon */
-    .wallet-badge span:not(:first-child) {
-        display: none !important;
-    }
-
-    .wallet-badge i {
-        font-size: 0.6rem !important;
-        margin-right: 2px !important;
-    }
-
-    /* CENTER SECTION: Mobile Stats Bar (below header) */
-    #headerActions {
-        display: flex !important;
-        width: 100% !important;
-        overflow-x: auto !important;
-        -webkit-overflow-scrolling: touch !important;
-        padding: 8px 0 !important;
-        gap: 12px !important;
-        scrollbar-width: none !important;
-        /* Firefox */
-        -ms-overflow-style: none !important;
-        /* IE/Edge */
-        order: 10 !important;
-        /* Push to bottom */
-        flex-wrap: nowrap !important;
-    }
-
-    /* Hide scrollbar */
-    #headerActions::-webkit-scrollbar {
-        display: none !important;
-    }
-
-    /* Make header wrap to accommodate stats below */
-    .app-header {
-        flex-wrap: wrap !important;
-    }
-
-    /* Stats inside headerActions - compact mobile version */
-    #headerActions>div {
-        display: flex !important;
-        gap: 10px !important;
-        align-items: center !important;
-        flex-shrink: 0 !important;
-        min-width: fit-content !important;
-    }
-
-    /* Individual stat items */
-    #headerActions strong {
-        font-size: 0.9rem !important;
-        color: var(--primary) !important;
-    }
-
-    #headerActions span {
-        font-size: 0.6rem !important;
-        color: #888 !important;
-        text-transform: uppercase !important;
-    }
-
-    /* XP Container mobile */
-    #xpContainer {
-        min-width: 140px !important;
-        max-width: 140px !important;
-        flex-shrink: 0 !important;
-    }
-
-    /* XP Bar mobile */
-    .xp-bar-bg {
-        height: 4px !important;
-    }
-
-    /* Visitor badge */
-    .badge.bg-playing {
-        font-size: 0.7rem !important;
-        padding: 4px 10px !important;
-        white-space: nowrap !important;
-    }
-
-    /* Dividers */
-    #headerActions>div>div[style*="border-left"] {
-        border-left: 1px solid rgba(255, 255, 255, 0.1) !important;
-        padding-left: 10px !important;
-        margin-left: 0 !important;
-    }
-
-    /* RIGHT SECTION: User + Menu */
-    #authActions {
-        display: flex !important;
-        align-items: center !important;
-        gap: 4px !important;
-        flex: 0 0 auto !important;
-        flex-shrink: 0 !important;
-    }
-
-    #authActions>div {
-        display: flex !important;
-        align-items: center !important;
-        gap: 4px !important;
-    }
-
-    .avatar-img {
-        width: 28px !important;
-        height: 28px !important;
-        flex-shrink: 0 !important;
-    }
-
-    /* Hide username text completely on mobile */
-    .user-name,
-    #authActions span:not(.user-name) {
-        display: none !important;
-    }
-
-    /* Visitor mode */
-    .badge.bg-playing {
-        font-size: 0.65rem !important;
-        padding: 2px 6px !important;
-    }
-
-    /* Compact action buttons with touch feedback */
-    #authActions button,
-    #authActions .icon-btn {
-        padding: 6px !important;
-        font-size: 0.75rem !important;
-        min-width: 36px !important;
-        min-height: 36px !important;
-        flex-shrink: 0 !important;
-        transition: transform 0.1s ease, opacity 0.1s ease !important;
-    }
-
-    /* Touch feedback */
-    #authActions button:active,
-    #authActions .icon-btn:active {
-        transform: scale(0.92) !important;
-        opacity: 0.7 !important;
-    }
-
-    /* Mobile menu positioning fix */
-    #mobileMenu {
-        position: fixed !important;
-        top: 50px !important;
-        right: 8px !important;
-        left: auto !important;
-        width: 180px !important;
-    }
-
-    #notifPanel {
-        position: fixed !important;
-        top: 50px !important;
-        right: 8px !important;
-        left: auto !important;
-        width: calc(100vw - 16px) !important;
-        max-width: 300px !important;
-    }
-}
-
-/* =====================================================
-   GAME GRID RESPONSIVE
-   ===================================================== */
-
-@media (max-width: 575px) {
-
-    /* 1 column on phones */
-    .games-grid {
-        grid-template-columns: 1fr !important;
-        gap: 15px !important;
-        margin-top: 20px !important;
-    }
-
-    .game-card {
-        height: 200px !important;
+    body {
         max-width: 100%;
+        overflow-x: hidden;
+        touch-action: manipulation;
     }
 
-    .game-card .game-title {
-        font-size: 0.85rem !important;
+    body {
+        background-attachment: scroll;
     }
 
-    .game-card .game-price {
-        font-size: 0.75rem !important;
+    .app-container {
+        padding: 8px 10px calc(92px + env(safe-area-inset-bottom, 0px));
+        max-width: 100%;
+        margin: 0;
     }
 
-    .game-card .badge {
-        font-size: 0.6rem !important;
-        padding: 3px 8px !important;
-    }
-}
-
-@media (min-width: 576px) and (max-width: 1023px) {
-
-    /* 2 columns on tablets */
-    .games-grid {
-        grid-template-columns: repeat(2, 1fr) !important;
-        gap: 20px !important;
-    }
-
-    .game-card {
-        height: 240px !important;
-    }
-}
-
-@media (min-width: 1024px) {
-
-    /* 4 columns on desktop */
-    .games-grid {
-        grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)) !important;
-    }
-}
-
-/* =====================================================
-   MODALS MOBILE
-   ===================================================== */
-
-@media (max-width: 575px) {
-    .modal-content {
-        width: 100% !important;
-        height: 100vh !important;
-        max-height: 100vh !important;
-        max-width: 100% !important;
-        margin: 0 !important;
-        border-radius: 0 !important;
-        overflow-y: auto;
-    }
-
-    .modal-header {
-        position: sticky;
-        top: 0;
-        z-index: 10;
-        background: var(--bg-dark);
-        padding: 15px !important;
-    }
-
-    .modal-body {
-        padding: 15px !important;
-    }
-
-    /* Close button larger */
-    .close-btn {
-        min-width: 48px !important;
-        min-height: 48px !important;
-        font-size: 1.5rem !important;
-    }
-
-    /* Form inputs taller */
-    .modal-content input,
-    .modal-content select,
-    .modal-content textarea {
-        min-height: 48px !important;
-        font-size: 16px !important;
-        /* Prevent iOS zoom */
-    }
-
-    .modal-content label {
-        font-size: 0.9rem !important;
-    }
-}
-
-@media (min-width: 576px) and (max-width: 767px) {
-    .modal-content {
-        width: 95% !important;
-        max-width: 95% !important;
-    }
-}
-
-/* =====================================================
-   CHARTS & KPIs MOBILE
-   ===================================================== */
-
-@media (max-width: 767px) {
-    .kpi-container {
-        grid-template-columns: 1fr !important;
-        gap: 10px !important;
-    }
-
-    .kpi-card {
-        padding: 12px !important;
-        min-height: auto !important;
-        overflow: hidden !important;
-        position: relative !important;
-    }
-
-    .kpi-card h3 {
-        font-size: 1.1rem !important;
-        word-wrap: break-word !important;
-        line-height: 1.2 !important;
-    }
-
-    .kpi-card small {
-        font-size: 0.65rem !important;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        max-width: 100% !important;
-    }
-
-    .kpi-card .badge {
-        font-size: 0.6rem !important;
-        padding: 3px 7px !important;
-    }
-
-    .chart-container {
-        padding: 10px !important;
-    }
-
-    .chart-container canvas {
-        max-height: 180px !important;
-    }
-
-    .chart-container h2 {
-        font-size: 0.8rem !important;
-    }
-
-    .dashboard-grid {
-        gap: 10px !important;
-    }
-
-    /* Controls panel */
-    .controls-panel {
-        padding: 10px !important;
-        flex-wrap: wrap;
-    }
-
-    .chart-tabs {
-        flex-wrap: wrap;
-        gap: 8px !important;
-    }
-
-    .chart-tab {
-        font-size: 0.75rem !important;
-        padding: 8px 12px !important;
-        min-height: 36px !important;
-    }
-
-    .filter-tabs {
-        overflow-x: auto;
-        -webkit-overflow-scrolling: touch;
-    }
-}
-
-/* =====================================================
-   FEED & SOCIAL MOBILE
-   ===================================================== */
-
-@media (max-width: 767px) {
-    .feed-card {
-        padding: 12px !important;
-    }
-
-    .feed-user {
-        gap: 10px !important;
-    }
-
-    .feed-user img {
-        width: 36px !important;
-        height: 36px !important;
-    }
-
-    .feed-user-info h4 {
-        font-size: 0.9rem !important;
-    }
-
-    .feed-user-info small {
-        font-size: 0.65rem !important;
-    }
-
-    .feed-actions {
-        gap: 15px !important;
-    }
-
-    .feed-actions button {
-        font-size: 0.85rem !important;
-    }
-}
-
-/* =====================================================
-   FORMS & BUTTONS MOBILE
-   ===================================================== */
-
-@media (max-width: 767px) {
-
-    .btn-primary,
-    .btn-secondary,
-    .btn {
-        min-height: 48px !important;
-        padding: 12px 20px !important;
-        font-size: 0.9rem !important;
-    }
-
-    .form-row {
-        flex-direction: column !important;
-        gap: 12px !important;
-    }
-
-    .form-group {
-        margin-bottom: 15px !important;
-    }
-
-    /* Status chips horizontal scroll */
-    .status-chips {
-        overflow-x: auto;
-        -webkit-overflow-scrolling: touch;
-        flex-wrap: nowrap !important;
-        padding-bottom: 5px;
-    }
-
-    .status-chip {
-        white-space: nowrap;
-        min-width: auto !important;
-    }
-}
-
-/* =====================================================
-   PERFORMANCE OPTIMIZATIONS MOBILE
-   ===================================================== */
-
-@media (max-width: 767px) {
-
-    /* Reduce glassmorphism blur (expensive) */
+    /* Reduce expensive blur on mobile GPUs */
     .glass-panel {
-        backdrop-filter: blur(5px) !important;
-        /* Was 10px */
-        -webkit-backdrop-filter: blur(5px) !important;
+        backdrop-filter: blur(10px);
+        -webkit-backdrop-filter: blur(10px);
+        border-radius: 14px;
     }
 
-    /* Simplified shadows */
-    .game-card,
-    .feed-card,
-    .kpi-card {
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3) !important;
-    }
-
-    /* Disable hover transitions on touch */
-    @media (hover: none) {
-
-        .game-card,
-        .btn,
-        .chart-tab {
-            transition: none !important;
-        }
-
-        .game-card:hover {
-            transform: none !important;
-        }
-    }
-}
-
-/* Reduce motion for accessibility */
-@media (prefers-reduced-motion: reduce) {
-
-    *,
-    *::before,
-    *::after {
-        animation-duration: 0.01ms !important;
-        animation-iteration-count: 1 !important;
-        transition-duration: 0.01ms !important;
-    }
-}
-
-/* =====================================================
-   UTILITIES MOBILE
-   ===================================================== */
-
-@media (max-width: 767px) {
-    .hide-mobile {
-        display: none !important;
-    }
-
-    .show-mobile {
-        display: block !important;
-    }
-
-    /* Padding adjustments */
-    #appContainer {
-        padding: 10px !important;
-    }
-
-    /* Compensate header padding */
-    .app-header {
-        margin: -4px -4px 6px -4px !important;
-    }
-
-    /* Prevent zoom on input focus (iOS) */
-    input[type="text"],
-    input[type="number"],
-    input[type="date"],
-    select,
-    textarea {
-        font-size: 16px !important;
-    }
-
-    /* Touch scroll improvements */
-    .modal-content,
-    .games-grid,
-    .feed-container {
-        -webkit-overflow-scrolling: touch;
-    }
-}
-
-/* =====================================================
-   TABLET OPTIMIZATIONS (768px - 1023px)
-   ===================================================== */
-
-@media (min-width: 768px) and (max-width: 1023px) {
-    .app-header {
-        padding: 15px 20px !important;
-    }
-
-    .games-grid {
-        grid-template-columns: repeat(2, 1fr) !important;
-    }
-
-    .modal-content {
-        width: 90% !important;
-        max-width: 700px !important;
-    }
-
-    .kpi-container {
-        grid-template-columns: repeat(2, 1fr) !important;
-    }
-}
-
-/* =====================================================
-   LANDSCAPE PHONES
-   ===================================================== */
-
-@media (max-height: 500px) and (orientation: landscape) {
-    .modal-content {
-        height: 95vh !important;
-        overflow-y: auto;
-    }
-
-    .app-header {
-        padding: 8px 15px !important;
-    }
-
-    .brand h1 {
-        font-size: 1rem !important;
-    }
-}
-
-/* =====================================================
-   20-POINT FIX: ULTRA-SMALL SCREENS (< 360px)
-   ===================================================== */
-
-@media (max-width: 359px) {
-
-    .brand h1 {
-        font-size: 0.85rem !important;
-    }
-
-    .wallet-badge {
-        font-size: 0.55rem !important;
-        padding: 2px 4px !important;
-    }
-
-    /* Fix #4: Notifications narrower */
-    #notifPanel {
-        width: calc(100vw - 10px) !important;
-        right: 5px !important;
-    }
-
-    #mobileMenu {
-        width: 160px !important;
-        right: 5px !important;
-    }
-}
-
-/* =====================================================
-   20-POINT FIX: TOUCH TARGETS 44px MINIMUM
-   ===================================================== */
-
-@media (max-width: 767px) {
-
-    /* Fix #5: All interactive elements 44px minimum */
-    #authActions button,
-    #authActions .icon-btn,
-    .chart-tab,
-    .btn,
-    .btn-primary,
-    .btn-secondary,
-    .close-btn {
-        min-width: 44px !important;
-        min-height: 44px !important;
-    }
-
-    /* Fix #18: Feed avatars larger */
-    .feed-user img,
-    .feed-card img.avatar {
-        width: 44px !important;
-        height: 44px !important;
-    }
-}
-
-/* =====================================================
-   20-POINT FIX: GAME CARDS IMPROVEMENTS
-   ===================================================== */
-
-@media (max-width: 767px) {
-
-    /* Fix #8: Badge minimum size */
-    .game-card .badge,
-    .badge {
-        font-size: 0.7rem !important;
-        padding: 4px 10px !important;
-        min-height: 24px !important;
-    }
-
-    /* Fix #9: Scroll indicator gradient */
-    .games-grid::after {
-        content: '';
-        position: absolute;
-        right: 0;
-        top: 0;
-        bottom: 0;
-        width: 30px;
-        background: linear-gradient(to left, var(--bg-dark), transparent);
-        pointer-events: none;
-        opacity: 0;
-        transition: opacity 0.3s;
-    }
-
-    .games-grid:hover::after {
-        opacity: 1;
-    }
-}
-
-/* =====================================================
-   20-POINT FIX: MODALS & FORMS SAFE AREA
-   ===================================================== */
-
-@media (max-width: 767px) {
-
-    /* Fix #10: iOS safe area in modals */
-    .modal-content {
-        padding-bottom: env(safe-area-inset-bottom, 20px) !important;
-    }
-
-    .modal-body {
-        padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)) !important;
-    }
-
-    /* Fix #12: Larger select inputs */
-    .modal-content select,
-    select {
-        min-height: 52px !important;
-        font-size: 16px !important;
-        padding: 12px !important;
-    }
-
-    /* Fix #13: Action buttons spacing */
-    .modal-content .btn-group,
-    .modal-content .actions,
-    .modal-content>div:last-child {
-        display: flex !important;
-        flex-direction: column !important;
-        gap: 12px !important;
-    }
-
-    .modal-content .btn-primary,
-    .modal-content .btn-secondary {
-        width: 100% !important;
-        margin: 0 !important;
-    }
-}
-
-/* =====================================================
-   20-POINT FIX: CHARTS & KPIS IMPROVEMENTS
-   ===================================================== */
-
-@media (max-width: 767px) {
-
-    /* Fix #14: Chart legend scroll */
-    .chart-container .legend,
-    .chartjs-legend,
-    canvas+ul {
-        max-width: 100% !important;
-        overflow-x: auto !important;
-        white-space: nowrap !important;
-        padding-bottom: 5px !important;
-        scrollbar-width: none !important;
-    }
-
-    .chart-container .legend::-webkit-scrollbar {
-        display: none !important;
-    }
-
-    /* Fix #15: KPI icons contained */
-    .kpi-card {
-        overflow: hidden !important;
-    }
-
-    .kpi-card .kpi-icon,
-    .kpi-card i {
-        position: relative !important;
-        right: auto !important;
-        top: auto !important;
-        margin-left: auto !important;
-    }
-
-    /* Fix #16: Chart tabs horizontal scroll with snap */
-    .chart-controls,
-    .chart-tabs {
-        overflow-x: auto !important;
-        -webkit-overflow-scrolling: touch !important;
-        scroll-snap-type: x mandatory !important;
-        scrollbar-width: none !important;
-        flex-wrap: nowrap !important;
-        gap: 6px !important;
-    }
-
-    .chart-controls::-webkit-scrollbar,
-    .chart-tabs::-webkit-scrollbar {
-        display: none !important;
-    }
-
-    .chart-tab {
-        scroll-snap-align: start !important;
-        flex-shrink: 0 !important;
-    }
-}
-
-/* =====================================================
-   20-POINT FIX: SOCIAL FEED IMPROVEMENTS
-   ===================================================== */
-
-@media (max-width: 767px) {
-
-    /* Fix #17: Feed cards max width */
-    .feed-card {
-        max-width: 100% !important;
-        margin: 0 auto !important;
-    }
-
-    .feed-container {
-        max-width: 600px !important;
-        margin: 0 auto !important;
-    }
-}
-
-/* =====================================================
-   20-POINT FIX: TOUCH FEEDBACK EVERYWHERE
-   ===================================================== */
-
-@media (max-width: 767px) {
-
-    /* Fix #20: Universal touch feedback */
-    button:active,
-    .btn:active,
-    .btn-primary:active,
-    .btn-secondary:active,
-    .icon-btn:active,
-    .chart-tab:active,
-    .game-card:active,
-    .feed-card:active,
-    .kpi-card:active,
-    a:active {
-        transform: scale(0.96) !important;
-        opacity: 0.8 !important;
-        transition: transform 0.1s, opacity 0.1s !important;
-    }
-
-    /* Fix #3: Menu backdrop */
-    .menu-backdrop {
-        position: fixed;
-        top: 0;
-        left: 0;
-        right: 0;
-        bottom: 0;
-        background: rgba(0, 0, 0, 0.5);
-        z-index: 9998;
+    /* =================================================
+       1. COMPACT 1-LINE APP HEADER (<= 56px)
+       ================================================= */
+    .header-desktop-only {
         display: none;
     }
 
-    .menu-backdrop.active {
-        display: block;
+    .header-mobile-only {
+        display: inline-flex;
     }
-}
 
-/* =====================================================
-   20-POINT FIX: BACK TO TOP BUTTON (FAB)
-   ===================================================== */
+    .glass-header {
+        position: sticky;
+        top: 6px;
+        min-height: 52px;
+        padding: 6px 10px;
+        margin-bottom: 10px;
+        border-radius: 14px;
+        gap: 8px;
+        flex-wrap: nowrap;
+        align-items: center;
+    }
 
-@media (max-width: 767px) {
+    .header-left {
+        gap: 6px;
+        flex: 0 0 auto;
+        min-width: 0;
+    }
 
-    /* Fix #2: Floating action button */
+    .logo {
+        display: inline-flex;
+        align-items: center;
+        min-height: 40px;
+    }
+
+    .logo .icon {
+        font-size: 1.15rem;
+        margin-right: 5px;
+    }
+
+    .logo h1 {
+        font-size: 1rem;
+        letter-spacing: 1px;
+    }
+
+    .user-profile {
+        flex: 1;
+        min-width: 0;
+        justify-content: flex-end;
+        gap: 6px;
+    }
+
+    #headerActions {
+        flex: 1;
+        min-width: 0;
+        justify-content: flex-end;
+        gap: 6px;
+    }
+
+    .header-center-wrap {
+        gap: 8px;
+        min-width: 0;
+        max-width: 100%;
+        justify-content: flex-end;
+    }
+
+    /* Hide redundant social counters from header on owner mobile (accessible via More Sheet) */
+    .header-center-wrap:not(.is-visitor) .header-social-stats {
+        display: none;
+    }
+
+    /* Visitor Mode compact 1-line identity */
+    .header-center-wrap.is-visitor {
+        gap: 6px;
+        flex-wrap: nowrap;
+        overflow: hidden;
+    }
+
+    .header-visitor-label,
+    .header-visitor-games-pill,
+    .header-center-wrap.is-visitor .header-social-stats {
+        display: none;
+    }
+
+    .header-visitor-badge-col {
+        min-width: 0;
+        max-width: 100%;
+    }
+
+    .header-visitor-pill {
+        font-size: 0.7rem;
+        padding: 4px 10px;
+        border-radius: 999px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 140px;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+    }
+
+    #authActions {
+        gap: 6px;
+        flex-shrink: 0;
+    }
+
+    .header-owner-actions {
+        margin-right: 0;
+        padding-right: 0;
+        border-right: none;
+        gap: 4px;
+    }
+
+    .header-avatar-img {
+        width: 32px;
+        height: 32px;
+        border-radius: 10px;
+    }
+
+    .notif-bell-btn,
+    .mobile-menu-toggle-btn {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.07);
+        color: #fff;
+        font-size: 1rem;
+    }
+
+    .header-follow-btn,
+    .header-login-btn {
+        min-height: 36px;
+        padding: 6px 10px;
+        font-size: 0.68rem;
+        white-space: nowrap;
+    }
+
+    /* Floating panels positioned cleanly below 52px header */
+    .notif-panel,
+    .mobile-menu-panel {
+        top: 64px;
+        right: 10px;
+    }
+
+    .notif-panel {
+        width: calc(100vw - 20px);
+        max-width: 340px;
+    }
+
+    .mobile-menu-panel {
+        width: 224px;
+    }
+
+    .mobile-menu-item {
+        min-height: 44px;
+    }
+
+    /* =================================================
+       2. MOBILE SUMMARY BAR & COLLAPSIBLE DASHBOARD
+       ================================================= */
+    .mobile-summary-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 8px 10px;
+        margin-bottom: 10px;
+        border-radius: 12px;
+        min-height: 48px;
+    }
+
+    .mobile-summary-chips {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+        flex-wrap: nowrap;
+        overflow: hidden;
+    }
+
+    .mobile-summary-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 5px 9px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        font-size: 0.74rem;
+        color: #e5e7eb;
+        white-space: nowrap;
+    }
+
+    .mobile-summary-chip i {
+        color: var(--primary);
+        font-size: 0.72rem;
+    }
+
+    .mobile-summary-chip.is-accent i {
+        color: var(--secondary);
+    }
+
+    .mobile-summary-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-height: 38px;
+        padding: 6px 10px;
+        border-radius: 10px;
+        border: 1px solid rgba(217, 70, 239, 0.35);
+        background: rgba(217, 70, 239, 0.14);
+        color: #f3e8ff;
+        font-size: 0.72rem;
+        font-weight: 700;
+        font-family: var(--font-ui);
+        cursor: pointer;
+        white-space: nowrap;
+        flex-shrink: 0;
+    }
+
+    /* Collapsed by default so 1st game card sits above the fold (Y <= 260px) */
+    .dashboard-grid {
+        display: none;
+        gap: 10px;
+        margin-bottom: 12px;
+    }
+
+    .dashboard-grid.mobile-expanded {
+        display: grid;
+        grid-template-columns: 1fr;
+    }
+
+    .kpi-group {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+        height: auto;
+    }
+
+    .kpi-card {
+        padding: 12px;
+        border-radius: 12px;
+        min-width: 0;
+    }
+
+    .kpi-label {
+        font-size: 0.62rem;
+        letter-spacing: 0.7px;
+    }
+
+    .kpi-value {
+        font-size: 1.15rem;
+        word-break: break-word;
+    }
+
+    .chart-container {
+        height: 270px;
+        padding: 12px;
+    }
+
+    .chart-header {
+        margin-bottom: 10px;
+        padding-bottom: 8px;
+        gap: 8px;
+    }
+
+    .chart-title-deco {
+        font-size: 0.65rem;
+    }
+
+    .chart-controls {
+        width: 100%;
+        display: flex;
+        gap: 6px;
+        overflow-x: auto;
+        scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .chart-controls::-webkit-scrollbar {
+        display: none;
+    }
+
+    .chart-tab {
+        flex-shrink: 0;
+        min-height: 36px;
+        padding: 6px 10px;
+        font-size: 0.68rem;
+    }
+
+    /* HLTB Time Stats — 2x2 Grid, ZERO horizontal clipping */
+    .time-stats-wrapper {
+        margin-top: 0;
+        border-radius: 12px;
+        overflow: visible;
+    }
+
+    .time-stats-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .time-stat-item {
+        justify-content: flex-start;
+        padding: 12px 10px;
+        gap: 10px;
+        border-right: 1px solid rgba(255, 255, 255, 0.05);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    }
+
+    .time-stat-item:nth-child(2n) {
+        border-right: none;
+    }
+
+    .time-stat-item:nth-last-child(-n + 2) {
+        border-bottom: none;
+    }
+
+    .time-stat-icon {
+        width: 34px;
+        height: 34px;
+        border-radius: 10px;
+        font-size: 0.95rem;
+    }
+
+    .time-stat-label {
+        font-size: 0.6rem;
+        letter-spacing: 0.4px;
+        line-height: 1.2;
+    }
+
+    .time-stat-value {
+        font-size: 1.1rem;
+    }
+
+    /* =================================================
+       3. CLEAN 1-ROW SEARCH & FILTER BAR
+       ================================================= */
+    .controls-panel {
+        padding: 8px 10px;
+        margin-bottom: 12px;
+        gap: 0;
+        border-radius: 12px;
+        overflow: visible;
+    }
+
+    /* Tabs and desktop tools moved to Bottom Nav + More Sheet */
+    .controls-panel .tabs-group,
+    .controls-panel .tools-wrapper,
+    .controls-panel .btn-new-game {
+        display: none;
+    }
+
+    .toolbar-actions {
+        width: 100%;
+        gap: 0;
+    }
+
+    .main-wrapper {
+        width: 100%;
+        display: flex;
+        flex-wrap: nowrap;
+        gap: 8px;
+        align-items: center;
+    }
+
+    .search-box {
+        flex: 1;
+        min-width: 0;
+        width: auto;
+        height: 44px;
+    }
+
+    .search-box input {
+        font-size: 16px;
+        line-height: 44px;
+        padding: 0 12px 0 38px;
+    }
+
+    .filter-fab {
+        flex: 0 0 auto;
+        height: 44px;
+        min-height: 44px;
+        padding: 0 14px;
+        font-size: 0.8rem;
+        border-radius: 10px;
+    }
+
+    /* =================================================
+       4. 2-COLUMN GAME GRID & COMPACT CARDS
+       ================================================= */
+    .games-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+        margin-top: 8px;
+    }
+
+    .game-card {
+        height: 228px;
+        border-radius: 14px;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+    }
+
+    .card-img-wrapper {
+        height: 100%;
+    }
+
+    .card-body {
+        padding: 10px 10px 34px;
+    }
+
+    .card-platform {
+        font-size: 0.62rem;
+        margin-bottom: 3px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .card-title {
+        font-size: 0.86rem;
+        line-height: 1.2;
+        margin-bottom: 6px;
+        white-space: normal;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+    }
+
+    .card-footer {
+        margin-bottom: 0;
+        gap: 4px;
+        flex-wrap: wrap;
+    }
+
+    .price-tag {
+        font-size: 0.7rem;
+        padding: 2px 6px;
+    }
+
+    .game-card .badge {
+        font-size: 0.56rem;
+        padding: 2px 6px;
+    }
+
+    .game-card .card-tags {
+        top: 6px;
+        right: 6px;
+        gap: 4px;
+    }
+
+    .mini-tag {
+        font-size: 0.52rem;
+        padding: 2px 5px;
+    }
+
+    .game-card .hltb-info-overlay {
+        height: 28px;
+        padding: 4px;
+        gap: 8px;
+    }
+
+    .hltb-metric {
+        font-size: 0.6rem;
+    }
+
+    .hltb-metric i {
+        font-size: 0.65rem;
+    }
+
+    /* Recommendations Carousel in Wishlist */
+    .recommendations-section {
+        margin-top: 8px;
+        margin-bottom: 14px;
+        padding: 14px 12px;
+    }
+
+    .recs-filters {
+        overflow-x: auto;
+        scrollbar-width: none;
+        gap: 8px;
+        margin-bottom: 14px;
+        padding-bottom: 2px;
+    }
+
+    .recs-filters::-webkit-scrollbar {
+        display: none;
+    }
+
+    .recs-filters .rec-pill {
+        min-height: 36px;
+        display: inline-flex;
+        align-items: center;
+        white-space: nowrap;
+        flex-shrink: 0;
+    }
+
+    .recs-btn-scroll {
+        display: none;
+    }
+
+    .rec-card {
+        min-width: 230px;
+        max-width: 230px;
+    }
+
+    .rec-btn-ignore {
+        opacity: 1;
+        width: 34px;
+        height: 34px;
+    }
+
+    /* Social Feed */
+    .feed-container {
+        gap: 12px;
+    }
+
+    .feed-card {
+        padding: 14px;
+    }
+
+    .feed-content {
+        gap: 12px;
+    }
+
+    .feed-img {
+        width: 74px;
+        height: 104px;
+    }
+
+    .feed-info h3 {
+        font-size: 0.98rem;
+    }
+
+    /* =================================================
+       5. BOTTOM NAVIGATION BAR & MORE SHEET
+       ================================================= */
+    .mobile-bottom-nav {
+        display: flex;
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 900;
+        background: rgba(12, 12, 18, 0.94);
+        backdrop-filter: blur(18px);
+        -webkit-backdrop-filter: blur(18px);
+        border-top: 1px solid rgba(255, 255, 255, 0.1);
+        padding: 6px 6px max(8px, env(safe-area-inset-bottom, 8px));
+        justify-content: space-around;
+        align-items: center;
+        gap: 2px;
+        box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.55);
+    }
+
+    .mobile-nav-btn {
+        flex: 1;
+        min-height: 48px;
+        min-width: 44px;
+        background: transparent;
+        border: none;
+        color: #9ca3af;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 3px;
+        font-size: 0.65rem;
+        font-weight: 600;
+        font-family: var(--font-ui);
+        border-radius: 10px;
+        cursor: pointer;
+        padding: 4px 2px;
+        transition: color 0.15s, background 0.15s;
+    }
+
+    .mobile-nav-btn i {
+        font-size: 1.1rem;
+    }
+
+    .mobile-nav-btn.active {
+        color: var(--primary);
+        background: rgba(217, 70, 239, 0.1);
+    }
+
+    .mobile-nav-btn.is-cta {
+        color: #fff;
+    }
+
+    .mobile-nav-cta-pill {
+        width: 34px;
+        height: 26px;
+        border-radius: 999px;
+        background: var(--grad-primary);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 2px 12px var(--primary-glow);
+    }
+
+    .mobile-nav-cta-pill i {
+        font-size: 0.9rem;
+        color: #fff;
+    }
+
+    .mobile-sheet-backdrop {
+        display: block;
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.65);
+        backdrop-filter: blur(4px);
+        z-index: 950;
+    }
+
+    .mobile-more-sheet {
+        display: flex;
+        flex-direction: column;
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 960;
+        max-height: 82dvh;
+        background: linear-gradient(180deg, #161622 0%, #0f0f16 100%);
+        border-top: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 20px 20px 0 0;
+        box-shadow: 0 -16px 40px rgba(0, 0, 0, 0.75);
+        padding: 10px 16px max(18px, env(safe-area-inset-bottom, 18px));
+        overflow-y: auto;
+    }
+
+    .mobile-sheet-handle {
+        width: 40px;
+        height: 4px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.22);
+        margin: 0 auto 10px;
+        flex-shrink: 0;
+    }
+
+    .mobile-sheet-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding-bottom: 10px;
+        margin-bottom: 12px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .mobile-sheet-header h3 {
+        margin: 0;
+        font-family: var(--font-num);
+        font-size: 0.85rem;
+        letter-spacing: 1.2px;
+        color: var(--secondary);
+    }
+
+    .mobile-sheet-close {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.06);
+        font-size: 1.4rem;
+    }
+
+    .mobile-sheet-section-label {
+        font-size: 0.68rem;
+        font-weight: 700;
+        letter-spacing: 1px;
+        text-transform: uppercase;
+        color: #9ca3af;
+        margin: 8px 0 10px;
+    }
+
+    .mobile-sheet-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 8px;
+        margin-bottom: 10px;
+    }
+
+    .mobile-sheet-item {
+        min-height: 62px;
+        padding: 10px 6px;
+        border-radius: 12px;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        background: rgba(255, 255, 255, 0.04);
+        color: #e5e7eb;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        font-size: 0.72rem;
+        font-weight: 600;
+        font-family: var(--font-ui);
+        cursor: pointer;
+        text-align: center;
+    }
+
+    .mobile-sheet-item i {
+        font-size: 1.05rem;
+    }
+
+    .mobile-sheet-item.is-active {
+        border-color: var(--primary);
+        background: rgba(217, 70, 239, 0.16);
+        color: #fff;
+    }
+
+    .mobile-sheet-item.is-danger {
+        color: var(--danger);
+        border-color: rgba(255, 51, 102, 0.25);
+    }
+
+    /* =================================================
+       6. MODALS — FULLSCREEN & BOTTOM SHEETS
+       ================================================= */
+    .modal-overlay {
+        padding: 0;
+    }
+
+    .modal-overlay.modal-fullscreen-mobile .modal-content {
+        width: 100vw;
+        max-width: 100vw;
+        height: 100dvh;
+        max-height: 100dvh;
+        border-radius: 0;
+        margin: 0;
+        overflow-y: auto;
+        overflow-x: hidden;
+        padding-bottom: env(safe-area-inset-bottom, 16px);
+    }
+
+    .modal-overlay.modal-bottom-sheet {
+        align-items: flex-end;
+    }
+
+    .modal-overlay.modal-bottom-sheet .modal-content {
+        width: 100vw;
+        max-width: 100vw;
+        height: auto;
+        max-height: 86dvh;
+        border-radius: 20px 20px 0 0;
+        margin: 0;
+        padding: 20px 16px max(20px, env(safe-area-inset-bottom, 20px));
+        overflow-y: auto;
+        overflow-x: hidden;
+    }
+
+    /* Ergonomic 44x44 close & header action buttons (NEVER width: 100%) */
+    .modal-content .close-btn,
+    .modal-floating-btn,
+    .rec-radar-close-btn {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+        max-width: 44px;
+        padding: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+    }
+
+    .modal-floating-close {
+        top: 12px;
+        right: 12px;
+    }
+
+    .modal-floating-edit {
+        top: 12px;
+        right: 64px;
+    }
+
+    .modal-header {
+        margin-bottom: 16px;
+        padding-bottom: 12px;
+        gap: 10px;
+    }
+
+    .modal-header h2 {
+        font-size: 1.15rem;
+    }
+
+    /* Prevent iOS zoom on inputs */
+    .modal-content input,
+    .modal-content select,
+    .modal-content textarea {
+        font-size: 16px;
+        min-height: 46px;
+    }
+
+    /* #gameModal (Add / Edit Game) */
+    .modal-hero-edit {
+        height: 120px;
+    }
+
+    .modal-hero-title-wrap {
+        left: 16px;
+        right: 16px;
+        bottom: 14px;
+    }
+
+    .modal-hero-title {
+        font-size: 1.3rem;
+    }
+
+    .modal-form-body {
+        padding: 16px;
+    }
+
+    .row-flex {
+        flex-direction: column;
+        gap: 0;
+    }
+
+    .tags-selector {
+        gap: 8px;
+    }
+
+    .tag-toggle {
+        min-height: 38px;
+        padding: 6px 12px;
+        display: inline-flex;
+        align-items: center;
+        width: auto;
+    }
+
+    .modal-form-actions {
+        position: sticky;
+        bottom: 0;
+        background: rgba(18, 18, 24, 0.96);
+        backdrop-filter: blur(8px);
+        margin: 20px -16px -16px;
+        padding: 12px 16px max(14px, env(safe-area-inset-bottom, 14px));
+        gap: 10px;
+    }
+
+    .modal-form-actions button {
+        min-height: 46px;
+    }
+
+    .modal-save-btn {
+        flex: 1;
+    }
+
+    /* #gameDetailModal */
+    .modal-hero-detail {
+        height: 180px;
+    }
+
+    .modal-detail-title {
+        font-size: 1.35rem;
+        line-height: 1.2;
+    }
+
+    .detail-body-layout {
+        padding: 16px;
+        gap: 16px;
+        flex-direction: column;
+    }
+
+    .detail-main-col,
+    .detail-sidebar-col {
+        min-width: 0;
+        width: 100%;
+        flex: none;
+        position: static;
+    }
+
+    /* #recRadarModal — Zero horizontal overflow */
+    .modal-nav-btn {
+        display: none;
+    }
+
+    .rec-radar-content {
+        flex-direction: column;
+        overflow-y: auto;
+        overflow-x: hidden;
+    }
+
+    .rec-radar-left {
+        min-width: 0;
+        width: 100%;
+        padding: 16px;
+        flex: none;
+    }
+
+    .rec-radar-close-btn {
+        top: 12px;
+        right: 12px;
+    }
+
+    .rec-radar-header-row {
+        padding-right: 52px;
+        gap: 12px;
+        margin-bottom: 14px;
+    }
+
+    .rec-radar-cover {
+        width: 60px;
+        height: 82px;
+    }
+
+    .rec-radar-title {
+        font-size: 1.05rem;
+    }
+
+    .rec-radar-chart-wrap {
+        height: 210px;
+    }
+
+    .rec-radar-actions {
+        margin-top: 14px;
+    }
+
+    .rec-radar-actions button {
+        min-height: 46px;
+    }
+
+    .rec-radar-right {
+        min-height: 220px;
+        width: 100%;
+        border-left: none;
+        border-top: 1px solid rgba(255, 255, 255, 0.08);
+        padding: 12px;
+        flex: none;
+    }
+
+    /* #compareModal */
+    .compare-modal-header {
+        padding: 14px 16px;
+    }
+
+    .compare-modal-body {
+        padding: 14px;
+    }
+
+    .compare-stats-grid {
+        gap: 10px;
+    }
+
+    .compare-summary-grid {
+        gap: 8px;
+    }
+
+    /* #networkModal & #feedbackModal */
+    #networkList .btn-small {
+        min-height: 38px;
+        padding: 6px 12px;
+        font-size: 0.72rem;
+    }
+
+    .feedback-actions {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+    }
+
+    .feedback-actions button {
+        min-height: 46px;
+    }
+
+    /* #filterDrawer */
+    .filter-drawer {
+        width: 100vw;
+        max-width: 100vw;
+    }
+
+    .fd-header {
+        padding: 14px 16px;
+    }
+
+    .fd-close {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+    }
+
+    .fd-body {
+        padding: 0 16px 16px;
+    }
+
+    .tag-filter-btn {
+        min-height: 36px;
+        padding: 6px 12px;
+        display: inline-flex;
+        align-items: center;
+    }
+
+    .fd-footer {
+        padding: 12px 16px max(14px, env(safe-area-inset-bottom, 14px));
+    }
+
+    .fd-clear-btn {
+        min-height: 44px;
+    }
+
+    /* Back to Top FAB above Bottom Nav */
     .back-to-top {
-        position: fixed !important;
-        bottom: calc(20px + env(safe-area-inset-bottom, 0px)) !important;
-        right: 16px !important;
-        width: 48px !important;
-        height: 48px !important;
-        border-radius: 50% !important;
-        background: var(--primary) !important;
-        color: white !important;
-        border: none !important;
-        box-shadow: 0 4px 15px rgba(217, 70, 239, 0.4) !important;
-        cursor: pointer !important;
-        z-index: 1000 !important;
-        display: flex !important;
-        align-items: center !important;
-        justify-content: center !important;
-        font-size: 1.2rem !important;
+        display: flex;
+        position: fixed;
+        bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+        right: 14px;
+        width: 44px;
+        height: 44px;
+        border-radius: 50%;
+        background: var(--primary);
+        color: #fff;
+        border: none;
+        box-shadow: 0 4px 16px rgba(217, 70, 239, 0.45);
+        align-items: center;
+        justify-content: center;
+        font-size: 1rem;
+        z-index: 880;
         opacity: 0;
         visibility: hidden;
-        transition: opacity 0.3s, visibility 0.3s, transform 0.3s !important;
+        transition: opacity 0.25s, visibility 0.25s;
     }
 
     .back-to-top.visible {
@@ -959,221 +1065,20 @@ body {
         visibility: visible;
     }
 
-    .back-to-top:active {
-        transform: scale(0.9) !important;
+    /* Toast above Bottom Nav */
+    .toast-container {
+        left: 12px;
+        right: 12px;
+        bottom: calc(74px + env(safe-area-inset-bottom, 0px));
     }
 }
 
-/* =====================================================
-   20-POINT FIX: PERFORMANCE & ACCESSIBILITY
-   ===================================================== */
-
-/* Fix #19: Complete reduced motion */
 @media (prefers-reduced-motion: reduce) {
-
     *,
     *::before,
     *::after {
-        animation: none !important;
-        animation-duration: 0.001ms !important;
-        animation-iteration-count: 1 !important;
-        transition: none !important;
-        transition-duration: 0.001ms !important;
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
         scroll-behavior: auto !important;
-    }
-
-    .game-card:hover,
-    .btn:hover,
-    .feed-card:hover {
-        transform: none !important;
-    }
-}
-
-/* Low battery / power saver mode */
-@media (prefers-reduced-motion: reduce),
-(update: slow) {
-    .glass-panel {
-        backdrop-filter: none !important;
-        -webkit-backdrop-filter: none !important;
-        background: rgba(20, 20, 25, 0.95) !important;
-    }
-
-    #particles-js {
-        display: none !important;
-    }
-}
-
-/* =====================================================
-   20-POINT FIX: SKELETON LOADING STATES
-   ===================================================== */
-
-@media (max-width: 767px) {
-
-    /* Fix #7: Skeleton placeholders */
-    .skeleton {
-        background: linear-gradient(90deg,
-                rgba(255, 255, 255, 0.05) 25%,
-                rgba(255, 255, 255, 0.1) 50%,
-                rgba(255, 255, 255, 0.05) 75%);
-        background-size: 200% 100%;
-        animation: shimmer 1.5s infinite;
-        border-radius: 8px;
-    }
-
-    @keyframes shimmer {
-        0% {
-            background-position: -200% 0;
-        }
-
-        100% {
-            background-position: 200% 0;
-        }
-    }
-
-    .game-card.loading .game-image,
-    .game-card.loading .game-title,
-    .game-card.loading .game-price {
-        color: transparent !important;
-    }
-
-    .game-card.loading::before {
-        content: '';
-        position: absolute;
-        inset: 0;
-        background: linear-gradient(90deg,
-                transparent,
-                rgba(255, 255, 255, 0.1),
-                transparent);
-        animation: shimmer 1.5s infinite;
-    }
-}
-
-/* =====================================================
-   20-POINT FIX: INPUT FOCUS SCROLL FIX
-   ===================================================== */
-
-@media (max-width: 767px) {
-
-    /* Fix #11: Scroll input into view on focus */
-    .modal-content input:focus,
-    .modal-content select:focus,
-    .modal-content textarea:focus {
-        scroll-margin-top: 100px !important;
-    }
-
-    /* Ensure modal scrolls to focused input */
-    .modal-content {
-        scroll-padding-top: 100px !important;
-    }
-}
-
-/* =====================================================
-   SAMSUNG S8+ TESTED FIXES (360x740)
-   ===================================================== */
-
-/* Horizontal Scroll for Collection Tabs */
-.controls-panel {
-    overflow-x: auto !important;
-    white-space: nowrap !important;
-    padding-bottom: 12px !important;
-    display: flex !important;
-    align-items: center !important;
-    scrollbar-width: none !important;
-    /* Firefox */
-    -webkit-overflow-scrolling: touch !important;
-}
-
-.controls-panel::-webkit-scrollbar {
-    display: none !important;
-}
-
-#tabContainer,
-.tab-btn-container {
-    display: flex !important;
-    flex-wrap: nowrap !important;
-    gap: 10px !important;
-    min-width: max-content !important;
-}
-
-/* Analytics Chart Tabs Horizontal Scroll */
-.chart-controls {
-    display: flex !important;
-    overflow-x: auto !important;
-    white-space: nowrap !important;
-    gap: 10px !important;
-    padding-bottom: 8px !important;
-    scrollbar-width: none !important;
-    -webkit-overflow-scrolling: touch !important;
-}
-
-.chart-controls::-webkit-scrollbar {
-    display: none !important;
-}
-
-/* Modal Form Stacking for Small Screens */
-@media (max-width: 480px) {
-    .form-row {
-        display: flex !important;
-        flex-direction: column !important;
-        gap: 15px !important;
-    }
-
-    .form-group {
-        width: 100% !important;
-        margin-bottom: 0 !important;
-    }
-
-    .modal-content {
-        padding: 20px !important;
-    }
-
-    /* Full width buttons in modal */
-    .modal-content .btn,
-    .modal-content button {
-        width: 100% !important;
-    }
-}
-
-/* Samsung S8+ and similar ultra-narrow (360px) */
-@media (max-width: 360px) {
-    .brand h1 {
-        font-size: 0.8rem !important;
-        letter-spacing: 0.5px !important;
-    }
-
-    .user-stats {
-        gap: 8px !important;
-    }
-
-    .stat-item span {
-        font-size: 0.55rem !important;
-    }
-
-    .avatar-img {
-        width: 24px !important;
-        height: 24px !important;
-    }
-
-    #authActions button,
-    #authActions .icon-btn {
-        min-width: 32px !important;
-        min-height: 32px !important;
-        padding: 4px !important;
-    }
-
-    /* Smaller tabs */
-    .chart-tab {
-        font-size: 0.65rem !important;
-        padding: 6px 8px !important;
-        min-height: 32px !important;
-    }
-
-    /* Compact KPIs */
-    .kpi-card h3 {
-        font-size: 0.95rem !important;
-    }
-
-    .kpi-card small {
-        font-size: 0.55rem !important;
     }
 }

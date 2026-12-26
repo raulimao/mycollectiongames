@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#141422"/>
+      <stop offset="100%" stop-color="#0a0a0c"/>
+    </linearGradient>
+    <linearGradient id="neon" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#d946ef"/>
+      <stop offset="100%" stop-color="#0ea5e9"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect x="24" y="24" width="464" height="464" rx="92" fill="none" stroke="url(#neon)" stroke-width="14"/>
+  <!-- Stylized Gamepad Silhouette -->
+  <path d="M162 204h188c38 0 68 30 68 68v26c0 30-22 52-48 52-18 0-34-10-44-24l-18-24h-104l-18 24c-10 14-26 24-44 24-26 0-48-22-48-52v-26c0-38 30-68 68-68z" fill="#181826" stroke="url(#neon)" stroke-width="14" stroke-linejoin="round"/>
+  <!-- D-Pad -->
+  <rect x="166" y="244" width="18" height="52" rx="5" fill="#0ea5e9"/>
+  <rect x="149" y="261" width="52" height="18" rx="5" fill="#0ea5e9"/>
+  <!-- Action Buttons -->
+  <circle cx="332" cy="252" r="12" fill="#d946ef"/>
+  <circle cx="356" cy="276" r="12" fill="#00ff9d"/>
+  <circle cx="308" cy="276" r="12" fill="#0ea5e9"/>
+  <circle cx="332" cy="300" r="12" fill="#f59e0b"/>
+</svg>
