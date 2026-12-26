@@ -28,7 +28,7 @@ jobs:
         run: ruff check server.py tests/
 
       - name: Run Pytest suite
-        run: pytest tests/ -v
+        run: python -m pytest tests/ -v
 
   frontend:
     name: Frontend (ESLint + Jest)
@@ -37,10 +37,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Node.js 20
+      - name: Set up Node.js 24
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
           cache: 'yarn'
 
       - name: Install JS dependencies

@@ -71,4 +71,15 @@ describe('proxy.js - Unit Tests', () => {
         await expect(postProxyJson('/proxy/fail', { a: 1 }, 1000)).rejects.toThrow('Proxy 503')
         expect(global.fetch).toHaveBeenCalledTimes(2)
     })
+
+    it('should reject immediately without calling fetch when proxyEndpoints returns empty [] (static host)', async () => {
+        Config.proxyEndpoints = jest.fn(() => [])
+        global.fetch = jest.fn()
+
+        await expect(postProxy('/proxy/youtube', { query: 'zelda' }, 1000)).rejects.toThrow('Proxy indisponível')
+        await expect(postProxyJson('/proxy/rawg/details', { gameName: 'Zelda' }, 1000)).rejects.toThrow(
+            'Proxy indisponível'
+        )
+        expect(global.fetch).not.toHaveBeenCalled()
+    })
 })

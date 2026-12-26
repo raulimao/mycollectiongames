@@ -28,17 +28,37 @@ export const Config = {
     // RAWG API Key opcional do usuário (vazia por padrão — servidor usa .env/RAWG_API_KEY)
     RAWG_API_KEY: safeGetStorage('rawg_api_key'),
 
-    // Base dos proxies (/proxy/*). '' = mesmo domínio (server.py ou funções na nuvem no mesmo host).
-    // Em produção, defina uma URL absoluta: localStorage.setItem('proxy_base', 'https://seu-backend')
+    // Base padrão opcional de backend remoto (ex.: URL do container Docker em nuvem)
+    DEFAULT_PROXY_BASE: '',
+
+    // Base dos proxies (/proxy/*). '' = mesmo domínio (server.py ou container no mesmo host).
+    // Em produção estática (ex.: GitHub Pages), defina: localStorage.setItem('proxy_base', 'https://seu-backend')
     PROXY_BASE: safeGetStorage('proxy_base'),
 
+    // Retorna true se houver backend Smart Proxy acessível (evita POST 405 em hosts estáticos como *.github.io)
+    isProxyAvailable(loc = typeof window !== 'undefined' ? window.location : null) {
+        const base = String(this.PROXY_BASE || this.DEFAULT_PROXY_BASE || '').trim()
+        if (base) return true
+        const hostname = String(loc?.hostname || '').toLowerCase()
+        if (hostname.endsWith('.github.io')) return false
+        return Boolean(loc?.origin)
+    },
+
     // Lista de endpoints candidatos para um caminho de proxy (ex.: '/proxy/hltb')
-    proxyEndpoints(path) {
-        const base = String(this.PROXY_BASE || '').replace(/\/$/, '')
+    proxyEndpoints(path, loc = typeof window !== 'undefined' ? window.location : null) {
+        const base = String(this.PROXY_BASE || this.DEFAULT_PROXY_BASE || '')
+            .trim()
+            .replace(/\/$/, '')
         if (base) return [`${base}${path}`]
-        const endpoints = [`${window.location.origin}${path}`]
-        const isLocalHost = ['localhost', '127.0.0.1'].includes(window.location.hostname)
-        if (isLocalHost && window.location.port !== '5500') {
+
+        const hostname = String(loc?.hostname || '').toLowerCase()
+        if (!loc?.origin || hostname.endsWith('.github.io')) {
+            return []
+        }
+
+        const endpoints = [`${loc.origin}${path}`]
+        const isLocalHost = ['localhost', '127.0.0.1'].includes(hostname)
+        if (isLocalHost && String(loc.port || '') !== '5500') {
             endpoints.push(`http://localhost:5500${path}`)
         }
         return endpoints

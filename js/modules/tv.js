@@ -1,4 +1,5 @@
 import { appStore } from './store.js'
+import { Config } from '../config.js'
 import { GameService, CacheService } from '../services/api.js'
 import { postProxyJson } from '../services/proxy.js'
 import { escapeHtml } from '../utils/sanitize.js'
@@ -199,7 +200,7 @@ const playBumperChord = () => {
 }
 
 const fetchYoutubeVideoIds = async (query) => {
-    if (!query) return []
+    if (!query || !Config.isProxyAvailable()) return []
     const cacheKey = `yt_v3_${query.toLowerCase().replace(/\s+/g, '_')}`
     const cachedIds = await CacheService.get(cacheKey)
     if (Array.isArray(cachedIds) && cachedIds.length > 0) return cachedIds
@@ -1487,6 +1488,11 @@ const renderTVResult = (result) => {
             }
         }, 500)
     } else {
+        if (!Config.isProxyAvailable()) {
+            renderStaticProxyNotice()
+            return
+        }
+
         tvBox.setTitle('Sem Sinal')
         tvBox.body.innerHTML =
             '<div style="display:flex; flex-direction:column; gap:12px; justify-content:center; align-items:center; height:100%; color: #666; font-family: var(--font-num); background: #000;"><span>Sinal Perdido (Sem vídeos encontrados)</span><button onclick="if(window.gameTV) window.gameTV.next()" style="background:#f43f5e; color:white; border:none; padding:6px 14px; border-radius:6px; cursor:pointer; font-family:var(--font-ui); font-weight:700;">Tentar Novamente</button></div>'
@@ -1499,6 +1505,13 @@ const renderTVResult = (result) => {
             }, 5000)
         }
     }
+}
+
+const renderStaticProxyNotice = () => {
+    if (!tvBox || !tvBox.body) return
+    tvBox.setTitle('Game TV — Modo Estático')
+    tvBox.body.innerHTML =
+        '<div style="display:flex; flex-direction:column; gap:12px; justify-content:center; align-items:center; height:100%; padding:24px; text-align:center; color:#cbd5e1; font-family:var(--font-ui, sans-serif); background:#050507;"><i class="fa-solid fa-satellite-dish" style="font-size:2rem; color:#8b5cf6; opacity:0.85;"></i><strong style="font-family:var(--font-num, monospace); color:#fff; letter-spacing:1px;">SMART PROXY OFFLINE NO GITHUB PAGES</strong><p style="margin:0; max-width:420px; font-size:0.85rem; color:#94a3b8; line-height:1.5;">A Game TV requer o backend Python (<code>server.py</code>) ativo. Execute localmente via <code>start.bat</code> ou configure o backend remoto em <code>PROXY_BASE</code>.</p></div>'
 }
 
 const renderAdultVaultBumper = async (sessionId, nextChannelMeta, nextResult) => {
@@ -1532,6 +1545,12 @@ const playNext = async (preferredGame = null, forceBumper = false, options = {})
 
     const sessionId = ++currentZapSessionId
     cleanupTVTimers(tvBox)
+
+    if (!Config.isProxyAvailable()) {
+        renderStaticProxyNotice()
+        return
+    }
+
     zapCounter += 1
 
     const channelInfo = CHANNEL_META[currentTVChannel] || CHANNEL_META.MIX

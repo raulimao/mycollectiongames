@@ -26,14 +26,31 @@ const safeSetStorage = (key, value) => {
 
 export const Config = {
     RAWG_API_KEY: safeGetStorage('rawg_api_key'),
+    DEFAULT_PROXY_BASE: '',
     PROXY_BASE: safeGetStorage('proxy_base'),
 
-    proxyEndpoints(path) {
-        const base = String(this.PROXY_BASE || '').replace(/\/$/, '')
+    isProxyAvailable(loc = typeof window !== 'undefined' ? window.location : null) {
+        const base = String(this.PROXY_BASE || this.DEFAULT_PROXY_BASE || '').trim()
+        if (base) return true
+        const hostname = String(loc?.hostname || '').toLowerCase()
+        if (hostname.endsWith('.github.io')) return false
+        return Boolean(loc?.origin)
+    },
+
+    proxyEndpoints(path, loc = typeof window !== 'undefined' ? window.location : null) {
+        const base = String(this.PROXY_BASE || this.DEFAULT_PROXY_BASE || '')
+            .trim()
+            .replace(/\/$/, '')
         if (base) return [`${base}${path}`]
-        const endpoints = [`${window.location.origin}${path}`]
-        const isLocalHost = ['localhost', '127.0.0.1'].includes(window.location.hostname)
-        if (isLocalHost && window.location.port !== '5500') {
+
+        const hostname = String(loc?.hostname || '').toLowerCase()
+        if (!loc?.origin || hostname.endsWith('.github.io')) {
+            return []
+        }
+
+        const endpoints = [`${loc.origin}${path}`]
+        const isLocalHost = ['localhost', '127.0.0.1'].includes(hostname)
+        if (isLocalHost && String(loc.port || '') !== '5500') {
             endpoints.push(`http://localhost:5500${path}`)
         }
         return endpoints
