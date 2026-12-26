@@ -376,11 +376,12 @@ body {
 
 .feed-card {
     padding: 20px;
+}
 
-    .feed-card:hover {
-        transform: translateY(-3px);
-        border-color: rgba(255, 255, 255, 0.15);
-    }
+.feed-card:hover {
+    transform: translateY(-3px);
+    border-color: rgba(255, 255, 255, 0.15);
+}
 
     .btn-danger {
         background: linear-gradient(135deg, #ef4444, #b91c1c);

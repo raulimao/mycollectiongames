@@ -18,17 +18,15 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 
     <link rel="stylesheet" href="css/style.css">
-    <link rel="stylesheet" href="css/components.css">
+    <link rel="stylesheet" href="css/components.css?v=5">
     <link rel="stylesheet" href="css/mobile.css">
 
-    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <script src="https://unpkg.com/winbox@0.2.82/dist/winbox.bundle.min.js"></script>
-
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
-    <!-- SheetJS for Excel Export -->
-    <script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js"></script>
+    <!-- Bibliotecas de terceiros carregadas com defer para não bloquear a renderização inicial do DOM -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js" defer></script>
+    <script src="https://unpkg.com/winbox@0.2.82/dist/winbox.bundle.min.js" defer></script>
+    <!-- SheetJS para Exportação Excel -->
+    <script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js" defer></script>
 </head>
 
 <body>
@@ -124,6 +122,9 @@
                     <small>(Limpar)</small>
                 </div>
             </div>
+
+            <!-- TIME STATS (HLTB) -->
+            <div id="timeStatsContainer" class="time-stats-wrapper glass-panel" style="grid-column: 1 / -1; justify-content: center; background: var(--bg-card-glass); margin-top: -10px;"></div>
         </section>
 
         <section class="controls-panel glass-panel">
@@ -362,13 +363,17 @@
     </div>
 
     <div id="gameModal" class="modal-overlay hidden">
-        <div class="modal-content glass-panel">
-            <div class="modal-header">
-                <h2 id="modalTitle">Adicionar Jogo</h2>
-                <button id="btnCloseModal" class="close-btn">&times;</button>
+        <div class="modal-content glass-panel" style="max-width: 650px; padding: 0; overflow: hidden; max-height: 90vh; overflow-y: auto;">
+            <div id="editModalHero" style="height: 150px; background: #111; background-size: cover; background-position: center; position: relative;">
+                <div style="position: absolute; inset: 0; background: linear-gradient(to top, rgba(20,20,22,1) 0%, rgba(20,20,22,0.4) 100%);"></div>
+                <button id="btnCloseModal" class="close-btn" style="position: absolute; top: 15px; right: 20px; z-index: 10; background: rgba(0,0,0,0.5); backdrop-filter: blur(5px); width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center;">&times;</button>
+                <div style="position: absolute; bottom: 20px; left: 30px;">
+                    <h2 id="modalTitle" style="font-family: var(--font-num); font-size: 1.8rem; text-shadow: 0 0 10px rgba(0,0,0,0.8); margin: 0;">ADICIONAR JOGO</h2>
+                </div>
             </div>
-            <form id="gameForm">
-                <input type="hidden" id="editGameId">
+            <div style="padding: 30px;">
+                <form id="gameForm">
+                    <input type="hidden" id="editGameId">
                 <div class="input-group">
                     <label>Nome do Jogo (Busca Automática)</label>
                     <input type="text" id="inputGameName" placeholder="Ex: Cyberpunk 2077..." autocomplete="off"
@@ -433,25 +438,28 @@
                     </div>
                     <input type="hidden" id="inputTags">
                 </div>
-                <input type="hidden" id="inputImage">
-                <div class="modal-actions">
-                    <button type="button" id="btnDeleteGame" class="btn-danger hidden">Excluir</button>
-                    <button type="submit" class="btn-primary">Salvar Jogo</button>
-                </div>
-            </form>
+                    <input type="hidden" id="inputImage">
+                    <div class="modal-actions" style="display: flex; justify-content: space-between; align-items: center; margin-top: 30px; border-top: 1px solid rgba(255,255,255,0.05); padding-top: 20px;">
+                        <button type="button" id="btnDeleteGame" class="btn-danger hidden" style="background: transparent; border: 1px solid rgba(255,0,0,0.3); color: #ff4444; padding: 10px 20px; border-radius: 8px; font-weight: bold; transition: 0.2s;"><i class="fa-solid fa-trash"></i> EXCLUIR</button>
+                        <button type="submit" class="btn-primary" style="padding: 10px 24px; font-size: 1rem; border-radius: 8px; margin-left: auto;">SALVAR JOGO <i class="fa-solid fa-check" style="margin-left: 5px;"></i></button>
+                    </div>
+                </form>
+            </div>
         </div>
     </div>
 
     <div id="gameDetailModal" class="modal-overlay hidden" style="z-index: 3500;">
         <div class="modal-content glass-panel"
-            style="max-width: 800px; padding: 0; overflow: hidden; max-height: 90vh; overflow-y: auto;">
+            style="max-width: 1000px; padding: 0; overflow: hidden; max-height: 90vh; overflow-y: auto;">
             <div id="detailHero"
                 style="height: 200px; background-size: cover; background-position: center; position: relative;">
                 <div
-                    style="position: absolute; inset: 0; background: linear-gradient(to top, #141416 0%, transparent 100%);">
+                    style="position: absolute; inset: 0; background: linear-gradient(to top, rgba(20,20,22,1) 0%, rgba(20,20,22,0.6) 40%, transparent 100%);">
                 </div>
                 <button onclick="window.closeGameDetailModal()" class="close-btn"
-                    style="position: absolute; top: 15px; right: 20px; z-index: 10;">&times;</button>
+                    style="position: absolute; top: 15px; right: 20px; z-index: 10; background: rgba(0,0,0,0.5); backdrop-filter: blur(5px); width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center;">&times;</button>
+                <button id="btnEditFromDetail" class="close-btn hidden" title="Editar Jogo"
+                    style="position: absolute; top: 15px; right: 65px; z-index: 10; font-size: 1rem; background: rgba(0,0,0,0.5); backdrop-filter: blur(5px); width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center;"><i class="fa-solid fa-pen"></i></button>
                 <div style="position: absolute; bottom: 20px; left: 30px;">
                     <div id="detailMetacritic" class="badge bg-plat"
                         style="margin-bottom: 10px; display: inline-block;">MC: --</div>
@@ -461,25 +469,23 @@
                 </div>
             </div>
             <div style="padding: 30px; display: flex; gap: 30px; flex-wrap: wrap;">
-                <div style="flex: 2; min-width: 300px;">
+                <div id="detailMain" style="flex: 2; min-width: 300px;">
+                    <div id="detailVideoArea"
+                        style="margin-bottom: 30px; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 20px;"></div>
                     <h4 style="color: var(--secondary); margin-bottom: 10px; font-family: var(--font-num);">SOBRE O JOGO
                     </h4>
                     <p id="detailDesc"
-                        style="color: var(--text-muted); line-height: 1.6; font-size: 0.9rem; max-height: 150px; overflow-y: auto;">
+                        style="color: var(--text-muted); line-height: 1.6; font-size: 0.95rem;">
                         Carregando...</p>
-                    <div style="margin-top: 25px; display: flex; gap: 10px;">
+                    <div style="margin-top: 25px; margin-bottom: 30px; display: flex; gap: 10px;">
                         <a id="detailLink" href="#" target="_blank" class="btn-primary"
                             style="text-decoration: none; font-size: 0.8rem;">
                             <i class="fa-solid fa-globe"></i> SITE OFICIAL
                         </a>
-                        <button id="btnEditFromDetail" class="btn-small hidden"><i class="fa-solid fa-pen"></i> EDITAR
-                            DADOS</button>
                     </div>
-                    <div id="detailVideoArea"
-                        style="margin-top: 30px; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 20px;"></div>
                 </div>
-                <div
-                    style="flex: 1; min-width: 200px; background: rgba(255,255,255,0.03); padding: 20px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.05); height: fit-content;">
+                <div id="detailSidebar"
+                    style="flex: 1; min-width: 200px; background: rgba(255,255,255,0.03); padding: 20px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.05); height: fit-content; position: sticky; top: 30px;">
                     <h4 style="color: var(--primary); margin-bottom: 15px; font-family: var(--font-num);">NO COFRE</h4>
                     <div style="margin-bottom: 15px;">
                         <span style="display: block; font-size: 0.75rem; color: #888;">PLATAFORMA</span>
@@ -783,19 +789,6 @@
     </noscript>
 
     <script src="js/services/supabase.js" type="module"></script>
-    <script type="module" src="js/main.js"></script>
-
-    <script>
-        window.onload = function () {
-            if (window.particlesJS) {
-                particlesJS('particles-js', {
-                    "particles": { "number": { "value": 40, "density": { "enable": true, "value_area": 800 } }, "color": { "value": "#ffffff" }, "shape": { "type": "circle" }, "opacity": { "value": 0.1, "random": true }, "size": { "value": 2, "random": true }, "line_linked": { "enable": false }, "move": { "enable": true, "speed": 0.5, "direction": "none", "random": true, "out_mode": "out" } },
-                    "interactivity": { "detect_on": "canvas", "events": { "onhover": { "enable": false }, "onclick": { "enable": false } } }, "retina_detect": true
-                });
-            }
-        };
-    </script>
-    <!-- Scripts -->
-    <script src="js/services/hltbService.js"></script>
+    <script type="module" src="js/main.js?v=6"></script>
 </body>
 </html>

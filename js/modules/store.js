@@ -1,12 +1,12 @@
 /**
  * Gerenciador de Estado Centralizado (Observer Pattern)
  */
-import { Diagnostics } from './diagnostics.js';
+import { Diagnostics } from './diagnostics.js'
 
 class Store {
     constructor() {
-        this.state = this.getInitialState();
-        this.listeners = [];
+        this.state = this.getInitialState()
+        this.listeners = []
     }
 
     getInitialState() {
@@ -22,9 +22,12 @@ class Store {
             advancedFilters: {
                 platforms: [],      // Selected platforms
                 statuses: [],       // Selected statuses
+                genres: [],         // Selected genres
+                subgenres: [],      // Selected subgenres
                 tags: [],           // Selected tags
                 priceRange: [0, 10000],  // [min, max]
                 metacriticRange: [0, 100],  // [min, max]
+                timeRange: [0, 500],        // [min, max]
                 sortBy: 'title',    // 'title' | 'price' | 'date' | 'metacritic'
                 sortDirection: 'asc'  // 'asc' | 'desc'
             },
@@ -45,33 +48,33 @@ class Store {
             chartMode: 'platform',
             isSharedMode: false,
             sharedProfileName: ''
-        };
+        }
     }
 
     subscribe(listener) {
-        this.listeners.push(listener);
+        this.listeners.push(listener)
     }
 
     setState(newState) {
-        const prevState = { ...this.state };
-        this.state = { ...this.state, ...newState };
+        const prevState = this.state // novo objeto a cada setState: referencia antiga permanece imutavel
+        this.state = { ...this.state, ...newState }
 
-        Diagnostics.logState(prevState, this.state); // Hook de Diagnóstico
+        Diagnostics.logState(prevState, this.state) // Hook de Diagnóstico
 
-        this.listeners.forEach(listener => listener(this.state, prevState));
+        this.listeners.forEach(listener => listener(this.state, prevState))
     }
 
     reset() {
-        this.state = this.getInitialState();
-        this.notify();
+        this.state = this.getInitialState()
+        this.notify()
     }
 
     notify() {
-        this.listeners.forEach(listener => listener(this.state));
+        this.listeners.forEach(listener => listener(this.state))
     }
 
     get() {
-        return { ...this.state };
+        return { ...this.state }
     }
 }
 
@@ -85,6 +88,6 @@ export const GAME_STATUS = {
     SOLD: 'Vendido',
     FOR_SALE: 'À venda',
     DROPPED: 'Abandonado'
-};
+}
 
-export const appStore = new Store();
+export const appStore = new Store()

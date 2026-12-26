@@ -1,4 +1,18 @@
-@import url('animations.css');
+/* --- ANIMATIONS (Inlined to eliminate @import network waterfall) --- */
+@keyframes kenburns {
+    0% { transform: scale(1.0) translate(0, 0); }
+    100% { transform: scale(1.15) translate(-10px, -10px); }
+}
+
+.kenburns-bg {
+    width: 100%;
+    height: 100%;
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+    animation: kenburns 45s linear forwards;
+    filter: brightness(0.85); /* Slightly darker to let overlay text pop */
+}
 /* blockchain_gamification.css import removed */
 
 /* --- GLASSMORPHISM --- */
@@ -104,9 +118,11 @@
     display: flex;
     flex-direction: column;
     gap: 20px;
+    height: 100%;
 }
 
 .kpi-card {
+    flex: 1;
     background: linear-gradient(165deg, rgba(255, 255, 255, 0.02), rgba(20, 20, 25, 0.9));
     border-radius: 16px;
     padding: 25px;
@@ -456,6 +472,7 @@
 }
 
 .btn-primary,
+.btn-secondary,
 .btn-small,
 .btn-danger {
     padding: 12px 24px;
@@ -483,6 +500,19 @@
 .btn-primary:hover {
     transform: translateY(-3px);
     box-shadow: 0 10px 25px var(--primary-glow);
+}
+
+.btn-secondary {
+    background: rgba(255,255,255,0.05);
+    color: #ccc;
+    border: 1px solid rgba(255,255,255,0.1);
+}
+
+.btn-secondary:hover {
+    background: rgba(255,255,255,0.1);
+    color: #fff;
+    transform: translateY(-3px);
+    box-shadow: 0 5px 15px rgba(0,0,0,0.3);
 }
 
 .btn-small {
@@ -1896,121 +1926,259 @@
     margin-bottom: 15px;
 }
 
-/* =========================================
-   GAME TV FLOATING PLAYER
-========================================= */
-.game-tv-window {
-    position: fixed;
-    bottom: 20px;
-    right: 20px;
-    width: 480px;
-    background: rgba(15, 15, 20, 0.95);
-    backdrop-filter: blur(12px);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 12px;
-    box-shadow: 0 10px 40px rgba(0,0,0,0.8), 0 0 20px rgba(244, 63, 94, 0.2);
-    z-index: 9999;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    transition: opacity 0.3s ease, transform 0.3s ease;
+/* SKELETON SHIMMER */
+@keyframes shimmer {
+    0% { background-position: -200px 0; }
+    100% { background-position: 200px 0; }
+}
+.skeleton {
+    background: #222;
+    background-image: linear-gradient(90deg, rgba(255,255,255,0.03) 0px, rgba(255,255,255,0.08) 40px, rgba(255,255,255,0.03) 80px);
+    background-size: 200px 100%;
+    background-repeat: no-repeat;
+    animation: shimmer 1.5s infinite linear;
+    border-radius: 4px;
+    display: inline-block;
 }
 
-.game-tv-window.hidden {
-    opacity: 0;
-    pointer-events: none;
-    transform: translateY(20px) scale(0.95);
+
+/* ========================================= */
+/* RECOMMENDATIONS CAROUSEL (DESEJADOS TAB)  */
+/* ========================================= */
+
+.recs-filters {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 20px;
 }
 
-.game-tv-header {
+.recs-filters .rec-pill {
+    padding: 6px 16px;
+    border-radius: 20px;
+    background: rgba(255,255,255,0.05);
+    border: 1px solid rgba(255,255,255,0.1);
+    color: #aaa;
+    cursor: pointer;
+    font-size: 0.85rem;
+    font-weight: 500;
+    transition: all 0.2s ease;
+}
+
+.recs-filters .rec-pill:hover,
+.recs-filters .rec-pill.active {
+    background: rgba(139, 92, 246, 0.2);
+    border-color: var(--primary);
+    color: #fff;
+}
+
+.recs-carousel-container {
+    margin-bottom: 30px;
+    position: relative;
+}
+
+.recs-carousel-title {
+    font-size: 1.1rem;
+    font-weight: 700;
+    margin-bottom: 15px;
+    color: #eee;
     display: flex;
-    justify-content: space-between;
     align-items: center;
-    padding: 10px 15px;
-    background: linear-gradient(180deg, rgba(255,255,255,0.05) 0%, transparent 100%);
-    border-bottom: 1px solid rgba(255,255,255,0.05);
-    cursor: grab;
-    user-select: none;
+    gap: 8px;
 }
 
-.game-tv-header:active {
-    cursor: grabbing;
+.recs-carousel-title i {
+    color: var(--primary);
 }
 
-.game-tv-title {
-    font-size: 0.9rem;
-    font-weight: 600;
+.recs-carousel-wrapper {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.recs-carousel {
+    display: flex;
+    gap: 16px;
+    overflow-x: auto;
+    padding-bottom: 5px;
+    scroll-behavior: smooth;
+    scrollbar-width: none;
+}
+
+.recs-carousel::-webkit-scrollbar {
+    display: none;
+}
+
+.recs-btn-scroll {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: rgba(20, 20, 25, 0.9);
+    border: 1px solid rgba(255,255,255,0.1);
     color: #fff;
     display: flex;
     align-items: center;
-    gap: 10px;
+    justify-content: center;
+    cursor: pointer;
+    z-index: 10;
+    transition: all 0.2s;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+}
+
+.recs-btn-scroll:hover {
+    background: var(--primary);
+    border-color: var(--primary);
+}
+
+.recs-btn-scroll.left { left: -20px; }
+.recs-btn-scroll.right { right: -20px; }
+
+.rec-card {
+    min-width: 260px;
+    max-width: 260px;
+    background: rgba(255,255,255,0.03);
+    border: 1px solid rgba(255,255,255,0.05);
+    border-radius: 12px;
+    overflow: hidden;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    cursor: pointer;
+    transition: all 0.3s ease;
+    animation: fadeIn 0.5s ease backwards;
+}
+
+.rec-card:hover {
+    transform: translateY(-5px);
+    border-color: rgba(139, 92, 246, 0.5);
+    box-shadow: 0 10px 20px rgba(0,0,0,0.3);
+}
+
+.rec-btn-ignore {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: rgba(0,0,0,0.6);
+    border: none;
+    color: #aaa;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    z-index: 20;
+    transition: all 0.2s;
+    opacity: 0;
+}
+
+.rec-card:hover .rec-btn-ignore {
+    opacity: 1;
+}
+
+.rec-btn-ignore:hover {
+    background: #ef4444;
+    color: #fff;
+}
+
+.rec-image {
+    width: 100%;
+    height: 146px;
+    position: relative;
+    overflow: hidden;
+}
+
+.rec-img-tag {
+    transition: transform 0.5s ease;
+}
+
+.rec-card:hover .rec-img-tag {
+    transform: scale(1.05);
+}
+
+.rec-score-ring {
+    position: absolute;
+    bottom: -15px;
+    right: 15px;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: #111;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: 0.85rem;
+    color: #fff;
+    z-index: 2;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.5);
+}
+
+.rec-score-inner {
+    width: 34px;
+    height: 34px;
+    background: #1a1a24;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.rec-info {
+    padding: 20px 15px 15px;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+}
+
+.rec-title {
+    font-weight: 700;
+    font-size: 1rem;
+    color: #fff;
+    margin-bottom: 6px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
-.game-tv-badge {
-    font-size: 0.65rem;
-    padding: 2px 6px;
-    background: #f43f5e;
-    color: white;
-    border-radius: 4px;
-    text-transform: uppercase;
-    font-weight: 800;
-    letter-spacing: 0.5px;
+.rec-reason {
+    font-size: 0.8rem;
+    color: #aaa;
+    margin-bottom: 10px;
+    line-height: 1.4;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
 }
 
-.game-tv-actions {
+.rec-hltb {
+    font-size: 0.75rem;
+    color: #888;
+    margin-bottom: 10px;
     display: flex;
+    align-items: center;
     gap: 5px;
 }
 
-.tv-btn {
-    background: none;
-    border: none;
-    color: var(--text-muted);
-    width: 28px;
-    height: 28px;
-    border-radius: 4px;
-    cursor: pointer;
+.rec-tags {
     display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: all 0.2s;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 15px;
 }
 
-.tv-btn:hover {
-    background: rgba(255,255,255,0.1);
-    color: #fff;
-}
-
-.tv-btn.tv-close:hover {
-    background: #ef4444;
-    color: #fff;
-}
-
-.game-tv-player {
-    width: 100%;
-    aspect-ratio: 16 / 9;
-    background: #000;
-    position: relative;
-}
-
-.game-tv-player iframe {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    border: none;
-}
-
-/* Responsivo para celular */
-@media (max-width: 600px) {
-    .game-tv-window {
-        width: calc(100% - 20px);
-        bottom: 10px;
-        right: 10px;
-        left: 10px;
-    }
+.rec-tag {
+    font-size: 0.65rem;
+    padding: 3px 8px;
+    background: rgba(255,255,255,0.05);
+    border-radius: 4px;
+    color: #ccc;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
 }

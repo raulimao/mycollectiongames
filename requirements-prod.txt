@@ -1,0 +1,3 @@
+# Dependências mínimas de Produção para o GameVault Backend (server.py)
+# server.py opera 100% com a biblioteca padrão do Python 3.11+ (zero dependências externas em produção).
+# As dependências de desenvolvimento/qualidade (pytest, pytest-cov, ruff) ficam no .venv local.

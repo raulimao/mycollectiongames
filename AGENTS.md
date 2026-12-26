@@ -1,0 +1,99 @@
+# AGENTS.md — Spec Viva & Guia Operacional (`MyCollection` / `GameVault`)
+
+Este documento é a **fonte de verdade técnica e de governança** para agentes e desenvolvedores operando no repositório `MyCollection` (`C:\Users\rauli\Downloads\Programas\MyCollection`).
+
+---
+
+## 1. Arquitetura Atual
+
+O **MyCollection (GameVault — Cyberpunk Edition)** é uma aplicação Web Full-Stack híbrida sem frameworks pesados (**No-Bloatware**):
+
+- **Backend (`server.py` — Python 3.11+ stdlib pura):**
+  - Servidor HTTP multithread (`ThreadedTCPServer` + `GameVaultHandler`) na porta `PORT` (padrão `5500`).
+  - Carrega variáveis de `.env` local via `load_dotenv_file()` (stdlib pura, zero dependências externas em produção; `requirements-prod.txt` mantido limpo).
+  - Resolve `RAWG_API_KEY` priorizando `os.environ["RAWG_API_KEY"]` (com aviso em console quando ausente).
+  - Expõe rotas de **Smart Proxy** com cache em memória (`MAX_CACHE_SIZE = 500`, TTL 1h–24h):
+    - `GET /health`
+    - `POST /proxy/rawg/search` (RAWG 2.5s → fallback híbrido Steam Store + HLTB Direct)
+    - `POST /proxy/rawg/details` (RAWG 2.5s → fallback Steam `appdetails`)
+    - `POST /proxy/hltb` (API oficial HLTB via `x-auth-token` → fallback estimativa RAWG)
+    - `POST /proxy/youtube` (extração de até 15 `videoId`s para trailers e Game TV)
+- **Frontend (Vanilla ES Modules + HTML5/CSS3):**
+  - `index.html`, `css/` (`style.css`, `components.css`, `mobile.css`, `animations.css`).
+  - Estado reativo em Observer Pattern (`js/modules/store.js`), UI (`js/modules/ui.js`), controle principal (`js/main.js`), **Game TV** (`js/modules/tv.js`), **Recommender DNA** (`js/modules/recommender.js`), mobile (`js/modules/mobile.js`), diagnóstico (`js/modules/diagnostics.js`) e serviços (`js/services/`).
+  - Bibliotecas de terceiros carregadas via CDN em `index.html`: `@supabase/supabase-js@2`, `Chart.js`, `WinBox`, `SheetJS (xlsx)` e `FontAwesome`.
+- **Banco de Dados & Auth (Supabase):**
+  - Autenticação via Google OAuth e persistência nas tabelas/views: `games`, `profiles`, `social_feed`, `social_likes`, `social_follows`, `notifications`, `profile_stats` *(e `subscriptions`, a ser descontinuada no frontend na Fase 2)*.
+
+---
+
+## 2. Decisões de Produto Aprovadas
+
+1. **Uso comunitário 100% gratuito:**
+   - Não há monetização prevista nesta etapa. O módulo de Plano PRO / Stripe (`subscriptionService.js`, modal `upgradeModal`, badges PRO e limites artificiais do tier "Free", como o teto de 50 jogos) será removido na Fase 2.
+2. **Sem importadores de lojas externas:**
+   - Importadores de Steam, GOG Galaxy e Epic Games estão descontinuados e seus resquícios/documentação morta serão removidos na Fase 2.
+   - Mantém-se exclusivamente o **backup/exportação local** (JSON / Excel via SheetJS).
+
+---
+
+## 3. Alerta Crítico — Contrato Compartilhado com o `cacador-switch`
+
+> **PROIBIÇÃO ESTRITA:** O banco Supabase (`hyeeclvizibfzeemiqle.supabase.co`, tabela `games` e demais tabelas de coleção/wishlist) é **compartilhado em produção com o projeto `cacador-switch`**.
+>
+> - **NUNCA** altere schema, nomes de colunas (`title`, `platform`, `status`, `price_paid`, `price_sold`, `tags`, `metacritic`, `image_url`, `user_id`), políticas RLS ou dados existentes no Supabase sem validação cruzada explícita com o `cacador-switch` e aprovação do Gerente do Projeto.
+> - No schema atual de `games`, tanto o preço pago quanto o preço-alvo de itens `Desejado` são persistidos na coluna `price_paid`, e o valor de venda/anúncio em `price_sold`.
+
+---
+
+## 4. Segurança — Whitelist de Arquivos Estáticos (`server.py`)
+
+O `GameVaultHandler` **bloqueia por padrão (`403 Forbidden`)** qualquer arquivo fora da whitelist explícita (tanto em `GET` quanto em `HEAD`) e desabilita listagem de diretórios (`list_directory -> 403`).
+
+- **Arquivos permitidos na raiz:** `index.html` (e `/`), `favicon.ico`, `robots.txt`, `manifest.json`, `site.webmanifest`.
+- **Diretórios públicos permitidos:** `css/`, `js/`, `assets/`, `img/`, `images/`, `icons/`.
+- **Extensões permitidas dentro dos diretórios públicos:** `.html`, `.css`, `.js`, `.mjs`, `.json`, `.svg`, `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.ico`, `.woff`, `.woff2`, `.ttf`, `.eot`, `.txt`, `.webmanifest`, `.map`.
+- **Bloqueio rígido (`403`):**
+  - Qualquer arquivo/segmento oculto (`.*`, incluindo `/.env`, `/.env.example`, `/.git/*`, `/.gitignore`, `/.husky/*`, `/js/.secret`).
+  - Código backend, configs e testes (`/server.py`, `/package.json`, `/Dockerfile`, `/check.ps1`, `/requirements*.txt`, `/tests/*`, `/node_modules/*`).
+  - Qualquer tentativa de path traversal (`../`, `..\\`, `%2e%2e%2f`, `%2e%2e%5c`, double-encoding ou bytes nulos).
+
+---
+
+## 5. Comandos Oficiais de Execução & Qualidade
+
+Execute sempre no PowerShell dentro de `C:\Users\rauli\Downloads\Programas\MyCollection`:
+
+```powershell
+# Preparar ambiente Python local (.venv) com dependências de qualidade/teste
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+
+# Subir o servidor local (porta padrão 5500; usa .venv\Scripts\python.exe automaticamente)
+.\start.bat
+# ou:
+npm start
+# ou diretamente:
+.\.venv\Scripts\python.exe server.py
+
+# Esteira única de qualidade (fail-fast: Ruff -> Pytest -> ESLint -> Jest)
+.\check.ps1
+
+# Esteira completa incluindo smoke E2E no Playwright
+.\check.ps1 -E2E
+
+# Comandos individuais
+.\.venv\Scripts\ruff.exe check server.py tests
+.\.venv\Scripts\python.exe -m pytest tests/ -v
+npm run lint
+npx jest --no-coverage
+```
+
+---
+
+## 6. Regras de Governança
+
+1. **TDD obrigatório:** toda correção de bug ou nova regra de negócio/segurança deve iniciar por testes automatizados falhando (**Red**) antes da implementação (**Green**).
+2. **Esteira verde obrigatória:** nenhuma entrega é considerada concluída sem `.\check.ps1` finalizando com **`exit code 0`**.
+3. **Sem `git commit` / `git push` autônomo:** manter o working tree limpo e aguardar auditoria e autorização explícita do Gerente do Projeto antes de qualquer commit ou push.
+4. **Sem frameworks pesados:** evoluir Python stdlib e Vanilla JS/HTML/CSS de forma cirúrgica, mantendo legibilidade e baixa complexidade.

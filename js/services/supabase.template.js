@@ -1,6 +1,6 @@
-// CORREÇÃO: Acessa o Supabase Global (injetado via script tag no index.html)
+// CORREÇ�O: Acessa o Supabase Global (injetado via script tag no index.html)
 // Isso evita o erro de "AuthClient null" causado por imports ESM via CDN.
-const { createClient } = window.supabase;
+const { createClient } = window.supabase
 
 // =====================================================
 // ⚠️ SUPABASE CONFIGURATION TEMPLATE
@@ -15,16 +15,16 @@ const { createClient } = window.supabase;
 // as long as you have Row Level Security (RLS) enabled!
 // =====================================================
 
-const SUPABASE_URL = 'YOUR_SUPABASE_URL_HERE';
-const SUPABASE_KEY = 'YOUR_SUPABASE_ANON_KEY_HERE';
+const SUPABASE_URL = 'YOUR_SUPABASE_URL_HERE'
+const SUPABASE_KEY = 'YOUR_SUPABASE_ANON_KEY_HERE'
 
-export const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
+export const supabase = createClient(SUPABASE_URL, SUPABASE_KEY)
 
 export const AuthService = {
     async signInGoogle() {
         try {
-            const redirectTo = `${window.location.origin}${window.location.pathname}`;
-            console.log("🔐 [Auth] Iniciando OAuth para:", redirectTo);
+            const redirectTo = `${window.location.origin}${window.location.pathname}`
+            console.log('🔐 [Auth] Iniciando OAuth para:', redirectTo)
 
             const { error } = await supabase.auth.signInWithOAuth({
                 provider: 'google',
@@ -32,18 +32,18 @@ export const AuthService = {
                     redirectTo: redirectTo,
                     queryParams: { access_type: 'offline' }
                 }
-            });
+            })
 
-            if (error) throw error;
+            if (error) throw error
         } catch (error) {
-            console.error("❌ [Auth Error]", error);
-            alert("Erro ao iniciar login: " + error.message);
+            console.error('❌ [Auth Error]', error)
+            alert('Erro ao iniciar login: ' + error.message)
         }
     },
 
     async signOut() {
-        const { error } = await supabase.auth.signOut();
-        if (error) throw error;
-        window.location.reload();
+        const { error } = await supabase.auth.signOut()
+        if (error) throw error
+        window.location.reload()
     }
-};
+}

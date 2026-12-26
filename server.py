@@ -1,152 +1,964 @@
+import hashlib
 import http.server
-import socketserver
-import urllib.request
-import urllib.error
 import json
 import os
+import re
+import socketserver
+import time
+import traceback
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any
 
-PORT = 5500
+PROJECT_ROOT: Path = Path(__file__).resolve().parent
 
-class GameVaultHandler(http.server.SimpleHTTPRequestHandler):
-    def do_OPTIONS(self):
-        self.send_response(200, "ok")
-        self.send_header('Access-Control-Allow-Origin', '*')
-        self.send_header('Access-Control-Allow-Methods', 'POST, GET, OPTIONS')
-        self.send_header("Access-Control-Allow-Headers", "X-Requested-With, Content-Type")
-        self.end_headers()
 
-    def do_POST(self):
-        if self.path == '/proxy/hltb':
-            try:
-                content_length = int(self.headers.get('Content-Length', 0))
-                post_data = self.rfile.read(content_length)
-                
-                print(f"[SmartProxy] Request received for HLTB...")
-                
-                try:
-                    # Parse incoming JSON to get search term
-                    json_body = json.loads(post_data.decode('utf-8'))
-                    terms = json_body.get('searchTerms', [])
-                    query_name = terms[0] if terms else ""
-                    
-                    if not query_name:
-                         raise Exception("No search term provided")
+def load_dotenv_file(
+    env_path: Path | str | None = None,
+    *,
+    override: bool = False,
+) -> dict[str, str]:
+    """Carrega variáveis de um arquivo .env local usando apenas stdlib (sem sobrescrever os.environ por padrão)."""
+    target = Path(env_path) if env_path is not None else PROJECT_ROOT / ".env"
+    loaded: dict[str, str] = {}
+    if not target.is_file():
+        return loaded
 
-                    print(f"[SmartProxy] Library Search: '{query_name}'")
+    try:
+        raw_lines = target.read_text(encoding="utf-8").splitlines()
+    except OSError as err:
+        print(f"[SmartProxy] WARNING: Falha ao ler {target}: {err}")
+        return loaded
 
-                    from howlongtobeatpy import HowLongToBeat
-                    # Re-instantiate to avoid any state/session issues between threads
-                    hltb = HowLongToBeat()
-                    results = hltb.search(query_name)
-                    
-                    formatted_results = []
-                    
-                    if results:
-                        for game in results:
-                            try:
-                                # Defensive extraction
-                                main = game.main_story if (game.main_story and str(game.main_story).replace('.','',1).isdigit()) else 0
-                                extra = game.main_extra if (game.main_extra and str(game.main_extra).replace('.','',1).isdigit()) else 0
-                                completionist = game.completionist if (game.completionist and str(game.completionist).replace('.','',1).isdigit()) else 0
-                                
-                                formatted_results.append({
-                                    'game_name': game.game_name,
-                                    'game_image': game.game_image_url, 
-                                    'comp_main': int(float(main) * 3600),
-                                    'comp_plus': int(float(extra) * 3600),
-                                    'comp_100': int(float(completionist) * 3600)
-                                })
-                            except Exception as conversion_error:
-                                print(f"[SmartProxy] Error converting game '{game.game_name}': {conversion_error}")
-                                continue
-                    
-                    print(f"[SmartProxy] Found {len(formatted_results)} results for '{query_name}'")
+    for line in raw_lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith("export "):
+            stripped = stripped[7:].strip()
+        if "=" not in stripped:
+            continue
+        key, raw_val = stripped.split("=", 1)
+        key = key.strip()
+        if not key:
+            continue
+        val = raw_val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+            val = val[1:-1]
+        loaded[key] = val
+        if override or key not in os.environ:
+            os.environ[key] = val
 
-                    response_json = json.dumps({'data': formatted_results})
-                    
-                    self.send_response(200)
-                    self.send_header('Content-Type', 'application/json')
-                    self.send_header('Access-Control-Allow-Origin', '*')
-                    self.end_headers()
-                    self.wfile.write(response_json.encode('utf-8'))
-                    print(f"[SmartProxy] Success: Sent {len(formatted_results)} items.")
+    return loaded
 
-                except ImportError:
-                    print("[SmartProxy] Error: 'howlongtobeatpy' module missing.")
-                    self.send_response(500)
-                    self.end_headers()
-                    self.wfile.write(json.dumps({'error': 'Please run: pip install howlongtobeatpy'}).encode('utf-8'))
-                
-            except Exception as e:
-                import traceback
-                traceback.print_exc()
-                print(f"[SmartProxy] Critical Error: {str(e)}")
-                self.send_response(500)
-                self.send_header('Access-Control-Allow-Origin', '*')
-                self.end_headers()
-                self.wfile.write(json.dumps({'error': str(e)}).encode('utf-8'))
-        if self.path == '/proxy/youtube':
-            try:
-                content_length = int(self.headers.get('Content-Length', 0))
-                post_data = self.rfile.read(content_length)
-                
-                json_body = json.loads(post_data.decode('utf-8'))
-                query = json_body.get('query', '')
-                
-                if not query:
-                    raise Exception("No query provided")
 
-                print(f"[SmartProxy] YouTube Search: '{query}'")
-                
-                import urllib.request, urllib.parse, re
-                url = f"https://www.youtube.com/results?search_query={urllib.parse.quote(query)}"
-                req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'})
-                html = urllib.request.urlopen(req).read().decode('utf-8')
-                
-                # Match the first videoId
-                match = re.search(r'\"videoId\":\"(.*?)\"', html)
-                video_id = match.group(1) if match else None
-                
-                if not video_id:
-                    raise Exception("No video found")
+# Carrega .env local (se existir) antes de ler variáveis de ambiente
+load_dotenv_file()
 
-                response_json = json.dumps({'videoId': video_id})
-                self.send_response(200)
-                self.send_header('Content-Type', 'application/json')
-                self.send_header('Access-Control-Allow-Origin', '*')
-                self.end_headers()
-                self.wfile.write(response_json.encode('utf-8'))
-                print(f"[SmartProxy] YouTube Success: {video_id}")
-            except Exception as e:
-                print(f"[SmartProxy] YouTube Error: {str(e)}")
-                self.send_response(500)
-                self.send_header('Access-Control-Allow-Origin', '*')
-                self.end_headers()
-                self.wfile.write(json.dumps({'error': str(e)}).encode('utf-8'))
+PORT: int = int(os.environ.get("PORT", "5500"))
+MAX_CACHE_SIZE: int = 500
+MAX_PAYLOAD_SIZE: int = 10 * 1024 * 1024  # 10 MB
+
+YOUTUBE_CACHE: dict[str, tuple[list[str], float]] = {}
+YOUTUBE_CACHE_TTL: int = 86400  # 24 horas
+
+HLTB_CACHE: dict[str, tuple[list[dict[str, Any]], float]] = {}
+HLTB_CACHE_TTL: int = 86400  # 24 horas
+
+GAME_SEARCH_CACHE: dict[str, tuple[list[dict[str, Any]], float]] = {}
+GAME_SEARCH_TTL: int = 3600  # 1 hora
+
+GAME_DETAILS_CACHE: dict[str, tuple[dict[str, Any], float]] = {}
+GAME_DETAILS_TTL: int = 86400  # 24 horas
+
+RAWG_FALLBACK_KEY: str = "b435fbadf8c24701adce7ef05814f0d6"
+_RAWG_PLACEHOLDER_KEYS: frozenset[str] = frozenset({"your_rawg_api_key_here", ""})
+_RAWG_KEY_WARNING_EMITTED: bool = False
+
+ALLOWED_STATIC_FILES: frozenset[str] = frozenset(
+    {
+        "index.html",
+        "favicon.ico",
+        "robots.txt",
+        "manifest.json",
+        "site.webmanifest",
+    }
+)
+ALLOWED_STATIC_DIRS: frozenset[str] = frozenset(
+    {
+        "css",
+        "js",
+        "assets",
+        "img",
+        "images",
+        "icons",
+    }
+)
+ALLOWED_STATIC_EXTENSIONS: frozenset[str] = frozenset(
+    {
+        ".html",
+        ".css",
+        ".js",
+        ".mjs",
+        ".json",
+        ".svg",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".webp",
+        ".gif",
+        ".ico",
+        ".woff",
+        ".woff2",
+        ".ttf",
+        ".eot",
+        ".txt",
+        ".webmanifest",
+        ".map",
+    }
+)
+
+HLTB_AUTH_TOKEN: str | None = None
+HLTB_AUTH_TOKEN_TIME: float = 0.0
+HLTB_HEADERS: dict[str, str] = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    ),
+    "Referer": "https://howlongtobeat.com/",
+    "Origin": "https://howlongtobeat.com",
+}
+
+
+def _enforce_cache_limit(cache_dict: dict[str, Any], max_size: int = MAX_CACHE_SIZE) -> None:
+    """Evita vazamento de memória expurgando o elemento mais antigo se exceder max_size."""
+    if len(cache_dict) >= max_size:
+        try:
+            oldest_key = next(iter(cache_dict))
+            cache_dict.pop(oldest_key, None)
+        except (StopIteration, RuntimeError):
             return
 
+
+def _sanitize_query(query: str, max_length: int = 120) -> str:
+    """Sanitiza strings de busca contra payloads abusivos e limita tamanho."""
+    if not query:
+        return ""
+    clean = re.sub(r"[\r\n\t\x00-\x1f]", " ", str(query)).strip()
+    return clean[:max_length]
+
+
+def get_rawg_api_key(request_key: str | None = None) -> str:
+    """
+    Resolve a chave RAWG priorizando os.environ['RAWG_API_KEY'].
+    Emite aviso caso a variável de ambiente não esteja configurada e recorre ao fallback.
+    """
+    global _RAWG_KEY_WARNING_EMITTED
+
+    env_key = _sanitize_query(os.environ.get("RAWG_API_KEY", ""), 64)
+    if env_key and env_key.lower() not in _RAWG_PLACEHOLDER_KEYS:
+        return env_key
+
+    if not _RAWG_KEY_WARNING_EMITTED:
+        print(
+            "[SmartProxy] WARNING: Variável de ambiente RAWG_API_KEY não configurada "
+            "(verifique seu .env); usando chave fallback."
+        )
+        _RAWG_KEY_WARNING_EMITTED = True
+
+    req_clean = _sanitize_query(request_key or "", 64)
+    if req_clean and req_clean.lower() not in _RAWG_PLACEHOLDER_KEYS:
+        return req_clean
+
+    return RAWG_FALLBACK_KEY
+
+
+def resolve_allowed_static_path(
+    raw_url_path: str,
+    root_dir: Path = PROJECT_ROOT,
+) -> tuple[bool, Path | None]:
+    """
+    Valida uma rota estática contra whitelist explícita e proteção anti-traversal.
+    Retorna (True, Path) se permitida pela whitelist, ou (False, None) se proibida.
+    """
+    if not raw_url_path or "\x00" in raw_url_path:
+        return False, None
+
+    url_path = urllib.parse.urlsplit(raw_url_path).path
+
+    # Decodifica até 2 níveis para neutralizar double-encoding (%252e%252e) e backslashes
+    decoded = url_path
+    for _ in range(2):
+        if "\\" in decoded or "\x00" in decoded:
+            return False, None
+        next_decoded = urllib.parse.unquote(decoded)
+        if next_decoded == decoded:
+            break
+        decoded = next_decoded
+
+    if "\\" in decoded or "\x00" in decoded:
+        return False, None
+
+    # Normaliza raiz para index.html
+    rel = "index.html" if decoded in ("", "/") else decoded.lstrip("/")
+    if not rel or rel.endswith("/"):
+        return False, None
+
+    parts = rel.split("/")
+    for part in parts:
+        # Bloqueia segmentos vazios (//), traversal (..) e qualquer arquivo/pasta oculto (.*)
+        if not part or part in (".", "..") or part.startswith("."):
+            return False, None
+
+    if len(parts) == 1:
+        if parts[0] not in ALLOWED_STATIC_FILES:
+            return False, None
+    else:
+        if parts[0] not in ALLOWED_STATIC_DIRS:
+            return False, None
+        ext = Path(parts[-1]).suffix.lower()
+        if ext not in ALLOWED_STATIC_EXTENSIONS:
+            return False, None
+
+    resolved_root = root_dir.resolve()
+    try:
+        candidate = resolved_root.joinpath(*parts).resolve()
+    except OSError:
+        return False, None
+
+    if not candidate.is_relative_to(resolved_root):
+        return False, None
+
+    return True, candidate
+
+
+def format_hltb_result(game: Any) -> dict[str, Any]:
+    """Adapter compatível retroativo para objetos do tipo HowLongToBeatEntry."""
+    try:
+        main = getattr(game, "main_story", 0)
+        extra = getattr(game, "main_extra", 0)
+        comp = getattr(game, "completionist", 0)
+
+        main_val = float(main) if (main and str(main).replace(".", "", 1).isdigit()) else 0.0
+        extra_val = float(extra) if (extra and str(extra).replace(".", "", 1).isdigit()) else 0.0
+        comp_val = float(comp) if (comp and str(comp).replace(".", "", 1).isdigit()) else 0.0
+
+        return {
+            "game_name": str(getattr(game, "game_name", "") or ""),
+            "game_image": str(
+                getattr(game, "game_image_url", "") or getattr(game, "game_image", "") or ""
+            ),
+            "comp_main": int(main_val * 3600),
+            "comp_plus": int(extra_val * 3600),
+            "comp_100": int(comp_val * 3600),
+        }
+    except (ValueError, TypeError, AttributeError) as err:
+        print(f"[SmartProxy] Error in format_hltb_result: {err}")
+        return {
+            "game_name": str(getattr(game, "game_name", "") or "Unknown"),
+            "game_image": "",
+            "comp_main": 0,
+            "comp_plus": 0,
+            "comp_100": 0,
+        }
+
+
+def get_hltb_token() -> str | None:
+    """Obtém ou renova o token x-auth-token oficial do HowLongToBeat com cache de 10 minutos."""
+    global HLTB_AUTH_TOKEN, HLTB_AUTH_TOKEN_TIME
+    now: float = time.time()
+    if HLTB_AUTH_TOKEN and (now - HLTB_AUTH_TOKEN_TIME < 600.0):
+        return HLTB_AUTH_TOKEN
+
+    try:
+        init_url: str = f"https://howlongtobeat.com/api/search/site/init?t={int(now * 1000)}"
+        req = urllib.request.Request(init_url, headers=HLTB_HEADERS)
+        with urllib.request.urlopen(req, timeout=4) as resp:
+            data: dict[str, Any] = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            token = data.get("token")
+            if token:
+                HLTB_AUTH_TOKEN = str(token)
+                HLTB_AUTH_TOKEN_TIME = now
+                return HLTB_AUTH_TOKEN
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, ValueError) as err:
+        print(f"[SmartProxy] HLTB Token Init Error: {err}")
+
+    return None
+
+
+def fetch_hltb_direct(query_name: str) -> list[dict[str, Any]]:
+    """Consulta diretamente a API oficial do HowLongToBeat com autenticação de sessão."""
+    sanitized = _sanitize_query(query_name)
+    if not sanitized:
+        return []
+
+    token: str | None = get_hltb_token()
+    if not token:
+        return []
+
+    try:
+        search_url: str = "https://howlongtobeat.com/api/search/site"
+        payload: dict[str, Any] = {
+            "searchType": "games",
+            "searchTerms": [sanitized],
+            "searchPage": 1,
+            "size": 8,
+            "searchOptions": {
+                "games": {
+                    "userId": 0,
+                    "platform": "",
+                    "sortCategory": "popular",
+                    "rangeCategory": "main",
+                    "rangeTime": {"min": None, "max": None},
+                    "gameplay": {"perspective": "", "flow": "", "genre": ""},
+                    "modifier": "",
+                },
+                "users": {"sortCategory": "postcount"},
+                "filter": "",
+                "sort": 0,
+                "randomizer": 0,
+            },
+            "useCache": True,
+        }
+
+        post_headers: dict[str, str] = {
+            **HLTB_HEADERS,
+            "Content-Type": "application/json",
+            "x-auth-token": token,
+        }
+
+        post_data: bytes = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            search_url, data=post_data, headers=post_headers, method="POST"
+        )
+
+        with urllib.request.urlopen(req, timeout=4) as resp:
+            data: dict[str, Any] = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            items: list[dict[str, Any]] = data.get("data") or []
+            results: list[dict[str, Any]] = []
+
+            for item in items:
+                name: str = str(item.get("game_name") or "").strip()
+                if not name:
+                    continue
+                c_main: int = int(item.get("comp_main") or 0)
+                c_plus: int = int(item.get("comp_plus") or 0)
+                c_100: int = int(item.get("comp_100") or 0)
+                if c_main > 0 or c_plus > 0 or c_100 > 0:
+                    results.append(
+                        {
+                            "game_name": name,
+                            "game_image": str(item.get("game_image") or ""),
+                            "comp_main": c_main,
+                            "comp_plus": c_plus,
+                            "comp_100": c_100,
+                        }
+                    )
+            return results
+
+    except (
+        urllib.error.URLError,
+        TimeoutError,
+        OSError,
+        json.JSONDecodeError,
+        ValueError,
+        TypeError,
+    ) as search_err:
+        print(f"[SmartProxy] HLTB Direct Search Error for '{sanitized}': {search_err}")
+        return []
+
+
+def estimate_hours_from_rawg_item(item: dict[str, Any]) -> tuple[int, int, int]:
+    """Calcula estimativas (Main, Main+Extras, Completionist) a partir do playtime e gênero do RAWG."""
+    raw_playtime: int = int(item.get("playtime") or 0)
+    genres: list[str] = [
+        str(g.get("name", "")).lower()
+        for g in (item.get("genres") or [])
+        if isinstance(g, dict)
+    ]
+
+    if raw_playtime > 0:
+        main_h: int = max(2, raw_playtime)
+    elif any("rpg" in g or "role-playing" in g for g in genres):
+        main_h = 38
+    elif any("strategy" in g or "simulation" in g for g in genres):
+        main_h = 24
+    elif any("adventure" in g or "action" in g for g in genres):
+        main_h = 14
+    else:
+        main_h = 10
+
+    extra_h: int = max(main_h + 2, round(main_h * 1.45))
+    comp_h: int = max(extra_h + 4, round(main_h * 2.15))
+    return main_h * 3600, extra_h * 3600, comp_h * 3600
+
+
+def fetch_rawg_hltb_fallback(query_name: str) -> list[dict[str, Any]]:
+    """Consulta a API do RAWG como fallback resiliente com timeout rápido (2s)."""
+    sanitized = _sanitize_query(query_name)
+    if not sanitized:
+        return []
+    try:
+        encoded: str = urllib.parse.quote(sanitized)
+        rawg_key = get_rawg_api_key()
+        url: str = f"https://api.rawg.io/api/games?key={rawg_key}&search={encoded}&page_size=6"
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
+        )
+        with urllib.request.urlopen(req, timeout=2) as res:
+            payload: dict[str, Any] = json.loads(res.read().decode("utf-8", errors="ignore"))
+
+        items: list[dict[str, Any]] = payload.get("results") or []
+        fallback_list: list[dict[str, Any]] = []
+        for item in items:
+            name: str = str(item.get("name") or "").strip()
+            if not name:
+                continue
+            c_main, c_plus, c_100 = estimate_hours_from_rawg_item(item)
+            fallback_list.append(
+                {
+                    "game_name": name,
+                    "game_image": str(item.get("background_image") or ""),
+                    "comp_main": c_main,
+                    "comp_plus": c_plus,
+                    "comp_100": c_100,
+                }
+            )
+        return fallback_list
+    except (
+        urllib.error.URLError,
+        TimeoutError,
+        OSError,
+        json.JSONDecodeError,
+        ValueError,
+        TypeError,
+    ) as fallback_err:
+        print(f"[SmartProxy] RAWG Fallback Error for '{sanitized}': {fallback_err}")
+        return []
+
+
+def search_hltb_resilient(query_name: str) -> list[dict[str, Any]]:
+    """Pipeline de busca HLTB de duas camadas: Oficial Direto -> Smart Fallback RAWG."""
+    sanitized = _sanitize_query(query_name)
+    norm_key: str = sanitized.lower()
+    if not norm_key:
+        return []
+
+    now: float = time.time()
+    cached = HLTB_CACHE.get(norm_key)
+    if cached:
+        cached_data, exp = cached
+        if now < exp and cached_data:
+            return cached_data
+        HLTB_CACHE.pop(norm_key, None)
+
+    formatted_results: list[dict[str, Any]] = fetch_hltb_direct(sanitized)
+
+    if not formatted_results:
+        formatted_results = fetch_rawg_hltb_fallback(sanitized)
+
+    if formatted_results:
+        _enforce_cache_limit(HLTB_CACHE)
+        HLTB_CACHE[norm_key] = (formatted_results, now + HLTB_CACHE_TTL)
+
+    return formatted_results
+
+
+def search_games_hybrid(query: str, rawg_key: str | None = None) -> list[dict[str, Any]]:
+    """
+    Busca híbrida ultra-resiliente de jogos:
+    1. Tenta RAWG (timeout curto de 2.5s) se estiver online.
+    2. Fallback instantâneo na Steam Store Search (PC) + HLTB Direct (Consoles/Nintendo/PlayStation).
+    """
+    sanitized = _sanitize_query(query)
+    norm_key = sanitized.lower()
+    if not norm_key:
+        return []
+
+    now = time.time()
+    cached = GAME_SEARCH_CACHE.get(norm_key)
+    if cached:
+        c_data, exp = cached
+        if now < exp and c_data:
+            return c_data
+        GAME_SEARCH_CACHE.pop(norm_key, None)
+
+    results: list[dict[str, Any]] = []
+
+    # Camada 1: RAWG direto (rápido, se responder em até 2.5s)
+    try:
+        clean_key = get_rawg_api_key(rawg_key)
+        rawg_url = (
+            f"https://api.rawg.io/api/games?key={clean_key}"
+            f"&search={urllib.parse.quote(sanitized)}&page_size=10"
+        )
+        req = urllib.request.Request(rawg_url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=2.5) as res:
+            rawg_data = json.loads(res.read().decode("utf-8", errors="ignore"))
+            rawg_items = rawg_data.get("results") or []
+            if rawg_items:
+                results = rawg_items
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, ValueError) as err:
+        print(f"[SmartProxy] RAWG primary search fallback triggered for '{sanitized}': {err}")
+
+    # Camada 2: Fallback híbrido Steam + HLTB (se RAWG estiver fora/lento)
+    if not results:
+        # 2a. Steam Store Search (Títulos multiplataforma e PC)
+        try:
+            steam_url = (
+                "https://store.steampowered.com/api/storesearch/"
+                f"?term={urllib.parse.quote(sanitized)}&l=portuguese&cc=BR"
+            )
+            req_steam = urllib.request.Request(steam_url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req_steam, timeout=4) as s_res:
+                s_data = json.loads(s_res.read().decode("utf-8", errors="ignore"))
+                s_items = s_data.get("items") or []
+                for it in s_items[:8]:
+                    app_id = it.get("id")
+                    platforms = [
+                        {"platform": {"name": p.capitalize()}}
+                        for p, has in (it.get("platforms") or {}).items()
+                        if has
+                    ]
+                    results.append(
+                        {
+                            "id": app_id,
+                            "name": it.get("name"),
+                            "background_image": (
+                                "https://shared.akamai.steamstatic.com/store_item_assets/"
+                                f"steam/apps/{app_id}/header.jpg"
+                            ),
+                            "metacritic": int(it.get("metascore")) if it.get("metascore") else None,
+                            "platforms": platforms,
+                            "genres": [],
+                            "tags": [],
+                        }
+                    )
+        except (
+            urllib.error.URLError,
+            TimeoutError,
+            OSError,
+            json.JSONDecodeError,
+            ValueError,
+            TypeError,
+        ) as steam_err:
+            print(f"[SmartProxy] Steam search error: {steam_err}")
+
+        # 2b. HLTB Direct (Cobre exclusivos de consoles, Nintendo Switch, etc.)
+        try:
+            hltb_matches = fetch_hltb_direct(sanitized)
+            for h in hltb_matches[:6]:
+                g_name = h.get("game_name", "")
+                if not any(str(r.get("name", "")).lower() == g_name.lower() for r in results):
+                    img = h.get("game_image") or ""
+                    if img and not img.startswith("http"):
+                        img = f"https://howlongtobeat.com/games/{img}"
+                    det_id = f"hltb_{hashlib.md5(g_name.encode('utf-8')).hexdigest()[:10]}"
+                    results.append(
+                        {
+                            "id": det_id,
+                            "name": g_name,
+                            "background_image": img,
+                            "metacritic": None,
+                            "platforms": [],
+                            "genres": [],
+                            "tags": [],
+                        }
+                    )
+        except (OSError, ValueError, TypeError) as hltb_err:
+            print(f"[SmartProxy] HLTB search fallback error: {hltb_err}")
+
+    if results:
+        _enforce_cache_limit(GAME_SEARCH_CACHE)
+        GAME_SEARCH_CACHE[norm_key] = (results, now + GAME_SEARCH_TTL)
+
+    return results
+
+
+def get_game_details_hybrid(
+    game_name: str,
+    rawg_key: str | None = None,
+) -> dict[str, Any] | None:
+    """
+    Obtém detalhes do jogo (descrição, screenshots, trailers, metacritic):
+    1. Tenta RAWG (timeout 2.5s).
+    2. Fallback na Steam (appdetails) + trailers/screenshots.
+    """
+    sanitized = _sanitize_query(game_name)
+    norm_key = sanitized.lower()
+    if not norm_key:
+        return None
+
+    now = time.time()
+    cached = GAME_DETAILS_CACHE.get(norm_key)
+    if cached:
+        c_data, exp = cached
+        if now < exp and c_data:
+            return c_data
+        GAME_DETAILS_CACHE.pop(norm_key, None)
+
+    # 1. Tenta RAWG rápido
+    try:
+        clean_key = get_rawg_api_key(rawg_key)
+        rawg_url = (
+            f"https://api.rawg.io/api/games?key={clean_key}"
+            f"&search={urllib.parse.quote(sanitized)}&page_size=1"
+        )
+        req = urllib.request.Request(rawg_url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=2.5) as res:
+            data = json.loads(res.read().decode("utf-8", errors="ignore"))
+            results = data.get("results") or []
+            if results:
+                game_id = results[0].get("id")
+                det_url = f"https://api.rawg.io/api/games/{game_id}?key={clean_key}"
+                mov_url = f"https://api.rawg.io/api/games/{game_id}/movies?key={clean_key}"
+                req_d = urllib.request.Request(det_url, headers={"User-Agent": "Mozilla/5.0"})
+                req_m = urllib.request.Request(mov_url, headers={"User-Agent": "Mozilla/5.0"})
+                with (
+                    urllib.request.urlopen(req_d, timeout=2.5) as rd,
+                    urllib.request.urlopen(req_m, timeout=2.5) as rm,
+                ):
+                    full_d = json.loads(rd.read().decode("utf-8", errors="ignore"))
+                    movies_d = json.loads(rm.read().decode("utf-8", errors="ignore"))
+                    full_d["trailers"] = movies_d.get("results") or []
+                    _enforce_cache_limit(GAME_DETAILS_CACHE)
+                    GAME_DETAILS_CACHE[norm_key] = (full_d, now + GAME_DETAILS_TTL)
+                    return full_d
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, ValueError) as err:
+        print(f"[SmartProxy] RAWG details fallback triggered for '{sanitized}': {err}")
+
+    # 2. Fallback na Steam
+    try:
+        search_url = (
+            "https://store.steampowered.com/api/storesearch/"
+            f"?term={urllib.parse.quote(sanitized)}&l=portuguese&cc=BR"
+        )
+        req_s = urllib.request.Request(search_url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req_s, timeout=4) as s_res:
+            s_items = json.loads(s_res.read().decode("utf-8", errors="ignore")).get("items") or []
+        if s_items:
+            app_id = s_items[0].get("id")
+            det_url = f"https://store.steampowered.com/api/appdetails?appids={app_id}&l=portuguese"
+            req_d = urllib.request.Request(det_url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req_d, timeout=4) as d_res:
+                app_data = (
+                    json.loads(d_res.read().decode("utf-8", errors="ignore"))
+                    .get(str(app_id), {})
+                    .get("data", {})
+                )
+            if app_data:
+                screenshots = [
+                    {"image": s.get("path_full")} for s in app_data.get("screenshots", [])
+                ]
+                movies = [
+                    {"data": {"max": m.get("mp4", {}).get("max")}}
+                    for m in app_data.get("movies", [])
+                ]
+                genres = [{"name": g.get("description")} for g in app_data.get("genres", [])]
+                full_res = {
+                    "id": app_id,
+                    "name": app_data.get("name"),
+                    "description_raw": (
+                        app_data.get("short_description")
+                        or app_data.get("about_the_game")
+                        or "Sem descrição."
+                    ),
+                    "background_image": app_data.get("header_image"),
+                    "metacritic": app_data.get("metacritic", {}).get("score"),
+                    "genres": genres,
+                    "short_screenshots": screenshots,
+                    "movies": movies,
+                    "trailers": movies,
+                }
+                _enforce_cache_limit(GAME_DETAILS_CACHE)
+                GAME_DETAILS_CACHE[norm_key] = (full_res, now + GAME_DETAILS_TTL)
+                return full_res
+    except (
+        urllib.error.URLError,
+        TimeoutError,
+        OSError,
+        json.JSONDecodeError,
+        ValueError,
+        TypeError,
+    ) as steam_err:
+        print(f"[SmartProxy] Steam details error: {steam_err}")
+
+    return None
+
+
+def search_youtube_video_ids(query: str, limit: int = 15) -> list[str]:
+    """Busca no YouTube e extrai até `limit` IDs únicos com deduplicação e cache."""
+    sanitized = _sanitize_query(query)
+    normalized_key: str = sanitized.lower()
+    if not normalized_key:
+        return []
+
+    now: float = time.time()
+    cached_entry: tuple[list[str], float] | None = YOUTUBE_CACHE.get(normalized_key)
+    if cached_entry:
+        cached_ids, expiry = cached_entry
+        if now < expiry and cached_ids:
+            return cached_ids
+        YOUTUBE_CACHE.pop(normalized_key, None)
+
+    url: str = f"https://www.youtube.com/results?search_query={urllib.parse.quote(sanitized)}"
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
+    )
+    with urllib.request.urlopen(req, timeout=6) as response:
+        html: str = response.read().decode("utf-8", errors="ignore")
+
+    matches: list[str] = re.findall(r'"videoId":"([a-zA-Z0-9_-]{11})"', html)
+    unique_ids: list[str] = list(dict.fromkeys(matches))[:limit]
+
+    if unique_ids:
+        _enforce_cache_limit(YOUTUBE_CACHE)
+        YOUTUBE_CACHE[normalized_key] = (unique_ids, now + YOUTUBE_CACHE_TTL)
+
+    return unique_ids
+
+
+class ThreadedTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
+    allow_reuse_address: bool = True
+    daemon_threads: bool = True
+
+
+class GameVaultHandler(http.server.SimpleHTTPRequestHandler):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        kwargs.setdefault("directory", str(PROJECT_ROOT))
+        super().__init__(*args, **kwargs)
+
+    def _send_json(self, status_code: int, payload: dict[str, Any]) -> None:
+        response_bytes: bytes = json.dumps(payload).encode("utf-8")
+        self.send_response(status_code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(response_bytes)))
+        self.end_headers()
+        self.wfile.write(response_bytes)
+
+    def _guard_static_request(self, *, head_only: bool = False) -> bool:
+        """Aplica a whitelist estrita antes de servir qualquer arquivo estático."""
+        allowed, candidate = resolve_allowed_static_path(self.path, PROJECT_ROOT)
+        if not allowed or candidate is None:
+            if head_only:
+                self.send_response(403)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            else:
+                self._send_json(403, {"error": "Forbidden"})
+            return False
+
+        if not candidate.is_file():
+            if head_only:
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            else:
+                self._send_json(404, {"error": "Not Found"})
+            return False
+
+        return True
+
+    def list_directory(self, path: str | os.PathLike[str]) -> None:
+        """Desabilita listagem de diretórios em qualquer rota."""
+        del path
+        self._send_json(403, {"error": "Directory listing is disabled"})
+
+    def do_HEAD(self) -> None:
+        if self.path == "/health":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if not self._guard_static_request(head_only=True):
+            return
+        super().do_HEAD()
+
+    def do_GET(self) -> None:
+        if self.path == "/health":
+            self._send_json(200, {"status": "ok", "timestamp": time.time()})
+            return
+        if not self._guard_static_request(head_only=False):
+            return
         super().do_GET()
 
-    # Enable CORS for local dev
-    def end_headers(self):
-        self.send_header('Access-Control-Allow-Origin', '*')
+    def do_OPTIONS(self) -> None:
+        self.send_response(200, "ok")
+        self.send_header("Access-Control-Allow-Methods", "POST, GET, OPTIONS")
+        self.send_header(
+            "Access-Control-Allow-Headers",
+            "X-Requested-With, Content-Type, Authorization, Accept, Origin",
+        )
+        self.send_header("Access-Control-Max-Age", "86400")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_POST(self) -> None:
+        try:
+            content_length: int = int(self.headers.get("Content-Length", 0))
+        except (ValueError, TypeError):
+            content_length = 0
+
+        if content_length > MAX_PAYLOAD_SIZE:
+            self._send_json(413, {"error": "Payload exceeds maximum allowed size (10 MB)"})
+            return
+
+        post_data: bytes = self.rfile.read(content_length) if content_length > 0 else b""
+
+        if self.path == "/proxy/rawg/search":
+            try:
+                json_body: dict[str, Any] = json.loads(post_data.decode("utf-8")) if post_data else {}
+                query: str = str(json_body.get("query", "")).strip()
+                api_key: str = get_rawg_api_key(str(json_body.get("key") or ""))
+
+                if not query:
+                    self._send_json(400, {"error": "No query provided", "results": []})
+                    return
+
+                print(f"[SmartProxy] Search Games: '{query}'")
+                results = search_games_hybrid(query, api_key)
+                self._send_json(200, {"results": results, "count": len(results)})
+                print(f"[SmartProxy] Search Games Success: '{query}' ({len(results)} items)")
+            except json.JSONDecodeError:
+                self._send_json(400, {"error": "Invalid JSON body", "results": []})
+            except urllib.error.URLError as url_err:
+                self._send_json(
+                    502, {"error": f"Upstream search gateway error: {url_err}", "results": []}
+                )
+            except TimeoutError:
+                self._send_json(504, {"error": "Upstream search timed out", "results": []})
+            except (OSError, ValueError, TypeError, RuntimeError) as err:
+                print(f"[SmartProxy] Search Games Error: {err}")
+                self._send_json(500, {"error": str(err), "results": []})
+            return
+
+        if self.path == "/proxy/rawg/details":
+            try:
+                json_body = json.loads(post_data.decode("utf-8")) if post_data else {}
+                game_name: str = str(json_body.get("gameName", "")).strip()
+                api_key = get_rawg_api_key(str(json_body.get("key") or ""))
+
+                if not game_name:
+                    self._send_json(400, {"error": "No gameName provided", "details": None})
+                    return
+
+                print(f"[SmartProxy] Game Details: '{game_name}'")
+                details = get_game_details_hybrid(game_name, api_key)
+                self._send_json(200, {"details": details})
+                print(f"[SmartProxy] Game Details Success: '{game_name}'")
+            except json.JSONDecodeError:
+                self._send_json(400, {"error": "Invalid JSON body", "details": None})
+            except urllib.error.URLError as url_err:
+                self._send_json(
+                    502, {"error": f"Upstream details gateway error: {url_err}", "details": None}
+                )
+            except TimeoutError:
+                self._send_json(504, {"error": "Upstream details timed out", "details": None})
+            except (OSError, ValueError, TypeError, RuntimeError) as err:
+                print(f"[SmartProxy] Game Details Error: {err}")
+                self._send_json(500, {"error": str(err), "details": None})
+            return
+
+        if self.path == "/proxy/hltb":
+            try:
+                print("[SmartProxy] Request received for HLTB...")
+                json_body = json.loads(post_data.decode("utf-8")) if post_data else {}
+                terms: list[str] = json_body.get("searchTerms", [])
+                query_name: str = str(terms[0]).strip() if terms else ""
+
+                if not query_name:
+                    self._send_json(400, {"error": "No search term provided"})
+                    return
+
+                print(f"[SmartProxy] Library Search: '{query_name}'")
+                formatted_results: list[dict[str, Any]] = search_hltb_resilient(query_name)
+                print(f"[SmartProxy] Found {len(formatted_results)} results for '{query_name}'")
+                self._send_json(200, {"data": formatted_results})
+                print(f"[SmartProxy] Success: Sent {len(formatted_results)} items.")
+            except json.JSONDecodeError:
+                self._send_json(400, {"error": "Invalid JSON body"})
+            except urllib.error.URLError as url_err:
+                self._send_json(502, {"error": f"Upstream HLTB gateway error: {url_err}"})
+            except TimeoutError:
+                self._send_json(504, {"error": "Upstream HLTB timed out"})
+            except (OSError, ValueError, TypeError, RuntimeError) as err:
+                traceback.print_exc()
+                print(f"[SmartProxy] Critical Error: {err!s}")
+                self._send_json(500, {"error": str(err)})
+            return
+
+        if self.path == "/proxy/youtube":
+            try:
+                json_body = json.loads(post_data.decode("utf-8")) if post_data else {}
+                query = str(json_body.get("query", "")).strip()
+
+                if not query:
+                    self._send_json(400, {"error": "No query provided"})
+                    return
+
+                print(f"[SmartProxy] YouTube Search: '{query}'")
+                video_ids: list[str] = search_youtube_video_ids(query)
+
+                if not video_ids:
+                    self._send_json(404, {"error": "No video found"})
+                    return
+
+                self._send_json(
+                    200,
+                    {
+                        "videoId": video_ids[0],
+                        "videoIds": video_ids,
+                    },
+                )
+                print(
+                    f"[SmartProxy] YouTube Success: {video_ids[0]} (+{len(video_ids) - 1} fallbacks)"
+                )
+            except json.JSONDecodeError:
+                self._send_json(400, {"error": "Invalid JSON body"})
+            except urllib.error.URLError as url_err:
+                print(f"[SmartProxy] YouTube Network/Timeout Error: {url_err}")
+                self._send_json(504, {"error": f"YouTube network error: {url_err}"})
+            except TimeoutError:
+                self._send_json(504, {"error": "YouTube request timed out"})
+            except (OSError, ValueError, TypeError, RuntimeError) as err:
+                print(f"[SmartProxy] YouTube Error: {err!s}")
+                self._send_json(500, {"error": str(err)})
+            return
+
+        # Rota POST não mapeada
+        self._send_json(404, {"error": f"POST endpoint '{self.path}' not found"})
+
+    def end_headers(self) -> None:
+        self.send_header("Access-Control-Allow-Origin", "*")
         super().end_headers()
+
 
 if __name__ == "__main__":
     Handler = GameVaultHandler
-    # Prevent 'Address already in use'
-    socketserver.TCPServer.allow_reuse_address = True
-    
-    print(f"----------------------------------------------------------------")
-    print(f"🚀 GAME VAULT :: SMART SERVER (howlongtobeatpy)")
-    print(f"----------------------------------------------------------------")
-    print(f"📡 Serving at http://localhost:{PORT}")
-    print(f"🔧 HLTB Proxy Active at /proxy/hltb")
-    print(f"----------------------------------------------------------------")
 
-    with socketserver.TCPServer(("", PORT), Handler) as httpd:
+    print("----------------------------------------------------------------")
+    print("[START] GAME VAULT :: SMART SERVER (Hybrid RAWG/Steam/HLTB + YouTube)")
+    print("----------------------------------------------------------------")
+    print(f"[INFO] Serving at http://localhost:{PORT}")
+    print("[INFO] Games Search Proxy at /proxy/rawg/search")
+    print("[INFO] Games Details Proxy at /proxy/rawg/details")
+    print("[INFO] HLTB Proxy Active at /proxy/hltb")
+    print("[INFO] YouTube Proxy Active at /proxy/youtube")
+    if not os.environ.get("RAWG_API_KEY"):
+        print(
+            "[WARN] RAWG_API_KEY não configurada no ambiente/.env — "
+            "crie .env a partir de .env.example para usar sua própria chave."
+        )
+    print("----------------------------------------------------------------")
+
+    with ThreadedTCPServer(("", PORT), Handler) as httpd:
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:
-            print("\n🛑 Server stopped.")
+            print("\n[STOP] Server stopped.")
             httpd.server_close()

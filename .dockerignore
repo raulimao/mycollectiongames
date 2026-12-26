@@ -1,0 +1,12 @@
+node_modules
+.git
+.gemini
+tests
+.coverage
+htmlcov
+__pycache__
+*.pyc
+*.pyo
+.pytest_cache
+test-results
+playwright-report

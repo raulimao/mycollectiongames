@@ -1,0 +1,20 @@
+#!/usr/bin/env sh
+. "$(dirname -- "$0")/_/husky.sh"
+
+echo "=== [PROTOCOL ALFA] Executando Qualidade de Codigo ==="
+
+if [ -x ".venv/Scripts/python.exe" ]; then
+    PYTHON_BIN=".venv/Scripts/python.exe"
+elif [ -x ".venv/bin/python" ]; then
+    PYTHON_BIN=".venv/bin/python"
+else
+    PYTHON_BIN="python"
+fi
+
+echo "\n[1/2] Rodando Testes Frontend (Jest)..."
+npx jest --no-coverage || { echo "Falha nos testes JS. Commit Abortado."; exit 1; }
+
+echo "\n[2/2] Rodando Testes Backend (Pytest)..."
+"$PYTHON_BIN" -m pytest tests/ || { echo "Falha nos testes Python. Commit Abortado."; exit 1; }
+
+echo "\n=== Tudo Verde! Commit Liberado. ==="

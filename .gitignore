@@ -2,9 +2,11 @@
 # GAMEVAULT - GITIGNORE
 # =====================================================
 
-# Dependencies
+# Dependencies & Virtual Environments
 node_modules/
 gog-oauth-server/node_modules/
+.venv/
+venv/
 
 # Environment variables (CRITICAL - Never commit!)
 .env
@@ -63,14 +65,25 @@ galaxy-2.0.db
 .cache/
 .npm/
 
-# Testing
+# Testing & Coverage
 coverage/
+.coverage
+htmlcov/
+.pytest_cache/
 .nyc_output/
+playwright-report/
+test-results/
 
-# Temporary files
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Temporary files & logs
 tmp/
 temp/
 *.tmp
+error.txt
 
 # Local config overrides (user-specific)
 config.local.js

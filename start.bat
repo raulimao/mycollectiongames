@@ -10,5 +10,9 @@ echo [2/3] Iniciando Smart Server...
 echo.
 echo  Acesse em: http://localhost:5500
 echo.
-python server.py
+if exist ".venv\Scripts\python.exe" (
+    ".venv\Scripts\python.exe" server.py
+) else (
+    python server.py
+)
 pause

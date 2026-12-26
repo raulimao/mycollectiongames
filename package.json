@@ -1,0 +1,34 @@
+{
+  "name": "MyCollection",
+  "version": "1.0.0",
+  "main": "index.js",
+  "repository": "https://github.com/raulimao/mycollectiongames.git",
+  "author": "Raul Oliveira <oliveira.raul-ext@casasbahia.com.br>",
+  "license": "MIT",
+  "devDependencies": {
+    "@babel/core": "^8.0.6",
+    "@babel/preset-env": "^8.0.6",
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.63.0",
+    "babel-jest": "^30.5.2",
+    "eslint": "^10.11.0",
+    "eslint-config-prettier": "^10.1.8",
+    "eslint-plugin-import": "^2.32.0",
+    "husky": "^9.1.7",
+    "jest": "^30.5.2",
+    "jest-environment-jsdom": "^30.5.2",
+    "jsdom": "^30.1.1",
+    "prettier": "^3.9.9",
+    "typescript": "5.6.3",
+    "typescript-eslint": "^8.70.1"
+  },
+  "scripts": {
+    "start": "node -e \"const fs=require('fs'),cp=require('child_process');const py=fs.existsSync('.venv/Scripts/python.exe')?'.venv/Scripts/python.exe':(fs.existsSync('.venv/bin/python')?'.venv/bin/python':'python');process.exit(cp.spawnSync(py,['server.py'],{stdio:'inherit'}).status??0)\"",
+    "lint": "eslint js/",
+    "test": "jest --silent",
+    "test:coverage": "jest --coverage",
+    "test:e2e": "playwright test",
+    "test:all": "jest --silent && playwright test",
+    "prepare": "husky"
+  }
+}

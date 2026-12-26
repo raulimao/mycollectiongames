@@ -3,14 +3,14 @@
  * Gerencia assinaturas, checkout Stripe e feature gating
  */
 
-import { supabase } from './supabase.js';
+import { supabase } from './supabase.js'
 
 // Stripe Configuration
 const STRIPE_CONFIG = {
     publishableKey: 'pk_test_51SiemIEvceEgRKY88JOcXCsESeO0DqgGNHvkUAVIeTeQFRSGvbUrHSDptfxCuTdfyALHVZFV0CIomtspLx2w52wp00YHGKsXkv',
     priceMonthly: 'price_1SieqgEvceEgRKY8mt05yufl',
     priceAnnual: 'price_1SieqgEvceEgRKY8ZcxZXl0b'
-};
+}
 
 // Configuração de planos
 const PLANS = {
@@ -49,12 +49,12 @@ const PLANS = {
             hasAutoBackup: true
         }
     }
-};
+}
 
 // Cache local da subscription
-let cachedSubscription = null;
-let cacheTimestamp = 0;
-const CACHE_TTL = 60000; // 1 minuto
+let cachedSubscription = null
+let cacheTimestamp = 0
+const CACHE_TTL = 60000 // 1 minuto
 
 export const SubscriptionService = {
 
@@ -64,35 +64,35 @@ export const SubscriptionService = {
     async getStatus(userId) {
         // Retorna cache se válido
         if (cachedSubscription && Date.now() - cacheTimestamp < CACHE_TTL) {
-            return cachedSubscription;
+            return cachedSubscription
         }
 
         try {
             // Usando maybeSingle() ao invés de single() para evitar erro quando não há registro
             const { data, error } = await supabase
                 .from('subscriptions')
-                .select('*')
+                .select('id, user_id, plan, status, trial_ends_at, current_period_end, cancel_at_period_end')
                 .eq('user_id', userId)
-                .maybeSingle();
+                .maybeSingle()
 
             if (error) {
-                console.error('[Subscription] Erro ao buscar:', error);
-                return this.getDefaultSubscription();
+                console.error('[Subscription] Erro ao buscar:', error)
+                return this.getDefaultSubscription()
             }
 
             if (!data) {
-                console.log('[Subscription] Nenhuma subscription encontrada, retornando default');
-                return this.getDefaultSubscription();
+                console.log('[Subscription] Nenhuma subscription encontrada, retornando default')
+                return this.getDefaultSubscription()
             }
 
-            cachedSubscription = data;
-            cacheTimestamp = Date.now();
-            console.log('[Subscription] Carregada:', data.plan, data.status);
+            cachedSubscription = data
+            cacheTimestamp = Date.now()
+            console.log('[Subscription] Carregada:', data.plan, data.status)
 
-            return cachedSubscription;
+            return cachedSubscription
         } catch (err) {
-            console.error('[Subscription] Erro inesperado:', err);
-            return this.getDefaultSubscription();
+            console.error('[Subscription] Erro inesperado:', err)
+            return this.getDefaultSubscription()
         }
     },
 
@@ -106,72 +106,72 @@ export const SubscriptionService = {
             trial_ends_at: null,
             current_period_end: null,
             cancel_at_period_end: false
-        };
+        }
     },
 
     /**
      * Verifica se usuário é PRO (pago ou trial válido)
      */
     isPro(subscription) {
-        if (!subscription) return false;
+        if (!subscription) return false
 
         // Trial ativo
         if (subscription.status === 'trialing') {
-            const trialEnd = new Date(subscription.trial_ends_at);
-            if (trialEnd > new Date()) return true;
+            const trialEnd = new Date(subscription.trial_ends_at)
+            if (trialEnd > new Date()) return true
         }
 
         // Plano pago ativo
         if (subscription.status === 'active') {
             if (subscription.plan === 'pro_monthly' || subscription.plan === 'pro_annual') {
-                return true;
+                return true
             }
         }
 
-        return false;
+        return false
     },
 
     /**
      * Verifica se feature específica está disponível
      */
     async canAccess(userId, feature) {
-        const sub = await this.getStatus(userId);
-        const plan = PLANS[sub.plan] || PLANS.free;
+        const sub = await this.getStatus(userId)
+        const plan = PLANS[sub.plan] || PLANS.free
 
         if (this.isPro(sub)) {
-            return true; // PRO tem acesso a tudo
+            return true // PRO tem acesso a tudo
         }
 
-        return plan.limits[feature] || false;
+        return plan.limits[feature] || false
     },
 
     /**
      * Retorna limites do plano atual
      */
     async getLimits(userId) {
-        const sub = await this.getStatus(userId);
+        const sub = await this.getStatus(userId)
 
         if (this.isPro(sub)) {
-            return PLANS.pro_monthly.limits;
+            return PLANS.pro_monthly.limits
         }
 
-        return PLANS.free.limits;
+        return PLANS.free.limits
     },
 
     /**
      * Verifica se atingiu limite de jogos
      */
     async checkGameLimit(userId, currentCount) {
-        const limits = await this.getLimits(userId);
-        return currentCount < limits.maxGames;
+        const limits = await this.getLimits(userId)
+        return currentCount < limits.maxGames
     },
 
     /**
      * Inicia trial de 7 dias
      */
     async startTrial(userId) {
-        const trialEnd = new Date();
-        trialEnd.setDate(trialEnd.getDate() + 7);
+        const trialEnd = new Date()
+        trialEnd.setDate(trialEnd.getDate() + 7)
 
         const { data, error } = await supabase
             .from('subscriptions')
@@ -182,18 +182,18 @@ export const SubscriptionService = {
                 trial_ends_at: trialEnd.toISOString(),
                 updated_at: new Date().toISOString()
             }, { onConflict: 'user_id' })
-            .select()
-            .single();
+            .select('id, user_id, plan, status, trial_ends_at, current_period_end, cancel_at_period_end')
+            .single()
 
         if (error) {
-            console.error('Erro ao iniciar trial:', error);
-            throw error;
+            console.error('Erro ao iniciar trial:', error)
+            throw error
         }
 
         // Invalida cache
-        cachedSubscription = null;
+        cachedSubscription = null
 
-        return data;
+        return data
     },
 
     /**
@@ -202,11 +202,11 @@ export const SubscriptionService = {
      */
     getPriceId(planType) {
         if (planType === 'monthly') {
-            return STRIPE_CONFIG.priceMonthly;
+            return STRIPE_CONFIG.priceMonthly
         } else if (planType === 'annual') {
-            return STRIPE_CONFIG.priceAnnual;
+            return STRIPE_CONFIG.priceAnnual
         }
-        return null;
+        return null
     },
 
     /**
@@ -216,20 +216,20 @@ export const SubscriptionService = {
      * @param {string} userEmail - Email do usuário para pré-preencher
      */
     async checkout(planType, userEmail = null) {
-        const priceId = this.getPriceId(planType);
+        const priceId = this.getPriceId(planType)
 
         if (!priceId) {
-            console.error('Price ID não encontrado para:', planType);
-            return;
+            console.error('Price ID não encontrado para:', planType)
+            return
         }
 
         // Para MVP: Usar Stripe Checkout via URL direta
         // Em produção, crie uma Edge Function no Supabase
-        const successUrl = encodeURIComponent(window.location.origin + window.location.pathname + '?payment=success');
-        const cancelUrl = encodeURIComponent(window.location.origin + window.location.pathname + '?payment=canceled');
+        const successUrl = encodeURIComponent(window.location.origin + window.location.pathname + '?payment=success')
+        const cancelUrl = encodeURIComponent(window.location.origin + window.location.pathname + '?payment=canceled')
 
         // Log para debug
-        console.log('[Stripe] Iniciando checkout:', { planType, priceId, userEmail });
+        console.log('[Stripe] Iniciando checkout:', { planType, priceId, userEmail })
 
         // Para MVP sem backend: mostrar instruções
         // Quando tiver Edge Function, descomentar o código abaixo
@@ -244,19 +244,19 @@ export const SubscriptionService = {
 2. Ou implemente uma Edge Function no Supabase para criar Checkout Sessions
 
 Por enquanto, vamos simular ativando o Trial de 7 dias!
-        `.trim();
+        `.trim()
 
-        console.log(message);
+        console.log(message)
 
         // Para demonstração, perguntar se quer ativar trial
-        const wantTrial = confirm('O checkout Stripe precisa de configuração adicional.\n\nDeseja ativar o Trial de 7 dias para testar as features PRO?');
+        const wantTrial = confirm('O checkout Stripe precisa de configuração adicional.\n\nDeseja ativar o Trial de 7 dias para testar as features PRO?')
 
         if (wantTrial) {
             // Buscar user ID atual
-            const { data: { user } } = await supabase.auth.getUser();
+            const { data: { user } } = await supabase.auth.getUser()
             if (user) {
-                await this.startTrial(user.id);
-                window.location.reload();
+                await this.startTrial(user.id)
+                window.location.reload()
             }
         }
     },
@@ -266,17 +266,17 @@ Por enquanto, vamos simular ativando o Trial de 7 dias!
      */
     async openPortal() {
         // Para MVP: mostrar opções básicas
-        console.log('[Stripe] Portal do cliente - requer Edge Function');
+        console.log('[Stripe] Portal do cliente - requer Edge Function')
 
-        alert('Para gerenciar sua assinatura:\n\n• Cancelar: Entre em contato pelo email\n• Atualizar pagamento: Acesse stripe.com\n\nEm breve teremos portal self-service!');
+        alert('Para gerenciar sua assinatura:\n\n• Cancelar: Entre em contato pelo email\n• Atualizar pagamento: Acesse stripe.com\n\nEm breve teremos portal self-service!')
     },
 
     /**
      * Limpa cache (usar após webhook atualizar)
      */
     clearCache() {
-        cachedSubscription = null;
-        cacheTimestamp = 0;
+        cachedSubscription = null
+        cacheTimestamp = 0
     },
 
     /**
@@ -300,9 +300,9 @@ Por enquanto, vamos simular ativando o Trial de 7 dias!
                 duration: '7 dias',
                 description: 'Teste todas as features PRO'
             }
-        };
+        }
     }
-};
+}
 
 // Exporta também os planos para uso externo
-export { PLANS };
+export { PLANS }
