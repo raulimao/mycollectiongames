@@ -20,20 +20,26 @@ O **MyCollection (GameVault — Cyberpunk Edition)** é uma aplicação Web Full
     - `POST /proxy/youtube` (extração de até 15 `videoId`s para trailers e Game TV)
 - **Frontend (Vanilla ES Modules + HTML5/CSS3):**
   - `index.html`, `css/` (`style.css`, `components.css`, `mobile.css`, `animations.css`).
-  - Estado reativo em Observer Pattern (`js/modules/store.js`), UI (`js/modules/ui.js`), controle principal (`js/main.js`), **Game TV** (`js/modules/tv.js`), **Recommender DNA** (`js/modules/recommender.js`), mobile (`js/modules/mobile.js`), diagnóstico (`js/modules/diagnostics.js`) e serviços (`js/services/`).
+  - Estado reativo em Observer Pattern (`js/modules/store.js`), UI (`js/modules/ui.js`), controle principal (`js/main.js`), **Game TV** (`js/modules/tv.js`), **Recommender DNA** (`js/modules/recommender.js`), mobile (`js/modules/mobile.js`), diagnóstico (`js/modules/diagnostics.js`), utilitários puros (`js/utils/priceTarget.js`) e serviços (`js/services/`).
   - Bibliotecas de terceiros carregadas via CDN em `index.html`: `@supabase/supabase-js@2`, `Chart.js`, `WinBox`, `SheetJS (xlsx)` e `FontAwesome`.
 - **Banco de Dados & Auth (Supabase):**
-  - Autenticação via Google OAuth e persistência nas tabelas/views: `games`, `profiles`, `social_feed`, `social_likes`, `social_follows`, `notifications`, `profile_stats` *(e `subscriptions`, a ser descontinuada no frontend na Fase 2)*.
+  - Autenticação via Google OAuth e persistência nas tabelas/views: `games`, `profiles`, `social_feed`, `social_likes`, `social_follows`, `notifications`, `profile_stats`.
+- **Plataformas suportadas (sincronizadas entre `index.html`, `js/main.js` e `js/modules/ui.js`):**
+  - `PC`, `PlayStation 5`, `PlayStation 4`, `PlayStation 3`, `Xbox Series X/S`, `Xbox Series X`, `Xbox One`, `Xbox 360`, `Nintendo Switch`, `Nintendo Switch 2`, `Steam Deck`, `Mobile`, `Outros`.
 
 ---
 
-## 2. Decisões de Produto Aprovadas
+## 2. Decisões de Produto Aprovadas (Fase 2 Concluída)
 
 1. **Uso comunitário 100% gratuito:**
-   - Não há monetização prevista nesta etapa. O módulo de Plano PRO / Stripe (`subscriptionService.js`, modal `upgradeModal`, badges PRO e limites artificiais do tier "Free", como o teto de 50 jogos) será removido na Fase 2.
+   - Módulo de Plano PRO / Stripe (`subscriptionService.js`, modal `upgradeModal`, badges PRO e o limite artificial de 50 jogos no tier "Free") **definitivamente removido** na Fase 2. Jogos ilimitados liberados para todos os usuários.
 2. **Sem importadores de lojas externas:**
-   - Importadores de Steam, GOG Galaxy e Epic Games estão descontinuados e seus resquícios/documentação morta serão removidos na Fase 2.
+   - Resquícios de importadores de Steam, GOG Galaxy e Epic Games (`steam-import-helpers.js`, `scripts/README.md`, `batchAddGames`, `deleteByPlatform` e menções no `README.md`) **definitivamente removidos** na Fase 2.
    - Mantém-se exclusivamente o **backup/exportação local** (JSON / Excel via SheetJS).
+3. **Preço-alvo & Integridade Frontend:**
+   - Em `games`, itens com status `'Desejado'` usam `price_paid` como preço-alvo (validado via `js/utils/priceTarget.js` e editado por modal nativo em `js/modules/ui.js`, sem dependências externas como `Swal`).
+   - `GameService.updateGame` lança exceção explícita em caso de erro do Supabase.
+   - Suíte automatizada atual: **45 testes Python (Pytest)** + **8 testes JS (Jest)** em `.\check.ps1`.
 
 ---
 

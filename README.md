@@ -1,54 +1,67 @@
 # GameVault - Cyberpunk Edition
 
-**Sua coleção de jogos, gerenciada com estilo.**
+**Sua coleção de jogos, gerenciada com estilo — 100% gratuito e comunitário.**
 
-## 📸 Screenshots
+## Funcionalidades
 
-*Adicione screenshots aqui*
+- Dashboard com analytics e gráficos (Plataforma, Status, DNA e Gastos)
+- Estatísticas de tempo estimado (HowLongToBeat) via Smart Proxy resiliente
+- Game TV integrada (trailers, gameplays, análises, OST e galeria)
+- Recomendador por DNA Gamer
+- Rede social para seguir colecionadores, curtir atividades e comparar coleções
+- Filtros avançados (plataforma, status, gênero, subgênero, preço, Metacritic e duração)
+- Backup/exportação local em JSON e Excel (SheetJS)
+- Totalmente responsivo (mobile-first) com design Cyberpunk
 
-## 🚀 Funcionalidades
+## Arquitetura
 
-- 📊 Dashboard com analytics e gráficos
-- 🎮 Importação automática da Steam
-- 👥 Rede social para comparar coleções
-- 📱 Totalmente responsivo (mobile-first)
-- 🎨 Design Cyberpunk premium
-- 📤 Export para JSON/Excel
-- 🔍 Filtros avançados
+- **Backend (`server.py`):** Python 3.11+ (stdlib pura, zero dependências externas em produção) com whitelist estrita de arquivos estáticos, carregamento de `.env` e Smart Proxy (`/proxy/rawg/search`, `/proxy/rawg/details`, `/proxy/hltb`, `/proxy/youtube`).
+- **Frontend:** Vanilla ES Modules + HTML5/CSS3 (`index.html`, `js/`, `css/`).
+- **Banco de Dados & Auth:** Supabase (Google OAuth + Postgres).
 
-## ⚙️ Configuração
+## Configuração Local (Windows / PowerShell)
 
-1. Clone o repositório
-2. Crie seu arquivo de configuração:
-   ```bash
-   cp js/config.template.js js/config.js
+1. Clone o repositório e entre na pasta `MyCollection`.
+2. Crie o ambiente virtual Python local e instale as ferramentas de desenvolvimento/qualidade:
+   ```powershell
+   python -m venv .venv
+   .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
    ```
-3. Edite `js/config.js` e adicione suas API keys:
-   - **RAWG**: https://rawg.io/apidocs
-   - **Steam**: https://steamcommunity.com/dev/apikey
+3. Copie `.env.example` para `.env` e preencha sua `RAWG_API_KEY`:
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+4. Configure o frontend (caso use uma instância própria do Supabase):
+   - Edite `js/services/supabase.js` com sua `SUPABASE_URL` e `SUPABASE_KEY` (use `js/services/supabase.template.js` como referência).
+   - Opcionalmente, ajuste `js/config.js` (use `js/config.template.js` como referência).
+5. Inicie o servidor local (`http://localhost:5500`):
+   ```powershell
+   .\start.bat
+   # ou:
+   npm start
+   ```
 
-4. Para Supabase, crie um projeto em https://supabase.com e configure:
-   - Edite `js/services/supabase.js` com suas credenciais
+## Esteira de Qualidade
 
-5. Sirva com qualquer servidor local (Live Server, etc)
+```powershell
+# Ruff -> Pytest -> ESLint -> Jest (fail-fast)
+.\check.ps1
 
-## 🔑 API Keys Necessárias
+# Inclui smoke E2E no Playwright
+.\check.ps1 -E2E
+```
+
+## API Keys Necessárias
 
 | Serviço | Propósito | Link |
 |---------|-----------|------|
-| RAWG | Dados de jogos | https://rawg.io/apidocs |
-| Steam | Importação | https://steamcommunity.com/dev/apikey |
-| Supabase | Database | https://supabase.com |
+| RAWG | Busca e metadados de jogos | https://rawg.io/apidocs |
+| Supabase | Banco de dados e autenticação | https://supabase.com |
 
-## 📄 Licença
+## Licença
 
-Este projeto é protegido pela licença **CC BY-NC-SA 4.0**.
-Veja [LICENSE](LICENSE) para detalhes.
+Este projeto é protegido pela licença **CC BY-NC-SA 4.0**. Veja [LICENSE](LICENSE) para detalhes.
 
-## 👤 Autor
+## Autor
 
 **[rauliveira]**
-
----
-
-⭐ Se gostou, deixe uma estrela!

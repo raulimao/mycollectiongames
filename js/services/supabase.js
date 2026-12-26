@@ -1,4 +1,4 @@
-// CORREÇ�O: Acessa o Supabase Global (injetado via script tag no index.html)
+// CORREÇÃO: Acessa o Supabase Global (injetado via script tag no index.html)
 if (!window.supabase) {
     console.error('❌ CRITICAL: Supabase client script not loaded from CDN!')
     alert('Erro crítico: Supabase não carregou. Verifique sua conexão ou bloqueadores de anúncio.')

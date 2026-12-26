@@ -121,7 +121,7 @@ const CacheService = {
     }
 }
 
-// --- TRADUÇ�O INTELIGENTE (COM CACHE PERSISTENTE E RATE LIMITING) ---
+// --- TRADUÇÃO INTELIGENTE (COM CACHE PERSISTENTE E RATE LIMITING) ---
 
 const simpleHash = str => {
     let hash = 0
@@ -312,7 +312,11 @@ const GameService = {
         return data[0]
     },
 
-    async updateGame(id, gameData) { await supabase.from('games').update(gameData).eq('id', id) },
+    async updateGame(id, gameData) {
+        const { data, error } = await supabase.from('games').update(gameData).eq('id', id)
+        if (error) throw error
+        return data
+    },
 
     async checkDuplicate(userId, title, platform) {
         const { data } = await supabase.from('games')
@@ -322,40 +326,6 @@ const GameService = {
             .eq('platform', platform)
             .maybeSingle()
         return !!data
-    },
-
-    async batchAddGames(gamesArray) {
-        const { data: { user } } = await supabase.auth.getUser()
-        if (!user) throw new Error('Usuário não autenticado')
-
-        // Add user_id to all games
-        const gamesWithUserId = gamesArray.map(game => ({
-            ...game,
-            user_id: user.id
-        }))
-
-        // Insert in batches of 10 to ensure stability and progress tracking
-        const BATCH_SIZE = 10
-        const results = []
-        console.log(`[BatchAdd] Starting insert of ${gamesWithUserId.length} games...`)
-
-        for (let i = 0; i < gamesWithUserId.length; i += BATCH_SIZE) {
-            const batch = gamesWithUserId.slice(i, i + BATCH_SIZE)
-            console.log(`[BatchAdd] Processing batch ${i / BATCH_SIZE + 1}...`)
-
-            const { data, error } = await supabase.from('games').insert(batch).select('id, status, platform, price_paid, price_sold, created_at, title, image_url, tags, metacritic')
-
-            if (error) {
-                console.error('[BatchAdd] Error:', error)
-                throw error
-            }
-
-            console.log(`[BatchAdd] Batch ${i / BATCH_SIZE + 1} success. Inserted ${data?.length} rows.`)
-            results.push(...(data || []))
-        }
-
-        console.log('[BatchAdd] All batches completed.')
-        return results
     },
 
     async deleteGame(id) {
@@ -375,26 +345,6 @@ const GameService = {
                 .eq('game_title', game.title)
                 .eq('platform', game.platform)
         }
-    },
-
-    async deleteByPlatform(userId, platform) {
-        if (!userId) throw new Error('User ID required')
-        // Delete games where platform is Steam (or 'PC' AND tag contains Steam if we were precise, but for now platform check is safer if we standardize 'Steam' imports as Platform='PC' with Tag='Steam'. But wait, ImportService sets platform='PC'. So we must delete by TAG or FILTER.)
-
-        // Better approach: User confirms deletion. We fetch all games check tags inside JSONB.
-        // Supabase 'cs' operator checks if JSONB contains key/value
-        // But tags is TEXT ARRAY.
-        // supabase.from('games').delete().contains('tags', ['Steam']).eq('user_id', userId)
-
-        const { data, error } = await supabase
-            .from('games')
-            .delete()
-            .eq('user_id', userId)
-            .contains('tags', ['Steam']) // This assumes specific tag 'Steam' is used
-            .select('id')
-
-        if (error) throw error
-        return data ? data.length : 0
     },
 
     async searchRawg(query) {

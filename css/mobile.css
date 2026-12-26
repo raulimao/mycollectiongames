@@ -64,10 +64,6 @@ body {
         font-size: 1rem !important;
         margin-right: 5px !important;
     }
-
-    .pro-badge {
-        font-size: 0.35em !important;
-    }
 }
 
 @media (max-width: 400px) {
@@ -82,10 +78,6 @@ body {
 
     .logo h1 {
         font-size: 0.9rem !important;
-    }
-
-    .pro-badge {
-        display: none !important;
     }
 }
 
@@ -146,10 +138,6 @@ body {
         margin: 0 !important;
         letter-spacing: 1px !important;
         white-space: nowrap !important;
-    }
-
-    .brand .pro-badge {
-        font-size: 0.45rem !important;
     }
 
     .wallet-badge {
@@ -705,11 +693,6 @@ body {
 
 @media (max-width: 359px) {
 
-    /* Fix #1: Hide PRO badge on very small screens */
-    .brand .pro-badge {
-        display: none !important;
-    }
-
     .brand h1 {
         font-size: 0.85rem !important;
     }
@@ -1156,10 +1139,6 @@ body {
     .brand h1 {
         font-size: 0.8rem !important;
         letter-spacing: 0.5px !important;
-    }
-
-    .brand .pro-badge {
-        display: none !important;
     }
 
     .user-stats {

@@ -62,7 +62,7 @@
                 <div class="logo" onclick="window.handleLogoClick()" style="cursor: pointer;"
                     title="Ir para Home / Login">
                     <span class="icon">👾</span>
-                    <h1>VAULT <small class="pro-badge">PRO</small></h1>
+                    <h1>VAULT</h1>
                 </div>
 
                 <!-- Wallet Badge REMOVED - Blockchain disabled -->
@@ -71,27 +71,7 @@
             </div>
 
             <div class="user-profile">
-                <div id="headerActions" style="display:flex; gap:10px; align-items:center;">
-                    <!-- Botão PRO / Badge de Status -->
-                    <button id="proBadgeBtn" onclick="window.showUpgradeModal()" style="
-                        display: none;
-                        background: linear-gradient(135deg, #f59e0b, #d97706);
-                        border: none;
-                        color: white;
-                        padding: 6px 12px;
-                        border-radius: 20px;
-                        font-size: 0.75rem;
-                        font-weight: bold;
-                        cursor: pointer;
-                        display: flex;
-                        align-items: center;
-                        gap: 5px;
-                        transition: all 0.2s;
-                    ">
-                        <i class="fa-solid fa-crown"></i>
-                        <span id="proBadgeText">SEJA PRO</span>
-                    </button>
-                </div>
+                <div id="headerActions" style="display:flex; gap:10px; align-items:center;"></div>
                 <img id="userAvatar" class="avatar-img" src="" alt="User" style="display:none">
                 <div id="authActions" style="display: flex; align-items: center; gap: 10px;"></div>
             </div>
@@ -387,12 +367,17 @@
                             <option value="" disabled selected>Busque um jogo...</option>
                             <option value="PC">PC</option>
                             <option value="PlayStation 5">PlayStation 5</option>
-                            <option value="Xbox Series X">Xbox Series X</option>
-                            <option value="Nintendo Switch">Nintendo Switch</option>
                             <option value="PlayStation 4">PlayStation 4</option>
-                            <option value="Xbox One">Xbox One</option>
                             <option value="PlayStation 3">PlayStation 3</option>
+                            <option value="Xbox Series X/S">Xbox Series X/S</option>
+                            <option value="Xbox Series X">Xbox Series X</option>
+                            <option value="Xbox One">Xbox One</option>
                             <option value="Xbox 360">Xbox 360</option>
+                            <option value="Nintendo Switch">Nintendo Switch</option>
+                            <option value="Nintendo Switch 2">Nintendo Switch 2</option>
+                            <option value="Steam Deck">Steam Deck</option>
+                            <option value="Mobile">Mobile</option>
+                            <option value="Outros">Outros</option>
                         </select>
                     </div>
                     <div class="input-group flex-1">
@@ -656,128 +641,7 @@
         </div>
     </div>
 
-    <!-- IMPORT MODAL -->
     <div id="toastContainer" class="toast-container"></div>
-
-    <!-- MODAL: UPGRADE PRO -->
-    <div id="upgradeModal" class="modal-overlay hidden">
-        <div class="modal-content" style="max-width: 500px;">
-            <div class="modal-header"
-                style="background: linear-gradient(135deg, #f59e0b, #d97706); text-align: center; padding: 25px;">
-                <h2 style="margin: 0; font-size: 1.8rem;">
-                    <i class="fa-solid fa-crown"></i> GameVault PRO
-                </h2>
-                <p style="margin: 10px 0 0 0; opacity: 0.9; font-size: 0.9rem;">
-                    Desbloqueie todo o potencial da sua coleção
-                </p>
-            </div>
-
-            <div style="padding: 25px;">
-                <!-- Feature que bloqueou -->
-                <div id="upgradeBlockedFeature" class="hidden"
-                    style="background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 8px; padding: 12px; margin-bottom: 20px; text-align: center;">
-                    <i class="fa-solid fa-lock" style="color: #ef4444;"></i>
-                    <span id="upgradeFeatureName" style="color: #ef4444; font-weight: 600;"></span>
-                </div>
-
-                <!-- Features PRO -->
-                <div style="margin-bottom: 25px;">
-                    <h4 style="color: #f59e0b; margin: 0 0 15px 0; font-size: 0.85rem;">
-                        <i class="fa-solid fa-sparkles"></i> TUDO INCLUÍDO:
-                    </h4>
-                    <ul style="list-style: none; padding: 0; margin: 0; display: grid; gap: 10px;">
-                        <li style="display: flex; align-items: center; gap: 10px; color: #ccc;">
-                            <i class="fa-solid fa-check-circle" style="color: #10b981;"></i>
-                            <span>Jogos <strong>ilimitados</strong> na coleção</span>
-                        </li>
-                        <li style="display: flex; align-items: center; gap: 10px; color: #ccc;">
-                            <i class="fa-solid fa-check-circle" style="color: #10b981;"></i>
-                            <span>Dashboard financeiro completo</span>
-                        </li>
-                        <li style="display: flex; align-items: center; gap: 10px; color: #ccc;">
-                            <i class="fa-solid fa-check-circle" style="color: #10b981;"></i>
-                            <span>Importação GOG Galaxy & Epic Games</span>
-                        </li>
-                        <li style="display: flex; align-items: center; gap: 10px; color: #ccc;">
-                            <i class="fa-solid fa-check-circle" style="color: #10b981;"></i>
-                            <span>Alertas de preço personalizados</span>
-                        </li>
-                        <li style="display: flex; align-items: center; gap: 10px; color: #ccc;">
-                            <i class="fa-solid fa-check-circle" style="color: #10b981;"></i>
-                            <span>Backup automático na nuvem</span>
-                        </li>
-                    </ul>
-                </div>
-
-                <!-- Pricing Cards -->
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 20px;">
-                    <!-- Mensal -->
-                    <button onclick="window.handleUpgrade('monthly')" class="pricing-card" style="
-                        background: rgba(255,255,255,0.05);
-                        border: 2px solid rgba(255,255,255,0.1);
-                        border-radius: 12px;
-                        padding: 15px;
-                        text-align: center;
-                        cursor: pointer;
-                        transition: all 0.3s;
-                    ">
-                        <div style="font-size: 0.75rem; color: #888; margin-bottom: 5px;">MENSAL</div>
-                        <div style="font-size: 1.5rem; font-weight: bold; color: #fff;">R$ 9,90</div>
-                        <div style="font-size: 0.7rem; color: #666;">/mês</div>
-                    </button>
-
-                    <!-- Anual -->
-                    <button onclick="window.handleUpgrade('annual')" class="pricing-card" style="
-                        background: linear-gradient(135deg, rgba(245, 158, 11, 0.2), rgba(217, 119, 6, 0.1));
-                        border: 2px solid #f59e0b;
-                        border-radius: 12px;
-                        padding: 15px;
-                        text-align: center;
-                        cursor: pointer;
-                        transition: all 0.3s;
-                        position: relative;
-                    ">
-                        <div
-                            style="position: absolute; top: -10px; right: 10px; background: #10b981; color: white; font-size: 0.6rem; padding: 2px 8px; border-radius: 10px; font-weight: bold;">
-                            MELHOR OFERTA
-                        </div>
-                        <div style="font-size: 0.75rem; color: #f59e0b; margin-bottom: 5px;">ANUAL</div>
-                        <div style="font-size: 1.5rem; font-weight: bold; color: #fff;">R$ 99</div>
-                        <div style="font-size: 0.7rem; color: #10b981;">2 meses grátis!</div>
-                    </button>
-                </div>
-
-                <!-- Trial -->
-                <div style="text-align: center; margin-bottom: 15px;">
-                    <button onclick="window.handleStartTrial()" style="
-                        background: transparent;
-                        border: 1px dashed rgba(255,255,255,0.2);
-                        color: #888;
-                        padding: 10px 20px;
-                        border-radius: 8px;
-                        cursor: pointer;
-                        font-size: 0.85rem;
-                        transition: all 0.2s;
-                    ">
-                        <i class="fa-solid fa-gift"></i> Testar grátis por 7 dias
-                    </button>
-                </div>
-
-                <!-- Fechar -->
-                <button onclick="document.getElementById('upgradeModal').classList.add('hidden')" style="
-                    width: 100%;
-                    background: transparent;
-                    border: none;
-                    color: #666;
-                    padding: 10px;
-                    cursor: pointer;
-                    font-size: 0.8rem;
-                ">
-                    Continuar no plano gratuito
-                </button>
-            </div>
-        </div>
-    </div>
 
     <!-- NFT SOCIAL CARD HIDDEN -->
 

@@ -38,7 +38,6 @@ export default tseslint.config(
                 WinBox: 'readonly',
                 Chart: 'readonly',
                 XLSX: 'readonly',
-                Swal: 'readonly',
                 indexedDB: 'readonly',
                 AbortController: 'readonly',
                 updateWalletUI: 'readonly',

@@ -136,14 +136,6 @@ body {
     vertical-align: middle;
 }
 
-.pro-badge {
-    font-size: 0.4em;
-    color: var(--primary);
-    text-shadow: 0 0 10px var(--primary);
-    vertical-align: super;
-    margin-left: 5px;
-}
-
 .user-profile {
     display: flex;
     align-items: center;

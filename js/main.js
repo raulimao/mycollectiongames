@@ -1,6 +1,5 @@
 import { supabase, AuthService } from './services/supabase.js'
-import { GameService, SocialService, PriceService } from './services/api.js?v=5'
-import { SubscriptionService } from './services/subscriptionService.js'
+import { GameService, SocialService, PriceService } from './services/api.js'
 import { HLTBService } from './services/hltbService.js'
 import { appStore } from './modules/store.js'
 
@@ -14,15 +13,18 @@ import './modules/tv.js'
 
 let editingId = null
 let isInitializing = false
-let userSubscription = null // Cache da subscription do usuário
 
 const DEFAULT_PLATFORMS = [
     'PC',
     'PlayStation 5',
     'PlayStation 4',
+    'PlayStation 3',
     'Xbox Series X/S',
+    'Xbox Series X',
     'Xbox One',
+    'Xbox 360',
     'Nintendo Switch',
+    'Nintendo Switch 2',
     'Steam Deck',
     'Mobile',
     'Outros',
@@ -401,7 +403,6 @@ const handleUserLoggedIn = async (user) => {
         }
         setupAuthEvents()
         await loadData(user.id)
-        await loadUserSubscription(user.id) // Carrega status da assinatura
     } catch (error) {
         console.error('Login error:', error)
     }
@@ -1299,18 +1300,6 @@ const handleFormSubmit = async (e) => {
         return
     }
 
-    // FEATURE GATING: Verificar limite de jogos para usuários Free
-    const { user, games } = appStore.get()
-    if (!editingId && user) {
-        // Só verifica no ADD, não no EDIT
-        const canAdd = await SubscriptionService.checkGameLimit(user.id, games.length)
-        if (!canAdd) {
-            window.showUpgradeModal('Jogos ilimitados')
-            showToast('Limite de 50 jogos atingido. Seja PRO!', 'warning')
-            return
-        }
-    }
-
     const platform = document.getElementById('inputPlatform').value || 'Outros'
 
     btn.innerText = 'VERIFICANDO...'
@@ -1403,7 +1392,7 @@ const handleFormSubmit = async (e) => {
         else await GameService.addGame(data)
         showToast('Salvo!')
         toggleModal(false)
-        if (user) loadData(user.id)
+        if (currentUser) loadData(currentUser.id)
     } catch (error) {
         console.error(error)
         showToast('Erro: ' + error.message, 'error')
@@ -1933,6 +1922,7 @@ const setupRawgSearch = () => {
                                 if (name.includes('xbox one')) return 'Xbox One'
                                 if (name.includes('xbox 360')) return 'Xbox 360'
                                 if (name.includes('xbox')) return 'Xbox'
+                                if (name.includes('nintendo switch 2') || name.includes('switch 2')) return 'Nintendo Switch 2'
                                 if (name.includes('nintendo switch')) return 'Nintendo Switch'
                                 if (name.includes('wii u')) return 'Wii U'
                                 if (name.includes('wii')) return 'Wii'
@@ -2205,159 +2195,6 @@ window.handleBulkSyncPlaytime = async (btnElement) => {
             btnElement.disabled = false
         }
     }
-}
-
-// ===================================================================================================
-
-// SUBSCRIPTION & PRO FEATURES
-// ===================================================================================================
-
-// Carrega subscription do usuário
-const loadUserSubscription = async (userId) => {
-    if (!userId) return null
-    userSubscription = await SubscriptionService.getStatus(userId)
-    updateProBadge()
-    return userSubscription
-}
-
-// Atualiza badge PRO no header baseado no status da subscription
-const updateProBadge = () => {
-    const isPro = SubscriptionService.isPro(userSubscription)
-    const isTrialing = userSubscription?.status === 'trialing'
-
-    // Atualiza badge no dropdown do usuário (ui.js renderiza isso)
-    const userBadge = document.getElementById('userPlanBadge')
-    if (userBadge) {
-        if (isPro) {
-            if (isTrialing) {
-                const trialEnd = new Date(userSubscription.trial_ends_at)
-                const daysLeft = Math.ceil((trialEnd - new Date()) / (1000 * 60 * 60 * 24))
-                userBadge.textContent = `TRIAL (${daysLeft}d)`
-                userBadge.style.background = 'linear-gradient(135deg, #8b5cf6, #6d28d9)'
-            } else {
-                userBadge.textContent = 'PRO'
-                userBadge.style.background = 'linear-gradient(135deg, #10b981, #059669)'
-            }
-        } else {
-            userBadge.textContent = 'SEJA PRO'
-            userBadge.style.background = 'linear-gradient(135deg, #f59e0b, #d97706)'
-        }
-    }
-
-    // Atualiza também o botão separado no header (se existir)
-    const btn = document.getElementById('proBadgeBtn')
-    const text = document.getElementById('proBadgeText')
-    if (btn && text) {
-        btn.style.display = 'flex'
-        if (isPro) {
-            if (isTrialing) {
-                const trialEnd = new Date(userSubscription.trial_ends_at)
-                const daysLeft = Math.ceil((trialEnd - new Date()) / (1000 * 60 * 60 * 24))
-                text.textContent = `TRIAL (${daysLeft}d)`
-                btn.style.background = 'linear-gradient(135deg, #8b5cf6, #6d28d9)'
-            } else {
-                text.textContent = 'PRO'
-                btn.style.background = 'linear-gradient(135deg, #10b981, #059669)'
-            }
-        } else {
-            text.textContent = 'SEJA PRO'
-            btn.style.background = 'linear-gradient(135deg, #f59e0b, #d97706)'
-        }
-    }
-
-    console.log('[Subscription] Badge atualizado - isPro:', isPro, 'isTrialing:', isTrialing)
-}
-
-// Mostra modal de upgrade com feature específica
-window.showUpgradeModal = (featureName = null) => {
-    const modal = document.getElementById('upgradeModal')
-    const blockedFeature = document.getElementById('upgradeBlockedFeature')
-    const featureNameEl = document.getElementById('upgradeFeatureName')
-
-    if (featureName) {
-        blockedFeature.classList.remove('hidden')
-        featureNameEl.textContent = featureName + ' é uma feature PRO'
-    } else {
-        blockedFeature.classList.add('hidden')
-    }
-
-    modal.classList.remove('hidden')
-}
-
-// Handler para upgrade (mensal ou anual)
-window.handleUpgrade = async (planType) => {
-    const { user } = appStore.get()
-    if (!user) {
-        showToast('Faça login primeiro', 'error')
-        return
-    }
-
-    document.getElementById('upgradeModal').classList.add('hidden')
-
-    // Chama o checkout do serviço
-    await SubscriptionService.checkout(planType, user.email)
-}
-
-// Handler para iniciar trial
-window.handleStartTrial = async () => {
-    const { user } = appStore.get()
-    if (!user) {
-        showToast('Faça login primeiro', 'error')
-        return
-    }
-
-    // Verifica se já usou trial
-    if (userSubscription && userSubscription.trial_ends_at) {
-        showToast('Você já utilizou o período de teste', 'warning')
-        return
-    }
-
-    try {
-        await SubscriptionService.startTrial(user.id)
-        userSubscription = await SubscriptionService.getStatus(user.id)
-
-        showToast('🎉 Trial de 7 dias ativado! Aproveite todas as features PRO', 'success')
-        document.getElementById('upgradeModal').classList.add('hidden')
-
-        updateProBadge()
-    } catch (error) {
-        console.error('Erro ao iniciar trial:', error)
-        showToast('Erro ao iniciar trial', 'error')
-    }
-}
-
-// Verifica se pode acessar feature PRO
-window.checkProFeature = async (featureName, displayName) => {
-    const { user } = appStore.get()
-    if (!user) {
-        showToast('Faça login primeiro', 'error')
-        return false
-    }
-
-    const canAccess = await SubscriptionService.canAccess(user.id, featureName)
-
-    if (!canAccess) {
-        window.showUpgradeModal(displayName)
-        return false
-    }
-
-    return true
-}
-
-// Verifica limite de jogos
-window.checkGameLimit = async () => {
-    const { user, games } = appStore.get()
-    if (!user) return false
-
-    const canAdd = await SubscriptionService.checkGameLimit(user.id, games.length)
-
-    if (!canAdd) {
-        window.showUpgradeModal('Jogos ilimitados')
-        showToast('Limite de 50 jogos atingido. Seja PRO para adicionar mais!', 'warning')
-        return false
-    }
-
-    return true
 }
 
 document.addEventListener('DOMContentLoaded', init)

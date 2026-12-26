@@ -1,6 +1,7 @@
 import { appStore } from './store.js'
 import { GameService, CacheService } from '../services/api.js'
 import { postProxy } from '../services/proxy.js'
+import { parseTargetPrice } from '../utils/priceTarget.js'
 // blockchain import removed
 
 // Cache DOM Helper
@@ -597,7 +598,6 @@ const renderHeader = (state, DOM, currentUser, isShared) => {
                 <!-- User Dropdown Area -->
                  <div style="text-align:right; line-height:1.2; position:relative; cursor:pointer" onclick="document.getElementById('userDropdown').classList.toggle('hidden')">
                     <span class="user-name" style="display:block; font-size:0.9rem; color:#fff">${displayNick.toUpperCase()} <i class="fa-solid fa-caret-down" style="font-size:0.7rem; color:#666; margin-left:3px"></i></span>
-                    <small id="userPlanBadge" onclick="event.stopPropagation(); window.showUpgradeModal()" style="cursor:pointer; font-size:0.65rem; font-weight:bold; padding:2px 6px; border-radius:4px; background:linear-gradient(135deg, #f59e0b, #d97706); color:white;">SEJA PRO</small>
                     
                     <!-- Simple Dropdown Menu -->
                     <div id="userDropdown" class="hidden glass-panel" style="position:absolute; top:40px; right:0; width:160px; padding:5px; background:#141416; border:1px solid rgba(255,255,255,0.1); z-index:9999; text-align:left">
@@ -1077,27 +1077,36 @@ export const openGameDetails = async (game, isShared) => {
     if (game.status === 'Desejado') {
         priceLabel.innerText = 'PREÇO ALVO'
         priceEl.style.color = 'var(--text-muted)'
-        let displayPrice = formatMoney(game.price)
-
-        if (!isShared) {
-            priceEl.innerHTML = `<span style="cursor:pointer; display:inline-flex; align-items:center; gap:8px;" onclick="window.editTargetPrice('${game.id}', ${game.price || 0})" title="Editar Preço Alvo">
+        if (isShared) {
+            priceEl.innerText = '---'
+        } else {
+            const targetPrice = Number(game.price_paid) || 0
+            const displayPrice = formatMoney(targetPrice)
+            priceEl.innerHTML = `<span style="cursor:pointer; display:inline-flex; align-items:center; gap:8px;" onclick="window.editTargetPrice('${game.id}', ${targetPrice})" title="Editar Preço Alvo">
                 ${displayPrice} <i class="fa-solid fa-pen" style="font-size:0.8rem; color:var(--primary); opacity:0.7;"></i>
             </span>`
+            if (game.latest_deal) {
+                const dealInfo = document.createElement('div')
+                dealInfo.innerHTML = `<br><span style="color:var(--primary); font-weight:bold; font-size:1.2rem">OFERTA: ${formatMoney(game.latest_deal.price)}</span>`
+                priceEl.appendChild(dealInfo)
+            }
+        }
+    } else {
+        if (game.status === 'À venda') {
+            priceLabel.innerText = 'VALOR DE VENDA'
+            priceEl.style.color = 'var(--success)'
         } else {
-            priceEl.innerText = displayPrice
+            priceLabel.innerText = 'VALOR PAGO'
+            priceEl.style.color = 'var(--success)'
         }
 
-        if (game.latest_deal) {
-            const dealInfo = document.createElement('div')
-            dealInfo.innerHTML = `<br><span style="color:var(--primary); font-weight:bold; font-size:1.2rem">OFERTA: ${formatMoney(game.latest_deal.price)}</span>`
-            priceEl.appendChild(dealInfo)
+        if (isShared && game.status !== 'À venda') {
+            priceEl.innerText = '---'
+        } else {
+            const valor = (game.status === 'À venda' || game.status === 'Vendido') ? game.price_sold : game.price_paid
+            priceEl.innerText = formatMoney(valor || 0)
         }
     }
-    else if (game.status === 'À venda') { priceLabel.innerText = 'VALOR DE VENDA'; priceEl.style.color = 'var(--success)' }
-    else { priceLabel.innerText = 'VALOR PAGO'; priceEl.style.color = 'var(--success)' }
-
-    if (isShared && game.status !== 'À venda') { priceEl.innerText = '---' }
-    else { const valor = (game.status === 'À venda' || game.status === 'Vendido') ? game.price_sold : game.price_paid; priceEl.innerText = formatMoney(valor || 0) }
 
     const statsContainer = modal.querySelector('.modal-content > div > div:nth-child(2)')
     let tagsContainer = document.getElementById('detailTagsContainer')
@@ -2602,43 +2611,84 @@ window.selectHLTBCandidate = async (gameId, main, extras, comp) => {
     }
 }
 window.editTargetPrice = async (gameId, currentPrice) => {
-    const { value: newPrice } = await Swal.fire({
-        title: 'Editar Preço Alvo',
-        input: 'number',
-        inputLabel: 'Qual o valor alvo desejado?',
-        inputValue: currentPrice || 0,
-        showCancelButton: true,
-        confirmButtonText: 'Salvar',
-        cancelButtonText: 'Cancelar',
-        background: '#1a1a24',
-        color: '#fff'
-    })
+    let promptModal = document.getElementById('targetPricePromptModal')
+    if (!promptModal) {
+        promptModal = document.createElement('div')
+        promptModal.id = 'targetPricePromptModal'
+        promptModal.className = 'modal-overlay hidden'
+        promptModal.style.zIndex = '4010'
+        document.body.appendChild(promptModal)
+    }
 
-    if (newPrice !== undefined) {
+    const initialVal = Number(currentPrice) > 0 ? String(currentPrice) : ''
+
+    promptModal.innerHTML = `
+        <div class="modal-content glass-panel" style="max-width: 400px; padding: 25px; text-align: center;">
+            <h3 style="margin-top:0; color:var(--primary); font-family:var(--font-display);">Editar Preço Alvo</h3>
+            <p style="color:#aaa; font-size:0.9rem; margin-bottom: 20px;">Qual o valor alvo desejado (R$)?</p>
+            <input type="text" inputmode="decimal" id="targetPriceInput" value="${initialVal}" placeholder="Ex: 189,90" class="search-input" style="width: 100%; margin-bottom: 20px; box-sizing: border-box;" />
+            <div style="display: flex; gap: 10px; justify-content: center;">
+                <button type="button" class="btn-secondary" id="btnTargetPriceCancel">CANCELAR</button>
+                <button type="button" class="btn-primary" id="btnTargetPriceSave">SALVAR</button>
+            </div>
+        </div>
+    `
+
+    promptModal.classList.remove('hidden')
+    const inputEl = document.getElementById('targetPriceInput')
+    const btnCancel = document.getElementById('btnTargetPriceCancel')
+    const btnSave = document.getElementById('btnTargetPriceSave')
+    inputEl.focus()
+    inputEl.select()
+
+    const closePrompt = () => {
+        promptModal.classList.add('hidden')
+    }
+
+    const savePrice = async () => {
+        const parsed = parseTargetPrice(inputEl.value)
+        if (!parsed.valid) {
+            showToast(parsed.error, 'error')
+            inputEl.focus()
+            return
+        }
+
+        btnSave.disabled = true
+        btnSave.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>'
+
         try {
-            const { GameService } = await import('../services/api.js')
-            const { appStore } = await import('./store.js')
-            const { showToast } = await import('./ui.js')
-
-            const parsedPrice = parseFloat(newPrice)
-            await GameService.updateGame(gameId, { price: parsedPrice })
+            await GameService.updateGame(gameId, { price_paid: parsed.value })
 
             const state = appStore.get()
-            let game = state.games.find(g => g.id === gameId)
-            if (!game) game = state.allGamesStats.find(g => g.id === gameId)
+            const targetId = String(gameId)
+            const gIdx = (state.games || []).findIndex((g) => String(g.id) === targetId)
+            const sIdx = (state.allGamesStats || []).findIndex((g) => String(g.id) === targetId)
+            if (gIdx !== -1) state.games[gIdx].price_paid = parsed.value
+            if (sIdx !== -1) state.allGamesStats[sIdx].price_paid = parsed.value
 
-            if (game) {
-                game.price = parsedPrice
-                const sIdx = state.allGamesStats.findIndex(g => g.id === gameId)
-                if (sIdx !== -1) state.allGamesStats[sIdx].price = parsedPrice
-                appStore.setState({ games: state.games, allGamesStats: state.allGamesStats })
-                openGameDetails(game, false)
+            const updatedGame =
+                (gIdx !== -1 ? state.games[gIdx] : null) ||
+                (sIdx !== -1 ? state.allGamesStats[sIdx] : null)
+
+            appStore.setState({ games: state.games, allGamesStats: state.allGamesStats })
+            closePrompt()
+
+            if (updatedGame) {
+                openGameDetails(updatedGame, false)
             }
             showToast('Preço alvo atualizado!', 'success')
         } catch (e) {
             console.error(e)
-            const { showToast } = await import('./ui.js')
-            showToast('Erro ao atualizar preço.', 'error')
+            showToast('Erro ao atualizar preço alvo.', 'error')
+            btnSave.disabled = false
+            btnSave.textContent = 'SALVAR'
         }
+    }
+
+    btnCancel.onclick = closePrompt
+    btnSave.onclick = savePrice
+    inputEl.onkeydown = (e) => {
+        if (e.key === 'Enter') savePrice()
+        if (e.key === 'Escape') closePrompt()
     }
 }
