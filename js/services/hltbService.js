@@ -35,9 +35,10 @@ const estimateHoursFromRawgItem = (item) => {
 }
 
 const fetchRawgCandidatesFallback = async (gameName) => {
+    if (!Config.isRawgConfigured()) return []
     try {
-        const apiKey = Config.RAWG_API_KEY || 'b435fbadf8c24701adce7ef05814f0d6'
-        const url = `https://api.rawg.io/api/games?key=${apiKey}&search=${encodeURIComponent(gameName)}&page_size=6`
+        const apiKey = Config.RAWG_API_KEY
+        const url = `https://api.rawg.io/api/games?key=${encodeURIComponent(apiKey)}&search=${encodeURIComponent(gameName)}&page_size=6`
         const res = await fetch(url)
         if (!res.ok) return []
         const data = await res.json()
@@ -266,8 +267,9 @@ const HLTBService = {
         try {
             localStorage.removeItem('hltb_cache')
             localStorage.removeItem(HLTB_STORAGE_KEY)
-        } catch (_) {}
-        console.log('[HLTB] Cache cleared')
+        } catch {
+            // Ignora indisponibilidade de localStorage
+        }
     },
 }
 

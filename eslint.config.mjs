@@ -59,7 +59,7 @@ export default tseslint.config(
             },
         },
         rules: {
-            'no-console': 'warn',
+            'no-console': ['warn', { allow: ['warn', 'error'] }],
             'import/no-unresolved': 'off', // Desligado temporariamente pois o projeto é Vanilla JS e os imports não possuem extensões locais
             'import/order': 'off', // Desligado preventivamente pois a v2.32 do plugin quebra no ESLint v10 (SourceCode API)
             '@typescript-eslint/no-explicit-any': 'off',
@@ -71,6 +71,12 @@ export default tseslint.config(
             'no-dupe-keys': 'warn',
             'no-prototype-builtins': 'warn',
             'preserve-caught-error': 'warn',
+        },
+    },
+    {
+        files: ['js/modules/diagnostics.js'],
+        rules: {
+            'no-console': 'off',
         },
     },
 )

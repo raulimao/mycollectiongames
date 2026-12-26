@@ -9,8 +9,6 @@ export const initMobileTouchHandlers = () => {
 
     if (!isMobile && !isTouchDevice) return
 
-    console.log('📱 Initializing mobile touch handlers')
-
     // Prevent body scroll when modal is open
     const preventBodyScroll = () => {
         const modals = document.querySelectorAll('.modal')
@@ -120,18 +118,6 @@ export const initMobileTouchHandlers = () => {
         }, false)
     }
 
-    // Prevent double-tap zoom on buttons/controls
-    const preventDoubleTapZoom = () => {
-        const controls = document.querySelectorAll('button, .btn, .icon-btn, .game-card')
-
-        controls.forEach(control => {
-            control.addEventListener('touchend', (e) => {
-                e.preventDefault()
-                control.click()
-            })
-        })
-    }
-
     // Image viewer - allow pinch zoom on images
     const enableImagePinchZoom = () => {
         const images = document.querySelectorAll('.game-card img, .feed-card img')
@@ -177,8 +163,6 @@ export const initMobileTouchHandlers = () => {
 
     // Expose haptic trigger globally
     window.triggerHaptic = triggerHaptic
-
-    console.log('✅ Mobile touch handlers initialized')
 }
 
 // Back to Top FAB button
@@ -227,7 +211,7 @@ const initMenuBackdrop = () => {
     })
 
     // Observe menu state changes
-    const observer = new MutationObserver((mutations) => {
+    const observer = new MutationObserver(() => {
         const mobileMenu = document.getElementById('mobileMenu')
         const userDropdown = document.getElementById('userDropdown')
 

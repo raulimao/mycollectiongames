@@ -470,7 +470,7 @@ const pickRandomGameWithVideo = async (
 
     // Modo "+Vídeos deste Jogo": mantém estritamente o mesmo jogo e busca um vídeo inédito
     if (sameGameMode && preferredGame) {
-        let formatOrder = [currentTVChannel]
+        let formatOrder
         if (forcedFormat) {
             const otherFormats = ['GAMEPLAY', 'TRAILER', 'ANÁLISE', 'OST', 'ARTWORK'].filter((f) => f !== forcedFormat)
             formatOrder = [forcedFormat, ...otherFormats]
@@ -706,7 +706,7 @@ const renderGameVideosMenu = () => {
         .join('')
 
     const candidateIds = Array.isArray(currentActiveResult.candidateIds) ? currentActiveResult.candidateIds : []
-    let candidatesHtml = ''
+    let candidatesHtml
 
     if (candidateIds.length > 0) {
         candidatesHtml = candidateIds
@@ -855,7 +855,7 @@ const renderTVResult = (result) => {
         const channelInfo = CHANNEL_META[currentTVChannel] || CHANNEL_META.MIX
         tvBox.setTitle(`📺 ${channelInfo.num} • ${result.game.title} (${result.format})`)
 
-        let mediaHtml = ''
+        let mediaHtml
         let artworkTrackId = null
 
         if (result.type === 'artwork') {
@@ -1570,7 +1570,7 @@ const playNext = async (preferredGame = null, forceBumper = false, options = {})
     playStaticNoise()
 
     const startTime = Date.now()
-    let result = null
+    let result
 
     if (
         !preferredGame &&

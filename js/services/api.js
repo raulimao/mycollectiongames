@@ -3,10 +3,6 @@ import { Config } from '../config.js'
 import { postProxyJson } from './proxy.js'
 import { Diagnostics } from '../modules/diagnostics.js'
 
-// Use API key from config (supports localStorage override)
-const RAWG_API_KEY = Config.RAWG_API_KEY
-
-
 // --- SERVICE: PRICE TRACKER (CHEAPSHARK API) ---
 const PriceService = {
     async getLowestPrice(gameTitle) {
@@ -54,9 +50,8 @@ const PriceService = {
                 dealID: bestDeal.dealID,
                 thumb: thumb
             }
-        } catch (e) {
+        } catch {
             // Suppress Fetch errors to avoid console spam (Status 429/CORS)
-            // console.warn("[PriceService] Erro (possível Rate Limit):", e.message); 
             return null
         }
     }
@@ -109,7 +104,7 @@ const CacheService = {
                 }
                 req.onerror = () => resolve(null)
             })
-        } catch (e) {
+        } catch {
             return null
         }
     },
@@ -141,13 +136,13 @@ const TranslationCache = {
             const key = `tr_${simpleHash(text)}`
             const cached = localStorage.getItem(key)
             return cached || null
-        } catch (e) { return null }
+        } catch { return null }
     },
     set(text, translation) {
         try {
             const key = `tr_${simpleHash(text)}`
             localStorage.setItem(key, translation)
-        } catch (e) { /* LocalStorage full? Ignore */ }
+        } catch { /* LocalStorage full? Ignore */ }
     }
 }
 
@@ -191,7 +186,7 @@ const fetchTranslationChunk = async (chunk) => {
         }
 
         return chunk
-    } catch (e) {
+    } catch {
         return chunk
     }
 }
@@ -204,7 +199,6 @@ const translateText = async (text) => {
 
     // Se tradução está desabilitada, retorna texto limpo em inglês
     if (translationDisabled) {
-        console.log('ℹ️ Translation disabled due to rate limiting. Showing English text.')
         return cleanText
     }
 
@@ -365,9 +359,11 @@ const GameService = {
             console.warn('[Proxy] endpoint falhou:', err?.message || err)
         }
 
-        // 2. Fallback direto RAWG com timeout estrito de 2500ms (não trava a UI se Cloudflare 522/timeout)
+        // 2. Fallback direto RAWG (somente se o usuário configurou chave própria em localStorage)
+        if (!Config.isRawgConfigured()) return []
         try {
-            const url = `https://api.rawg.io/api/games?key=${RAWG_API_KEY}&search=${encodeURIComponent(query)}&page_size=10&search_exact=false`
+            const rawgKey = encodeURIComponent(Config.RAWG_API_KEY)
+            const url = `https://api.rawg.io/api/games?key=${rawgKey}&search=${encodeURIComponent(query)}&page_size=10&search_exact=false`
             Diagnostics.logNetwork(true, 'GET', url)
             const ctrl = new AbortController()
             const tid = setTimeout(() => ctrl.abort(), 2500)
@@ -404,19 +400,21 @@ const GameService = {
             console.warn('[Proxy] endpoint falhou:', err?.message || err)
         }
 
-        // 2. Fallback direto RAWG com timeout estrito
+        // 2. Fallback direto RAWG (somente se o usuário configurou chave própria em localStorage)
+        if (!Config.isRawgConfigured()) return null
         try {
+            const rawgKey = encodeURIComponent(Config.RAWG_API_KEY)
             const ctrl = new AbortController()
             const tid = setTimeout(() => ctrl.abort(), 2500)
-            const res = await fetch(`https://api.rawg.io/api/games?key=${RAWG_API_KEY}&search=${encodeURIComponent(gameName)}&page_size=1`, { signal: ctrl.signal })
+            const res = await fetch(`https://api.rawg.io/api/games?key=${rawgKey}&search=${encodeURIComponent(gameName)}&page_size=1`, { signal: ctrl.signal })
             clearTimeout(tid)
             const data = await res.json()
             if (!data.results || data.results.length === 0) return null
 
             const gameBasic = data.results[0]
             const [resDetails, resMovies] = await Promise.all([
-                fetch(`https://api.rawg.io/api/games/${gameBasic.id}?key=${RAWG_API_KEY}`),
-                fetch(`https://api.rawg.io/api/games/${gameBasic.id}/movies?key=${RAWG_API_KEY}`)
+                fetch(`https://api.rawg.io/api/games/${gameBasic.id}?key=${rawgKey}`),
+                fetch(`https://api.rawg.io/api/games/${gameBasic.id}/movies?key=${rawgKey}`)
             ])
 
             const fullData = await resDetails.json()
@@ -432,7 +430,7 @@ const GameService = {
 
             CacheService.set(cacheKey, finalData, 1440)
             return finalData
-        } catch (e) { return null }
+        } catch { return null }
     }
 }
 

@@ -1,7 +1,21 @@
-node_modules
+# Controle de versão & IA/IDE
 .git
+.gitignore
+.agents
 .gemini
+.husky
+.vscode
+
+# Ambientes virtuais, segredos & dependências locais
+.venv
+venv
+.env
+.env.*
+node_modules
+
+# Testes, cobertura & artefatos gerados
 tests
+coverage
 .coverage
 htmlcov
 __pycache__
@@ -10,3 +24,15 @@ __pycache__
 .pytest_cache
 test-results
 playwright-report
+
+# Scripts locais, documentação & configs de desenvolvimento
+check.ps1
+start.bat
+yarn.lock
+AGENTS.md
+README.md
+requirements-dev.txt
+package.json
+*.config.*
+.prettierrc
+pytest.ini

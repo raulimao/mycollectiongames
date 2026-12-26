@@ -55,9 +55,7 @@ window.loadMoreGames = async () => {
 
     // Simulate "Loading" just for UI feedback (optional, but feels nice)
     const btn = document.getElementById('btnLoadMore')
-    let originalText = ''
     if (btn) {
-        originalText = btn.innerHTML
         btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Carregando...'
         btn.disabled = true
     }
@@ -90,6 +88,7 @@ window.handleLogoClick = () => {
 window.handleLoginRequest = () => document.getElementById('loginOverlay').classList.remove('hidden')
 
 // Initialize Scroll logic on load
+let isPullRefreshing = false
 document.addEventListener('DOMContentLoaded', () => {
     if (window.setupInfiniteScroll) window.setupInfiniteScroll()
 
@@ -97,6 +96,21 @@ document.addEventListener('DOMContentLoaded', () => {
     initMobileTouchHandlers()
     handleOrientationChange()
     initNetworkDetection()
+
+    document.addEventListener('pull-to-refresh', async () => {
+        if (isPullRefreshing) return
+        const { user, isSharedMode, visitedUserId } = appStore.get()
+        const targetId = isSharedMode ? visitedUserId : user?.id
+        if (!targetId) return
+
+        isPullRefreshing = true
+        try {
+            showToast('Atualizando coleção...', 'info')
+            await loadData(targetId)
+        } finally {
+            isPullRefreshing = false
+        }
+    })
 })
 window.handleLogout = () => {
     if (confirm('Sair?')) AuthService.signOut()
@@ -217,7 +231,7 @@ window.openNotifications = () => {
     }
 }
 
-window.handleNotificationClick = async (notifId, type, actorNick, relatedId) => {
+window.handleNotificationClick = async (notifId, type, actorNick) => {
     await SocialService.markNotificationRead(notifId)
     const { notifications } = appStore.get()
     const newNotifs = notifications.map((n) => (n.id === notifId ? { ...n, read: true } : n))
@@ -259,7 +273,7 @@ window.openNetwork = async (type) => {
         let myFollowingIds = []
         if (user) myFollowingIds = await SocialService.getUserFollowingIds(user.id)
         renderUserList(profiles, myFollowingIds, user?.id)
-    } catch (e) {
+    } catch {
         document.getElementById('networkList').innerHTML = '<div style="text-align:center;">Erro ao carregar.</div>'
     }
 }
@@ -282,7 +296,7 @@ window.handleListFollow = async (targetId, btn) => {
             btn.style.borderColor = 'var(--primary)'
             btn.style.color = 'var(--primary)'
         }
-    } catch (e) {
+    } catch {
         showToast('Erro.', 'error')
         btn.innerText = originalText
     } finally {
@@ -292,7 +306,6 @@ window.handleListFollow = async (targetId, btn) => {
 
 const init = async () => {
     try {
-        console.log('🚀 [System] GameVault Init Started')
         appStore.subscribe((state) => renderApp(state))
 
         // Init Diagnostics
@@ -321,7 +334,6 @@ const init = async () => {
 
 let activeRealtimeChannel = null
 const setupRealtime = (userId) => {
-    console.log('📡 [Realtime] Conectando para:', userId)
     if (activeRealtimeChannel) {
         supabase.removeChannel(activeRealtimeChannel)
     }
@@ -331,8 +343,7 @@ const setupRealtime = (userId) => {
         .on(
             'postgres_changes',
             { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` },
-            async (payload) => {
-                console.log('🔔 Nova Notificação!', payload)
+            async () => {
                 showToast('Você tem uma nova notificação!', 'info')
                 const notifs = await SocialService.getNotifications(userId)
                 appStore.setState({ notifications: notifs })
@@ -576,7 +587,7 @@ const setupGlobalEvents = () => {
                     } else {
                         appStore.setState({ filter: 'feed', feedData: feed })
                     }
-                } catch (err) {
+                } catch {
                     showToast('Erro no feed.', 'error')
                 }
             } else {
@@ -623,7 +634,7 @@ const setupAdvancedFilters = () => {
     })
 
     // 2. Dual Range Sliders Controller (Tracks, Fills, Displays & Clamping)
-    const setupDualSlider = (minId, maxId, fillId, minDispId, maxDispId, limit, step = 1) => {
+    const setupDualSlider = (minId, maxId, fillId, minDispId, maxDispId, limit) => {
         const sMin = document.getElementById(minId)
         const sMax = document.getElementById(maxId)
         const fill = document.getElementById(fillId)
@@ -1150,7 +1161,7 @@ const setupAuthEvents = () => {
                 showToast('Perfil atualizado!')
                 document.getElementById('profileEditModal').classList.add('hidden')
                 loadData(user.id)
-            } catch (err) {
+            } catch {
                 showToast('Erro ao salvar.', 'error')
             } finally {
                 btn.innerText = 'SALVAR ALTERAÇÕES'
@@ -1183,7 +1194,7 @@ const setupAuthEvents = () => {
     }
 }
 
-const setupNicknameForm = (user) => {
+const setupNicknameForm = () => {
     document.getElementById('nicknameForm').onsubmit = async (e) => {
         e.preventDefault()
         const nick = document.getElementById('inputNickname').value
@@ -1751,7 +1762,6 @@ window.cleanupFeed = async function () {
             return
         }
 
-        console.log(`🔧 Processando ${brokenPosts.length} posts...`)
         showToast(`Processando ${brokenPosts.length} posts...`, 'info')
 
         let fixed = 0
@@ -1790,7 +1800,6 @@ window.cleanupFeed = async function () {
 
                 if (!updateError) {
                     fixed++
-                    console.log(`✅ Fixed: ${game.title}`)
                 } else {
                     console.error(`Error updating post ${post.id}:`, updateError)
                 }
@@ -1800,14 +1809,12 @@ window.cleanupFeed = async function () {
 
                 if (!deleteError) {
                     deleted++
-                    console.log(`🗑️ Deleted orphan post ${post.id}`)
                 } else {
                     console.error(`Error deleting post ${post.id}:`, deleteError)
                 }
             }
         }
 
-        console.log(`✅ Corrigidos: ${fixed} | 🗑️ Deletados: ${deleted}`)
         showToast(`✅ ${fixed} corrigidos, 🗑️ ${deleted} deletados`, 'success')
 
         // Reload feed if on feed view
@@ -1989,11 +1996,9 @@ const setupRawgSearch = () => {
                                             autoTags.push(`hltb:extras:${hltbData.mainExtras}h`)
                                         if (hltbData.completionist > 0)
                                             autoTags.push(`hltb:100:${hltbData.completionist}h`)
-                                        console.log(`[HLTB BgSync] ${item.name}: ${hltbData.mainStory}h`)
                                         saveAutoTags(autoTags) // Update hidden input with new time
                                     } else if (item.playtime && item.playtime > 0) {
                                         autoTags.push(`Time:${item.playtime}h`)
-                                        console.log(`[RAWG Fallback] ${item.name}: ${item.playtime}h`)
                                         saveAutoTags(autoTags)
                                     }
                                 })

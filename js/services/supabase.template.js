@@ -24,7 +24,6 @@ export const AuthService = {
     async signInGoogle() {
         try {
             const redirectTo = `${window.location.origin}${window.location.pathname}`
-            console.log('🔐 [Auth] Iniciando OAuth para:', redirectTo)
 
             const { error } = await supabase.auth.signInWithOAuth({
                 provider: 'google',

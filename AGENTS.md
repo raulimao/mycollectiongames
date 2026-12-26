@@ -37,12 +37,14 @@ O **MyCollection (GameVault — Cyberpunk Edition)** é uma aplicação Web Full
 2. **Sem importadores de lojas externas:**
    - Resquícios de importadores de Steam, GOG Galaxy e Epic Games (`steam-import-helpers.js`, `scripts/README.md`, `batchAddGames`, `deleteByPlatform` e menções no `README.md`) **definitivamente removidos** na Fase 2.
    - Mantém-se exclusivamente o **backup/exportação local** (JSON / Excel via SheetJS).
-3. **Preço-alvo, Segurança XSS & Integridade Frontend (Fases 2 e 3 Concluídas):**
+3. **Preço-alvo, Segurança XSS, Higiene de Segredos & Produção (Fases 2, 3 e 4 Concluídas):**
    - Em `games`, itens com status `'Desejado'` usam `price_paid` como preço-alvo (validado via `js/utils/priceTarget.js` e editado por modal nativo em `js/modules/ui.js`, sem dependências externas como `Swal`).
    - `GameService.updateGame` lança exceção explícita em caso de erro do Supabase.
    - **Padrão obrigatório anti-XSS (`js/utils/sanitize.js`):** toda interpolação de dados de usuário ou APIs externas em markup deve passar por `escapeHtml()` e URLs por `sanitizeUrl()`; **é proibido** interpolar strings dinâmicas (`nickname`, `game.id`, títulos) dentro de atributos inline `onclick="..."` (usar `data-*` + `addEventListener`).
+   - **Zero segredos hardcoded no frontend:** `RAWG_API_KEY` não existe no bundle JS (`js/config.js` lê opcionalmente `localStorage.rawg_api_key`); o caminho primário é o Smart Proxy (`server.py` + `.env`).
    - **Cliente proxy consolidado (`js/services/proxy.js`):** chamadas a `/proxy/*` (`api.js`, `hltbService.js`, `tv.js`, `ui.js`, `recommender.js`) centralizadas em `postProxy` / `postProxyJson` com timeout e fallback automático.
-   - Suíte automatizada atual: **49 testes Python (Pytest)** + **19 testes JS (Jest)** em `.\check.ps1`.
+   - **Prontidão de Deploy & CI:** `Dockerfile` endurecido (usuário não-root `appuser`, cópia explícita apenas de runtime, `HEALTHCHECK` dinâmico em `/health`, `.dockerignore` estrito) e pipeline GitHub Actions em `.github/workflows/ci.yml` (`backend`: Ruff + Pytest; `frontend`: ESLint + Jest).
+   - **Estado de cruzeiro de qualidade:** **49 testes Python (Pytest)** + **23 testes JS (Jest)**, **Ruff `0` erros** e **ESLint `0` erros / `0` warnings** em `.\check.ps1`.
 
 ---
 

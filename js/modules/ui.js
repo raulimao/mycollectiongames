@@ -446,7 +446,7 @@ const renderHeader = (state, DOM, currentUser, isShared) => {
 
 
     // 2. RIGHT SECTION (User Profile & Actions)
-    let rightHtml = ''
+    let rightHtml
 
     // Identity
     const displayNick = isShared ? (state.sharedProfileName || 'Gamer') : (currentUser?.user_metadata?.nickname || 'Gamer')
@@ -776,7 +776,7 @@ const renderFeed = (feedItems, userLikes = []) => {
             try {
                 const parsed = JSON.parse(gameTitle)
                 gameTitle = parsed.title || parsed.name || 'Jogo sem título'
-            } catch (e) {
+            } catch {
                 console.warn('Failed to parse game_title JSON:', gameTitle)
                 // Keep original if parse fails
             }
@@ -1217,8 +1217,6 @@ export const openGameDetails = async (game, isShared) => {
         btnEditHLTB.onmouseout = () => btnEditHLTB.style.background = 'rgba(255,255,255,0.05)'
         if (isShared) btnEditHLTB.style.display = 'none'
         btnEditHLTB.onclick = () => {
-            console.log('Button clicked for game:', game.title)
-            console.log('Is window.editHLTBForGame defined?', typeof window.editHLTBForGame)
             if (typeof window.editHLTBForGame === 'function') {
                 window.editHLTBForGame(game)
             } else {

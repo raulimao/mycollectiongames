@@ -33,4 +33,20 @@ describe('GameService.updateGame - Unit Tests', () => {
             'column "price" of relation "games" does not exist'
         )
     })
+
+    it('should skip direct RAWG fallback in searchRawg when proxy fails and no user key is set', async () => {
+        const { Config } = await import('../../../../js/config.js')
+        const prevKey = Config.RAWG_API_KEY
+        Config.RAWG_API_KEY = ''
+        global.fetch = jest.fn().mockRejectedValue(new Error('Proxy offline'))
+
+        try {
+            const results = await GameService.searchRawg('Metroid Dread')
+            expect(results).toEqual([])
+            const calledUrls = global.fetch.mock.calls.map((c) => String(c[0]))
+            expect(calledUrls.some((u) => u.includes('api.rawg.io'))).toBe(false)
+        } finally {
+            Config.RAWG_API_KEY = prevKey
+        }
+    })
 })

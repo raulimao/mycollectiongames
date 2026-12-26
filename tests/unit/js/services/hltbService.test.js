@@ -65,4 +65,21 @@ describe('HLTBService - Unit Tests', () => {
         expect(result.completionist).toBe(30)
         expect(result.imageUrl).toBe('https://howlongtobeat.com/games/mario.jpg')
     })
+
+    it('should skip direct RAWG fallback gracefully when proxy fails and no user key is configured', async () => {
+        const { Config } = await import('../../../../js/config.js')
+        const prevKey = Config.RAWG_API_KEY
+        Config.RAWG_API_KEY = ''
+
+        global.fetch = jest.fn().mockRejectedValue(new Error('Proxy offline'))
+
+        try {
+            const result = await HLTBService.searchRaw('Metroid Prime')
+            expect(result).toEqual([])
+            const calledUrls = global.fetch.mock.calls.map((c) => String(c[0]))
+            expect(calledUrls.some((u) => u.includes('api.rawg.io'))).toBe(false)
+        } finally {
+            Config.RAWG_API_KEY = prevKey
+        }
+    })
 })
