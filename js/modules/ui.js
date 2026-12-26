@@ -10,7 +10,7 @@ import {
     buildFeedbackPayload,
     getFeedbackCooldownRemaining,
 } from '../utils/feedback.js'
-import { computeHLTBTimeStats } from '../utils/hltbStats.js'
+import { computeHLTBTimeStats, parseCardHLTBAndVisibleTags } from '../utils/hltbStats.js'
 import { formatPlatformBadge } from './recommender.js'
 // blockchain import removed
 
@@ -159,7 +159,10 @@ export const renderApp = (state) => {
     const btnAddGame = document.getElementById('btnOpenAddModal')
     const btnExport = document.getElementById('btnExport')
 
-    if (controlsPanel) controlsPanel.classList.remove('hidden')
+    if (controlsPanel) {
+        controlsPanel.classList.remove('hidden')
+        controlsPanel.classList.toggle('is-feed-mode', state.filter === 'feed')
+    }
 
     if (isShared) {
         if (btnAddGame) btnAddGame.classList.add('hidden')
@@ -596,7 +599,6 @@ const renderHeader = (state, DOM, currentUser, isShared) => {
 
                 <button type="button" id="btnMobileMenuToggle" class="icon-btn header-mobile-only mobile-menu-toggle-btn" aria-label="Menu do usuário">
                     <i class="fa-solid fa-bars"></i>
-                    ${notifBadge}
                 </button>
             `
 
@@ -995,20 +997,8 @@ const renderGrid = (visibleGames, isShared, totalCount = 0) => {
         imgWrapper.appendChild(overlay)
 
         if (game.tags && Array.isArray(game.tags) && game.tags.length > 0) {
-            // 1. EXTRACT HLTB DATA & FILTER TAGS
-            const hltb = { main: 0, extras: 0, comp: 0 }
-            const visibleTags = []
-
-            game.tags.forEach(tag => {
-                const t = tag.toLowerCase()
-                if (t.startsWith('hltb:main:')) hltb.main = t.replace('hltb:main:', '').replace('h', '')
-                else if (t.startsWith('hltb:extras:')) hltb.extras = t.replace('hltb:extras:', '').replace('h', '')
-                else if (t.startsWith('hltb:100:')) hltb.comp = t.replace('hltb:100:', '').replace('h', '')
-                else if (t.startsWith('time:')) { /* skip legacy */ }
-                else if (t.startsWith('genre:')) { /* skip from card */ }
-                else if (t.startsWith('sub:')) { /* skip from card */ }
-                else visibleTags.push(tag)
-            })
+            // 1. EXTRACT HLTB DATA & FILTER TAGS (Parser Unificado Case-Insensitive)
+            const { hltb, visibleTags } = parseCardHLTBAndVisibleTags(game.tags)
 
             // 2. RENDER HLTB RIBBON (Bottom of image)
             if (hltb.main > 0 || hltb.extras > 0 || hltb.comp > 0) {
@@ -1292,24 +1282,29 @@ export const openGameDetails = async (game, isShared) => {
             tagSpan.className = 'detail-tag'
             tagSpan.style.cssText = 'padding: 4px 10px; border-radius: 6px; font-size: 0.8rem; border: 1px solid rgba(255,255,255,0.1); background: rgba(255,255,255,0.03); display: flex; align-items: center;'
 
-            if (tag.startsWith('hltb:main:')) {
-                const hours = escapeHtml(`${tag.replace('hltb:main:', '').replace(/h$/i, '').trim()}h`)
+            const lowTag = tag.toLowerCase()
+            if (lowTag.startsWith('hltb:main:')) {
+                const hours = escapeHtml(`${tag.slice('hltb:main:'.length).replace(/h$/i, '').trim()}h`)
                 tagSpan.innerHTML = `<i class="fa-solid fa-clock" style="color:#a78bfa; margin-right:6px;"></i> História: <strong>${hours}</strong>`
                 tagSpan.style.background = 'rgba(167, 139, 250, 0.1)'
                 tagSpan.style.borderColor = 'rgba(167, 139, 250, 0.3)'
                 hltbList.appendChild(tagSpan)
-            } else if (tag.startsWith('hltb:extras:')) {
-                const hours = escapeHtml(`${tag.replace('hltb:extras:', '').replace(/h$/i, '').trim()}h`)
+            } else if (lowTag.startsWith('hltb:extras:') || lowTag.startsWith('hltb:extra:')) {
+                const prefixLen = lowTag.startsWith('hltb:extras:') ? 'hltb:extras:'.length : 'hltb:extra:'.length
+                const hours = escapeHtml(`${tag.slice(prefixLen).replace(/h$/i, '').trim()}h`)
                 tagSpan.innerHTML = `<i class="fa-solid fa-layer-group" style="color:#0ea5e9; margin-right:6px;"></i> +Extras: <strong>${hours}</strong>`
                 tagSpan.style.background = 'rgba(14, 165, 233, 0.1)'
                 tagSpan.style.borderColor = 'rgba(14, 165, 233, 0.3)'
                 hltbList.appendChild(tagSpan)
-            } else if (tag.startsWith('hltb:100:')) {
-                const hours = escapeHtml(`${tag.replace('hltb:100:', '').replace(/h$/i, '').trim()}h`)
+            } else if (lowTag.startsWith('hltb:100:') || lowTag.startsWith('hltb:comp:')) {
+                const prefixLen = lowTag.startsWith('hltb:100:') ? 'hltb:100:'.length : 'hltb:comp:'.length
+                const hours = escapeHtml(`${tag.slice(prefixLen).replace(/h$/i, '').trim()}h`)
                 tagSpan.innerHTML = `<i class="fa-solid fa-trophy" style="color:#eab308; margin-right:6px;"></i> 100%: <strong>${hours}</strong>`
                 tagSpan.style.background = 'rgba(234, 179, 8, 0.1)'
                 tagSpan.style.borderColor = 'rgba(234, 179, 8, 0.3)'
                 hltbList.appendChild(tagSpan)
+            } else if (lowTag.startsWith('hltb:')) {
+                return
             } else if (tag.startsWith('Genre:')) {
                 tagSpan.textContent = tag.replace('Genre:', '')
                 tagSpan.style.background = 'rgba(255,255,255,0.08)'
@@ -2078,7 +2073,7 @@ export const renderRecommendations = async (allGames) => {
                 const cards = data.map((rec, i) => buildRecCardHTML(rec, i)).join('')
                 return `
                     <div class="recs-carousel-container" data-track="${trackId}">
-                        <div class="recs-carousel-title"><i class="fa-solid ${icon}"></i> ${title}</div>
+                        <div class="recs-carousel-title header-desktop-only"><i class="fa-solid ${icon}"></i> ${title}</div>
                         <div class="recs-carousel-wrapper">
                             <div class="recs-btn-scroll left" onclick="window.scrollRecs(this, -600)"><i class="fa-solid fa-chevron-left"></i></div>
                             <div class="recs-carousel" id="carousel-${trackId}">
@@ -2296,12 +2291,12 @@ window.openRecModal = async (recId) => {
                     </div>
 
                     <div class="rec-radar-actions">
-                        <button type="button" class="btn-primary" id="recRadarAddBtn" title="Adicionar aos Desejados"><i class="fa-solid fa-heart"></i></button>
-                        <button type="button" class="btn-danger" id="recRadarIgnoreBtn" title="Rejeitar Sugestão"><i class="fa-solid fa-xmark"></i></button>
+                        <button type="button" class="btn-primary" id="recRadarAddBtn" title="Adicionar aos Desejados"><i class="fa-solid fa-heart"></i> <span>Desejar</span></button>
+                        <button type="button" class="btn-danger" id="recRadarIgnoreBtn" title="Rejeitar Sugestão"><i class="fa-solid fa-xmark"></i> <span>Ignorar</span></button>
                     </div>
                 </div>
 
-                <div class="rec-radar-right" id="recRadarVideoContainer"></div>
+                <div class="rec-radar-right is-empty" id="recRadarVideoContainer"></div>
             </div>
         `
         document.body.appendChild(modal)
@@ -2339,14 +2334,14 @@ window.openRecModal = async (recId) => {
     `
 
     const addBtn = document.getElementById('recRadarAddBtn')
-    addBtn.innerHTML = '<i class="fa-solid fa-heart"></i>'
+    addBtn.innerHTML = '<i class="fa-solid fa-heart"></i> <span>Desejar</span>'
     addBtn.title = `Adicionar aos Desejados (${modalPlatBadge.targetPlatform})`
     addBtn.style.background = ''
     addBtn.style.color = ''
     addBtn.style.pointerEvents = 'auto'
 
     addBtn.onclick = async () => {
-        addBtn.innerHTML = '<i class="fa-solid fa-check"></i>'
+        addBtn.innerHTML = '<i class="fa-solid fa-check"></i> <span>Salvo</span>'
         addBtn.style.background = '#10b981'
         addBtn.style.color = '#fff'
         addBtn.style.pointerEvents = 'none'
@@ -2355,7 +2350,7 @@ window.openRecModal = async (recId) => {
         
         // Auto-advance to next if available, with a tiny delay to see the green feedback
         setTimeout(() => {
-            if (nextBtn && nextBtn.style.display !== 'none') {
+            if (nextBtn && nextBtn.classList.contains('is-available')) {
                 nextBtn.click()
             } else {
                 modal.classList.add('hidden')
@@ -2375,7 +2370,7 @@ window.openRecModal = async (recId) => {
             setTimeout(() => card.style.display = 'none', 300)
         }
         // Auto-advance to next if available
-        if (nextBtn && nextBtn.style.display !== 'none') {
+        if (nextBtn && nextBtn.classList.contains('is-available')) {
             nextBtn.click()
         } else {
             modal.classList.add('hidden')
@@ -2383,7 +2378,7 @@ window.openRecModal = async (recId) => {
         }
     }
 
-    // Next & Prev Button Logic
+    // Next & Prev Button Logic (CSS class controlada para mobile manter display:none)
     const nextBtn = document.getElementById('recRadarNextBtnOuter')
     const prevBtn = document.getElementById('recRadarPrevBtnOuter')
     const currentCard = document.getElementById(`rec-card-${rec.id}`)
@@ -2394,14 +2389,14 @@ window.openRecModal = async (recId) => {
         nextCard = nextCard.nextElementSibling
     }
     if (nextCard && nextCard.id && nextCard.id.startsWith('rec-card-') && nextCard.hasAttribute('onclick')) {
-        nextBtn.style.display = 'block'
+        nextBtn.classList.add('is-available')
         nextBtn.onclick = () => {
             const nextId = nextCard.id.replace('rec-card-', '')
-            document.getElementById('recRadarVideoContainer').innerHTML = '' // Limpa vídeo atual
+            document.getElementById('recRadarVideoContainer').innerHTML = ''
             window.openRecModal(nextId)
         }
     } else {
-        nextBtn.style.display = 'none'
+        nextBtn.classList.remove('is-available')
     }
 
     // Find Prev
@@ -2410,14 +2405,14 @@ window.openRecModal = async (recId) => {
         prevCard = prevCard.previousElementSibling
     }
     if (prevCard && prevCard.id && prevCard.id.startsWith('rec-card-') && prevCard.hasAttribute('onclick')) {
-        prevBtn.style.display = 'block'
+        prevBtn.classList.add('is-available')
         prevBtn.onclick = () => {
             const prevId = prevCard.id.replace('rec-card-', '')
             document.getElementById('recRadarVideoContainer').innerHTML = ''
             window.openRecModal(prevId)
         }
     } else {
-        prevBtn.style.display = 'none'
+        prevBtn.classList.remove('is-available')
     }
 
     modal.classList.remove('hidden')
@@ -2489,6 +2484,7 @@ window.openRecModal = async (recId) => {
 
     // Handle Youtube Gameplay Fetch
     const videoContainer = document.getElementById('recRadarVideoContainer')
+    videoContainer.classList.add('is-empty')
     videoContainer.innerHTML = `
         <i class="fa-solid fa-circle-notch fa-spin fa-2x" style="color: var(--primary);"></i>
         <span style="margin-top: 10px; color: #aaa; font-size: 0.8rem;">Buscando Gameplay...</span>
@@ -2502,6 +2498,7 @@ window.openRecModal = async (recId) => {
                 const data = await response.json()
                 const cleanVideoId = String(data?.videoId || '').replace(/[^a-zA-Z0-9_-]/g, '')
                 if (cleanVideoId) {
+                    videoContainer.classList.remove('is-empty')
                     videoContainer.innerHTML = `
                         <iframe width="100%" height="100%" style="border:none;" 
                                 src="https://www.youtube.com/embed/${encodeURIComponent(cleanVideoId)}?autoplay=1&mute=1&start=600&controls=0&modestbranding=1" 
@@ -2516,6 +2513,7 @@ window.openRecModal = async (recId) => {
             }
         } catch (e) {
             console.error('Youtube Proxy Error:', e)
+            videoContainer.classList.add('is-empty')
             videoContainer.innerHTML = `
                 <i class="fa-brands fa-youtube fa-3x" style="color: #444;"></i>
                 <span style="margin-top: 10px; color: #666; font-size: 0.8rem;">Gameplay indisponível</span>
@@ -2980,13 +2978,15 @@ const renderMobileSummaryBar = (allGames = [], isShared = false, currentFilter =
     if (!bar) return
 
     const jogosNaBase = allGames.filter(g => g.status !== 'Desejado' && g.status !== 'Vendido')
-    const count = currentFilter === 'wishlist'
-        ? allGames.filter(g => g.status === 'Desejado').length
-        : currentFilter === 'sold'
-            ? allGames.filter(g => g.status === 'Vendido').length
-            : currentFilter === 'store'
-                ? allGames.filter(g => g.status === 'À venda').length
-                : jogosNaBase.length
+    const count = Array.isArray(filteredGamesForTime)
+        ? filteredGamesForTime.length
+        : currentFilter === 'wishlist'
+            ? allGames.filter(g => g.status === 'Desejado').length
+            : currentFilter === 'sold'
+                ? allGames.filter(g => g.status === 'Vendido').length
+                : currentFilter === 'store'
+                    ? allGames.filter(g => g.status === 'À venda').length
+                    : jogosNaBase.length
 
     const { gamesWithData, mainHours } = computeHLTBTimeStats(filteredGamesForTime || allGames)
     const secondaryChip = !isShared && currentFilter !== 'wishlist' && gamesWithData === 0
@@ -3004,9 +3004,9 @@ const renderMobileSummaryBar = (allGames = [], isShared = false, currentFilter =
             <span class="mobile-summary-chip"><i class="fa-solid fa-gamepad"></i> <strong>${count}</strong> jogos</span>
             ${secondaryChip}
         </div>
-        <button type="button" id="btnToggleMobileDashboard" class="mobile-summary-toggle" aria-expanded="${mobileDashboardExpanded ? 'true' : 'false'}">
+        <button type="button" id="btnToggleMobileDashboard" class="mobile-summary-toggle" aria-label="Resumo e Gráficos" aria-expanded="${mobileDashboardExpanded ? 'true' : 'false'}">
             <i class="fa-solid fa-chart-pie"></i>
-            <span>${mobileDashboardExpanded ? 'Ocultar' : 'Resumo & Gráficos'}</span>
+            <span>${mobileDashboardExpanded ? 'Ocultar' : 'Gráficos'}</span>
             <i class="fa-solid fa-chevron-${mobileDashboardExpanded ? 'up' : 'down'}"></i>
         </button>
     `
@@ -3021,7 +3021,7 @@ const renderMobileSummaryBar = (allGames = [], isShared = false, currentFilter =
             toggleBtn.setAttribute('aria-expanded', mobileDashboardExpanded ? 'true' : 'false')
             toggleBtn.innerHTML = `
                 <i class="fa-solid fa-chart-pie"></i>
-                <span>${mobileDashboardExpanded ? 'Ocultar' : 'Resumo & Gráficos'}</span>
+                <span>${mobileDashboardExpanded ? 'Ocultar' : 'Gráficos'}</span>
                 <i class="fa-solid fa-chevron-${mobileDashboardExpanded ? 'up' : 'down'}"></i>
             `
             if (mobileDashboardExpanded && typeof window.Chart !== 'undefined') {
@@ -3054,7 +3054,7 @@ const openMobileMoreSheet = () => {
 
     const ownerToolsHtml = !isShared && currentUser
         ? `
-            <div class="mobile-sheet-section-label">Ferramentas & Conta</div>
+            <div class="mobile-sheet-section-label">Ferramentas & Social</div>
             <div class="mobile-sheet-grid">
                 <button type="button" class="mobile-sheet-item" data-sheet-action="gametv">
                     <i class="fa-solid fa-tv" style="color:#f43f5e"></i><span>Game TV</span>
@@ -3074,6 +3074,9 @@ const openMobileMoreSheet = () => {
                 <button type="button" class="mobile-sheet-item" data-sheet-action="share">
                     <i class="fa-solid fa-link" style="color:var(--secondary)"></i><span>Link Público</span>
                 </button>
+            </div>
+            <div class="mobile-sheet-section-label">Conta</div>
+            <div class="mobile-sheet-grid">
                 <button type="button" class="mobile-sheet-item" data-sheet-action="edit-profile">
                     <i class="fa-solid fa-user-pen"></i><span>Editar Perfil</span>
                 </button>
@@ -3086,7 +3089,7 @@ const openMobileMoreSheet = () => {
             </div>
         `
         : `
-            <div class="mobile-sheet-section-label">Rede & Navegação</div>
+            <div class="mobile-sheet-section-label">Social & Conta</div>
             <div class="mobile-sheet-grid">
                 <button type="button" class="mobile-sheet-item" data-sheet-action="followers">
                     <i class="fa-solid fa-users" style="color:#a78bfa"></i><span>Seguidores</span>
@@ -3107,7 +3110,7 @@ const openMobileMoreSheet = () => {
             <button type="button" id="btnCloseMoreSheet" class="close-btn mobile-sheet-close" aria-label="Fechar menu">&times;</button>
         </div>
         <div class="mobile-sheet-body">
-            <div class="mobile-sheet-section-label">Categorias</div>
+            <div class="mobile-sheet-section-label">Listas</div>
             <div class="mobile-sheet-grid">
                 <button type="button" class="mobile-sheet-item${activeTab === 'backlog' ? ' is-active' : ''}" data-sheet-tab="backlog">
                     <i class="fa-solid fa-layer-group" style="color:#a78bfa"></i><span>Backlog</span>

@@ -16,6 +16,45 @@ const parsePositiveHours = (rawValue) => {
     return Number.isFinite(num) && num > 0 ? num : 0
 }
 
+export function parseCardHLTBAndVisibleTags(tags = []) {
+    const hltb = { main: 0, extras: 0, comp: 0 }
+    const visibleTags = []
+
+    if (!Array.isArray(tags) || tags.length === 0) {
+        return { hltb, visibleTags }
+    }
+
+    for (const tag of tags) {
+        if (typeof tag !== 'string') continue
+        const trimmed = tag.trim()
+        if (!trimmed) continue
+        const low = trimmed.toLowerCase()
+
+        if (low.startsWith('hltb:main:')) {
+            hltb.main = parsePositiveHours(low.slice('hltb:main:'.length))
+        } else if (low.startsWith('hltb:extras:')) {
+            hltb.extras = parsePositiveHours(low.slice('hltb:extras:'.length))
+        } else if (low.startsWith('hltb:extra:')) {
+            hltb.extras = parsePositiveHours(low.slice('hltb:extra:'.length))
+        } else if (low.startsWith('hltb:100:')) {
+            hltb.comp = parsePositiveHours(low.slice('hltb:100:'.length))
+        } else if (low.startsWith('hltb:comp:')) {
+            hltb.comp = parsePositiveHours(low.slice('hltb:comp:'.length))
+        } else if (
+            low.startsWith('hltb:') ||
+            low.startsWith('time:') ||
+            low.startsWith('genre:') ||
+            low.startsWith('sub:')
+        ) {
+            continue
+        } else {
+            visibleTags.push(trimmed)
+        }
+    }
+
+    return { hltb, visibleTags }
+}
+
 export function computeHLTBTimeStats(games = []) {
     if (!Array.isArray(games) || games.length === 0) {
         return {

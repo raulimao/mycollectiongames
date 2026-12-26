@@ -1,4 +1,4 @@
-import { computeHLTBTimeStats, PLAYED_STATUSES } from '../../../../js/utils/hltbStats.js'
+import { computeHLTBTimeStats, parseCardHLTBAndVisibleTags, PLAYED_STATUSES } from '../../../../js/utils/hltbStats.js'
 
 describe('hltbStats.js - Pure HLTB Time Metrics Calculation', () => {
     it('should calculate mainHours, extraHours, compHours and playedHours accurately', () => {
@@ -117,5 +117,38 @@ describe('hltbStats.js - Pure HLTB Time Metrics Calculation', () => {
         expect(stats.extraHours).toBe(15)
         expect(stats.compHours).toBe(15)
         expect(stats.playedHours).toBe(15)
+    })
+
+    it('parseCardHLTBAndVisibleTags should parse HLTB case-insensitively and strip all internal tags from visibleTags', () => {
+        const result = parseCardHLTBAndVisibleTags([
+            'HLTB:Main:27H',
+            'HLTB:Extra:41h',
+            'HLTB:Comp:64h',
+            'HLTB:Custom:99h',
+            'Fisico',
+            'Completo',
+            'Genre:Action',
+            'Sub:Metroidvania',
+            'Time:30h',
+        ])
+
+        expect(result.hltb).toEqual({ main: 27, extras: 41, comp: 64 })
+        expect(result.visibleTags).toEqual(['Fisico', 'Completo'])
+
+        const resultStd = parseCardHLTBAndVisibleTags([
+            'hltb:main:12h',
+            'hltb:extras:20h',
+            'hltb:100:35h',
+            'Digital',
+            null,
+            42,
+        ])
+        expect(resultStd.hltb).toEqual({ main: 12, extras: 20, comp: 35 })
+        expect(resultStd.visibleTags).toEqual(['Digital'])
+
+        expect(parseCardHLTBAndVisibleTags(null)).toEqual({
+            hltb: { main: 0, extras: 0, comp: 0 },
+            visibleTags: [],
+        })
     })
 })

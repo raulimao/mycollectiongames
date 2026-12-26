@@ -765,7 +765,7 @@
     inset: 0;
     background: rgba(0, 0, 0, 0.6);
     backdrop-filter: blur(4px);
-    z-index: 1000;
+    z-index: 1050;
     opacity: 0;
     pointer-events: none;
     transition: opacity 0.3s ease;
@@ -786,7 +786,7 @@
     background: linear-gradient(180deg, rgba(20,20,28,0.98) 0%, rgba(15,15,22,0.99) 100%);
     border-left: 1px solid rgba(255,255,255,0.08);
     box-shadow: -20px 0 60px rgba(0,0,0,0.7);
-    z-index: 1001;
+    z-index: 1051;
     display: flex;
     flex-direction: column;
     transform: translateX(100%);
@@ -1137,19 +1137,16 @@
 
 /* --- MINI TAGS NO CARD --- */
 .game-card .card-tags {
-    position: absolute !important;
-    top: 10px !important;
-    right: 10px !important;
-    /* BACK TO THE RIGHT */
-    left: auto !important;
-    /* Force reset of previous right:10px */
-    display: flex !important;
-    flex-wrap: wrap !important;
-    flex-direction: row-reverse !important;
-    /* Flow from right to left */
-    gap: 6px !important;
-    z-index: 10 !important;
-    align-items: flex-start !important;
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    left: auto;
+    display: flex;
+    flex-wrap: wrap;
+    flex-direction: row-reverse;
+    gap: 6px;
+    z-index: 10;
+    align-items: flex-start;
 }
 
 .mini-tag {
@@ -2901,8 +2898,13 @@
     margin-bottom: 20px;
 }
 
+.flex-2 {
+    flex: 2;
+}
+
 /* Recommender Radar Modal */
 .modal-nav-btn {
+    display: none;
     position: absolute;
     top: 50%;
     transform: translateY(-50%);
@@ -2914,6 +2916,10 @@
     z-index: 100;
     transition: all 0.2s;
     padding: 20px;
+}
+
+.modal-nav-btn.is-available {
+    display: block;
 }
 
 .modal-nav-btn:hover {

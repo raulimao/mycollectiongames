@@ -606,6 +606,10 @@ const applyMuteStateToActivePlayer = () => {
     if (muteIcon) {
         muteIcon.className = isTVMuted ? 'fa-solid fa-volume-xmark' : 'fa-solid fa-volume-high'
     }
+    const muteLabel = tvBox.body.querySelector('#tvMuteLabel')
+    if (muteLabel) {
+        muteLabel.textContent = isTVMuted ? 'Mudo' : 'Som'
+    }
 
     if (window.tvPlayer && typeof window.tvPlayer.mute === 'function') {
         try {
@@ -628,6 +632,10 @@ const setPausedState = (shouldPause) => {
     const playIcon = tvBox.body.querySelector('#tvPlayPauseIcon')
     if (playIcon) {
         playIcon.className = isTVPaused ? 'fa-solid fa-play' : 'fa-solid fa-pause'
+    }
+    const playLabel = tvBox.body.querySelector('#tvPlayPauseLabel')
+    if (playLabel) {
+        playLabel.textContent = isTVPaused ? 'Play' : 'Pausar'
     }
 
     if (window.tvPlayer && typeof window.tvPlayer.pauseVideo === 'function') {
@@ -654,6 +662,33 @@ const setGuideVisibility = (visible) => {
     if (!tvBox || !tvBox.body) return
     const guide = tvBox.body.querySelector('#tvGuideMenu')
     if (!guide) return
+
+    const guideBtn = tvBox.body.querySelector('#tvMobileGuideBtn')
+    if (guideBtn) guideBtn.classList.toggle('is-active', Boolean(visible))
+
+    if (tvBox.isMobileFullscreen) {
+        if (visible) {
+            setGameVideosVisibility(false)
+            const hist = tvBox.body.querySelector('#tvHistoryOverlay')
+            if (hist) hist.style.display = 'none'
+            refreshEPGSchedule(currentActiveResult?.game || null)
+            renderEPGRows()
+            guide.classList.add('is-open')
+            guide.style.visibility = 'visible'
+            guide.style.opacity = '1'
+            guide.style.pointerEvents = 'auto'
+        } else {
+            guide.classList.remove('is-open')
+            guide.style.opacity = '0'
+            guide.style.pointerEvents = 'none'
+            setTimeout(() => {
+                if (guide && !guide.classList.contains('is-open')) {
+                    guide.style.visibility = 'hidden'
+                }
+            }, 220)
+        }
+        return
+    }
 
     if (visible) {
         setGameVideosVisibility(false)
@@ -747,22 +782,27 @@ const renderGameVideosMenu = () => {
         `
     }
 
+    const gridCols = tvBox.isMobileFullscreen ? 'repeat(auto-fit, minmax(112px, 1fr))' : 'repeat(3, 1fr)'
+    const listHeightStyle = tvBox.isMobileFullscreen
+        ? 'flex:1; min-height:0; overflow-y:auto; padding-right:2px;'
+        : 'max-height:210px; overflow-y:auto; padding-right:2px;'
+
     container.innerHTML = `
         <div style="font-size:0.66rem; font-weight:800; color:#38bdf8; text-transform:uppercase; letter-spacing:1px;">
             <i class="fa-solid fa-sliders"></i> 1. Escolher Tipo de Conteúdo deste Jogo
         </div>
-        <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; margin-bottom:6px;">
+        <div style="display:grid; grid-template-columns:${gridCols}; gap:6px; margin-bottom:6px;">
             ${formatButtonsHtml}
         </div>
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:4px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:4px;">
             <div style="font-size:0.66rem; font-weight:800; color:#00ff9d; text-transform:uppercase; letter-spacing:1px;">
                 <i class="fa-brands fa-youtube"></i> 2. Vídeos Encontrados (${escapeHtml(activeFmt)} • ${candidateIds.length} opções)
             </div>
-            <button onclick="window.gameTV.moreOfCurrentGame()" style="background:rgba(56,189,248,0.2); border:1px solid #38bdf8; color:#38bdf8; padding:3px 8px; border-radius:5px; font-size:0.62rem; font-weight:800; cursor:pointer;">
+            <button type="button" onclick="window.gameTV.moreOfCurrentGame()" style="background:rgba(56,189,248,0.2); border:1px solid #38bdf8; color:#38bdf8; padding:6px 10px; min-height:36px; border-radius:8px; font-size:0.68rem; font-weight:800; cursor:pointer; flex-shrink:0;">
                 <i class="fa-solid fa-shuffle"></i> Sortear Outro
             </button>
         </div>
-        <div style="display:flex; flex-direction:column; gap:6px; max-height:210px; overflow-y:auto; padding-right:2px;">
+        <div style="display:flex; flex-direction:column; gap:6px; ${listHeightStyle}">
             ${candidatesHtml}
         </div>
     `
@@ -772,6 +812,29 @@ const setGameVideosVisibility = (visible) => {
     if (!tvBox || !tvBox.body) return
     const modal = tvBox.body.querySelector('#tvGameVideosMenu')
     if (!modal) return
+
+    if (tvBox.isMobileFullscreen) {
+        if (visible) {
+            setGuideVisibility(false)
+            const hist = tvBox.body.querySelector('#tvHistoryOverlay')
+            if (hist) hist.style.display = 'none'
+            renderGameVideosMenu()
+            modal.classList.add('is-open')
+            modal.style.visibility = 'visible'
+            modal.style.opacity = '1'
+            modal.style.pointerEvents = 'auto'
+        } else {
+            modal.classList.remove('is-open')
+            modal.style.opacity = '0'
+            modal.style.pointerEvents = 'none'
+            setTimeout(() => {
+                if (modal && !modal.classList.contains('is-open')) {
+                    modal.style.visibility = 'hidden'
+                }
+            }, 220)
+        }
+        return
+    }
 
     if (visible) {
         setGuideVisibility(false)
@@ -794,8 +857,8 @@ const setGameVideosVisibility = (visible) => {
 
 const renderEPGRows = () => {
     if (!tvBox || !tvBox.body) return
-    const container = tvBox.body.querySelector('#tvEPGChannelList')
-    if (!container) return
+    const containers = tvBox.body.querySelectorAll('#tvEPGChannelList, #tvInlineEPGList')
+    if (!containers.length) return
 
     const rowsHtml = Object.entries(CHANNEL_META)
         .map(([chKey, meta]) => {
@@ -805,7 +868,7 @@ const renderEPGRows = () => {
             const nextTitle = sched.nextGame ? escapeHtml(sched.nextGame.title) : 'Sorteio do Cofre'
 
             return `
-            <div class="epg-channel-row ${isActive ? 'active' : ''}" onclick="window.gameTV.setChannel('${chKey}')">
+            <button type="button" class="epg-channel-row ${isActive ? 'active' : ''}" data-tv-channel="${chKey}" onclick="window.gameTV.setChannel('${chKey}')">
                 <div class="epg-ch-badge">
                     <span class="epg-ch-num">${meta.num}</span>
                     <span class="epg-ch-name"><i class="fa-solid ${meta.icon}"></i> ${meta.label}</span>
@@ -819,12 +882,14 @@ const renderEPGRows = () => {
                         <span>A SEGUIR:</span> ${nextTitle}
                     </div>
                 </div>
-            </div>
+            </button>
             `
         })
         .join('')
 
-    container.innerHTML = rowsHtml
+    containers.forEach((container) => {
+        container.innerHTML = rowsHtml
+    })
 }
 
 const renderTVResult = (result) => {
@@ -854,7 +919,11 @@ const renderTVResult = (result) => {
         const safeTitle = escapeHtml(result.game.title)
         const safePlatform = escapeHtml(result.game.platform || 'VAULT')
         const channelInfo = CHANNEL_META[currentTVChannel] || CHANNEL_META.MIX
-        tvBox.setTitle(`📺 ${channelInfo.num} • ${result.game.title} (${result.format})`)
+        tvBox.setTitle(
+            tvBox.isMobileFullscreen
+                ? `${channelInfo.num} • ${result.game.title} (${result.format})`
+                : `📺 ${channelInfo.num} • ${result.game.title} (${result.format})`,
+        )
 
         let mediaHtml
         let artworkTrackId = null
@@ -1065,7 +1134,154 @@ const renderTVResult = (result) => {
             </div>
         `
 
-        tvBox.body.innerHTML = `
+        if (tvBox.isMobileFullscreen) {
+            const safeMeta = result.game.metacritic
+                ? `<span class="mobile-tv-pill is-meta">META ${escapeHtml(result.game.metacritic)}</span>`
+                : ''
+            const mobileQuickPlayBtn = canQuickPlay
+                ? `<button type="button" id="btnQuickPlayTV" class="mobile-tv-action-chip is-success"><i class="fa-solid fa-play"></i> Jogar Agora</button>`
+                : ''
+            tvBox.body.innerHTML = `
+                <div class="mobile-tv-shell">
+                    <div class="mobile-tv-stage">
+                        <div class="mobile-tv-video-frame">
+                            ${mediaHtml}
+                            <div id="tvClickShield" class="mobile-tv-shield"></div>
+                            <div id="tvActionFeedback" class="mobile-tv-action-feedback"></div>
+                        </div>
+                        <div id="tvProgressBarContainer" class="mobile-tv-progress" onclick="if(window.gameTV) window.gameTV.seekProgress(event)" role="slider" aria-label="Progresso do vídeo">
+                            <div id="tvProgressBarFill" class="mobile-tv-progress-fill"></div>
+                            <span id="tvProgressTime" class="mobile-tv-progress-time">00:00 / 00:00</span>
+                        </div>
+                    </div>
+
+                    <div class="mobile-tv-scroll">
+                        <div class="mobile-tv-info">
+                            <div class="mobile-tv-channel-row">
+                                <span class="mobile-tv-pill is-live"><i class="fa-solid fa-tower-broadcast"></i> ${channelInfo.num} • ${channelInfo.label}</span>
+                                <span class="mobile-tv-pill">${safePlatform}</span>
+                                ${safeMeta}
+                            </div>
+                            <h3 class="mobile-tv-game-title">${safeTitle}</h3>
+                            <div class="mobile-tv-meta-strip">
+                                <span><i class="fa-solid ${statusIcon}" style="color:${statusColor}"></i> ${escapeHtml(result.game.status)}</span>
+                                <span><i class="fa-solid fa-coins" style="color:#fbbf24"></i> ${price}</span>
+                                <span><i class="fa-solid fa-clock" style="color:#a855f7"></i> ${escapeHtml(hltbDisplay)}</span>
+                                <span><i class="fa-solid fa-film" style="color:#38bdf8"></i> ${escapeHtml(result.format)}</span>
+                            </div>
+
+                            <div class="mobile-tv-actions-row">
+                                <button type="button" id="btnOpenGameDetailTV" class="mobile-tv-action-chip is-primary">
+                                    <i class="fa-solid fa-up-right-from-square"></i> Ficha
+                                </button>
+                                <button type="button" id="btnMoreGameVideosTV" class="mobile-tv-action-chip is-info">
+                                    <i class="fa-solid fa-film"></i> +Vídeos
+                                </button>
+                                <button type="button" class="mobile-tv-action-chip" onclick="if(window.gameTV) window.gameTV.moreOfCurrentGame()">
+                                    <i class="fa-solid fa-photo-film"></i> Outro Vídeo
+                                </button>
+                                <button type="button" class="mobile-tv-action-chip" onclick="if(window.gameTV) window.gameTV.showHistory()">
+                                    <i class="fa-solid fa-clock-rotate-left"></i> Histórico
+                                </button>
+                                ${mobileQuickPlayBtn}
+                            </div>
+                        </div>
+
+                        <div id="tvTickerBar" class="mobile-tv-ticker" style="display:${isTickerVisible ? 'flex' : 'none'};">
+                            <span class="mobile-tv-ticker-badge">VAULT NEWS</span>
+                            <div class="mobile-tv-ticker-viewport">
+                                <div class="tv-ticker-track">${tickerString}${tickerString}</div>
+                            </div>
+                            <button type="button" class="mobile-tv-ticker-close" onclick="window.gameTV.toggleTicker()" aria-label="Ocultar ticker"><i class="fa-solid fa-xmark"></i></button>
+                        </div>
+
+                        <div class="mobile-tv-section">
+                            <div class="mobile-tv-section-head">
+                                <span><i class="fa-solid fa-filter"></i> FILTRO DO ACERVO</span>
+                                <small>${escapeHtml(scopeLabel)}</small>
+                            </div>
+                            <div class="mobile-tv-scope-grid">
+                                <button type="button" class="tv-scope-chip ${currentTVScope === 'ALL' ? 'active' : ''}" data-tv-scope="ALL" onclick="window.gameTV.setScope('ALL')">Completo</button>
+                                <button type="button" class="tv-scope-chip ${currentTVScope === 'BACKLOG' ? 'active' : ''}" data-tv-scope="BACKLOG" onclick="window.gameTV.setScope('BACKLOG')">Backlog</button>
+                                <button type="button" class="tv-scope-chip ${currentTVScope === 'WISHLIST' ? 'active' : ''}" data-tv-scope="WISHLIST" onclick="window.gameTV.setScope('WISHLIST')">Desejados</button>
+                                <button type="button" class="tv-scope-chip ${currentTVScope === 'ELITE' ? 'active' : ''}" data-tv-scope="ELITE" onclick="window.gameTV.setScope('ELITE')">Elite 85+</button>
+                            </div>
+                        </div>
+
+                        <div class="mobile-tv-section">
+                            <div class="mobile-tv-section-head">
+                                <span><i class="fa-solid fa-satellite-dish"></i> GRADE AO VIVO (EPG)</span>
+                                <small>6 canais</small>
+                            </div>
+                            <div id="tvInlineEPGList" class="mobile-tv-epg-list"></div>
+                        </div>
+                    </div>
+
+                    <div class="mobile-tv-controls" role="toolbar" aria-label="Controles da Game TV">
+                        <button type="button" class="mobile-tv-ctrl-btn" onclick="window.gameTV.prev()" aria-label="Vídeo anterior">
+                            <i class="fa-solid fa-backward-step"></i><span>Anterior</span>
+                        </button>
+                        <button type="button" class="mobile-tv-ctrl-btn is-primary" id="tvPlayPauseBtn" onclick="window.gameTV.togglePlayPause()" aria-label="Reproduzir ou Pausar">
+                            <i id="tvPlayPauseIcon" class="fa-solid ${isTVPaused ? 'fa-play' : 'fa-pause'}"></i><span id="tvPlayPauseLabel">${isTVPaused ? 'Play' : 'Pausar'}</span>
+                        </button>
+                        <button type="button" class="mobile-tv-ctrl-btn" onclick="window.gameTV.next()" aria-label="Próximo vídeo">
+                            <i class="fa-solid fa-forward-step"></i><span>Próximo</span>
+                        </button>
+                        <button type="button" class="mobile-tv-ctrl-btn" id="tvMuteBtn" onclick="window.gameTV.toggleMute()" aria-label="Ativar ou silenciar som">
+                            <i id="tvMuteIcon" class="${muteIconClass}"></i><span id="tvMuteLabel">${isTVMuted ? 'Mudo' : 'Som'}</span>
+                        </button>
+                        <button type="button" class="mobile-tv-ctrl-btn" id="tvMobileGuideBtn" onclick="window.gameTV.toggleGuide()" aria-label="Guia de canais">
+                            <i class="fa-solid fa-satellite-dish"></i><span>Canais</span>
+                        </button>
+                    </div>
+
+                    <!-- Guia EPG Sheet Mobile (100% dentro do viewport, sem translate(-50%,-50%)) -->
+                    <div id="tvGuideMenu" class="mobile-tv-sheet" role="dialog" aria-label="Guia de Canais Game TV">
+                        <div class="mobile-tv-sheet-header">
+                            <div>
+                                <div class="mobile-tv-sheet-title"><i class="fa-solid fa-satellite-dish"></i> GUIA DE CANAIS (EPG)</div>
+                                <div class="mobile-tv-sheet-subtitle">Escolha um canal ou filtre seu acervo</div>
+                            </div>
+                            <button type="button" id="btnCloseTvGuide" onclick="window.gameTV.toggleGuide()" class="close-btn mobile-tv-sheet-close" aria-label="Fechar guia"><i class="fa-solid fa-xmark"></i></button>
+                        </div>
+                        <div class="mobile-tv-sheet-body">
+                            <div id="tvEPGChannelList" class="mobile-tv-epg-list"></div>
+                            <div class="mobile-tv-section-head" style="margin-top:12px;">
+                                <span><i class="fa-solid fa-filter"></i> PACOTE DE ASSINATURA</span>
+                            </div>
+                            <div class="mobile-tv-scope-grid">
+                                <button type="button" class="tv-scope-chip ${currentTVScope === 'ALL' ? 'active' : ''}" data-tv-scope="ALL" onclick="window.gameTV.setScope('ALL')">Completo</button>
+                                <button type="button" class="tv-scope-chip ${currentTVScope === 'BACKLOG' ? 'active' : ''}" data-tv-scope="BACKLOG" onclick="window.gameTV.setScope('BACKLOG')">Backlog</button>
+                                <button type="button" class="tv-scope-chip ${currentTVScope === 'WISHLIST' ? 'active' : ''}" data-tv-scope="WISHLIST" onclick="window.gameTV.setScope('WISHLIST')">Desejados</button>
+                                <button type="button" class="tv-scope-chip ${currentTVScope === 'ELITE' ? 'active' : ''}" data-tv-scope="ELITE" onclick="window.gameTV.setScope('ELITE')">Elite 85+</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Catálogo Sob Demanda (+Vídeos) Sheet Mobile -->
+                    <div id="tvGameVideosMenu" class="mobile-tv-sheet" role="dialog" aria-label="Catálogo Sob Demanda">
+                        <div class="mobile-tv-sheet-header">
+                            <div>
+                                <div id="tvGameVideosTitle" class="mobile-tv-sheet-title is-info"><i class="fa-solid fa-film"></i> CATÁLOGO SOB DEMANDA</div>
+                                <div class="mobile-tv-sheet-subtitle">Formato ou outro vídeo deste jogo</div>
+                            </div>
+                            <button type="button" onclick="window.gameTV.toggleGameVideosModal()" class="close-btn mobile-tv-sheet-close" aria-label="Fechar catálogo"><i class="fa-solid fa-xmark"></i></button>
+                        </div>
+                        <div id="tvGameVideosContent" class="mobile-tv-sheet-body"></div>
+                    </div>
+
+                    <!-- Histórico da Sessão Sheet Mobile -->
+                    <div id="tvHistoryOverlay" class="mobile-tv-history-sheet" style="display:none;">
+                        <div class="mobile-tv-sheet-header">
+                            <div class="mobile-tv-sheet-title"><i class="fa-solid fa-clock-rotate-left"></i> HISTÓRICO DA SESSÃO</div>
+                            <button type="button" onclick="document.getElementById('tvHistoryOverlay').style.display='none'" class="close-btn mobile-tv-sheet-close" aria-label="Fechar histórico"><i class="fa-solid fa-xmark"></i></button>
+                        </div>
+                        <div id="tvHistoryList" class="mobile-tv-sheet-body"></div>
+                    </div>
+                </div>
+            `
+        } else {
+            tvBox.body.innerHTML = `
             <style>
                 .tv-container:hover #tvSmartOverlay { bottom: 0px !important; }
                 .decoder-pill {
@@ -1166,6 +1382,7 @@ const renderTVResult = (result) => {
                 </div>
             </div>
         `
+        }
 
         renderEPGRows()
 
@@ -1198,7 +1415,11 @@ const renderTVResult = (result) => {
             btnDetail.onclick = () => {
                 wasAutoPausedByMinimize = !isTVPaused
                 setPausedState(true)
-                tvBox.minimize()
+                if (tvBox.isMobileFullscreen) {
+                    tvBox.close()
+                } else {
+                    tvBox.minimize()
+                }
                 openGameDetails(result.game, Boolean(appStore.get().isSharedMode))
             }
         }
@@ -1405,10 +1626,14 @@ const renderTVResult = (result) => {
                                     isTVPaused = true
                                     const playIcon = tvBox?.body?.querySelector('#tvPlayPauseIcon')
                                     if (playIcon) playIcon.className = 'fa-solid fa-play'
+                                    const playLabel = tvBox?.body?.querySelector('#tvPlayPauseLabel')
+                                    if (playLabel) playLabel.textContent = 'Play'
                                 } else if (event.data === window.YT.PlayerState.PLAYING) {
                                     isTVPaused = false
                                     const playIcon = tvBox?.body?.querySelector('#tvPlayPauseIcon')
                                     if (playIcon) playIcon.className = 'fa-solid fa-pause'
+                                    const playLabel = tvBox?.body?.querySelector('#tvPlayPauseLabel')
+                                    if (playLabel) playLabel.textContent = 'Pausar'
                                 }
                             },
                             onError: (event) => {
@@ -1685,10 +1910,62 @@ window.gameTV = {
         if (tvBox) {
             tvBox.close()
         } else {
+            refreshEPGSchedule()
+
+            if (window.innerWidth <= 767) {
+                const existing = document.getElementById('mobileGameTVModal')
+                if (existing) existing.remove()
+
+                const overlay = document.createElement('div')
+                overlay.id = 'mobileGameTVModal'
+                overlay.className = 'mobile-tv-overlay'
+                overlay.setAttribute('role', 'dialog')
+                overlay.setAttribute('aria-label', 'Game TV')
+                overlay.innerHTML = `
+                    <div class="mobile-tv-header">
+                        <div class="mobile-tv-header-title">
+                            <i class="fa-solid fa-tv"></i>
+                            <span id="mobileTvHeaderTitle">GAME TV</span>
+                        </div>
+                        <button type="button" id="btnCloseMobileGameTV" class="close-btn mobile-tv-close-btn" aria-label="Fechar Game TV">&times;</button>
+                    </div>
+                    <div id="mobileTvBody" class="mobile-tv-body"></div>
+                `
+                document.body.appendChild(overlay)
+                document.body.style.overflow = 'hidden'
+
+                const bodyEl = overlay.querySelector('#mobileTvBody')
+                const titleEl = overlay.querySelector('#mobileTvHeaderTitle')
+                const closeMobileTV = () => {
+                    currentZapSessionId++
+                    prefetchedItem = null
+                    currentActiveResult = null
+                    cleanupTVTimers(tvBox)
+                    overlay.remove()
+                    document.body.style.overflow = ''
+                    tvBox = null
+                }
+
+                overlay.querySelector('#btnCloseMobileGameTV')?.addEventListener('click', closeMobileTV)
+
+                tvBox = {
+                    isMobileFullscreen: true,
+                    body: bodyEl,
+                    min: false,
+                    setTitle: (t) => {
+                        if (titleEl) titleEl.textContent = String(t || 'GAME TV')
+                    },
+                    close: closeMobileTV,
+                    minimize: () => {},
+                    maximize: () => {},
+                }
+
+                playNext()
+                return
+            }
+
             const vw = Math.min(680, Math.max(300, window.innerWidth - 20))
             const vh = Math.round((vw * 9) / 16)
-
-            refreshEPGSchedule()
 
             tvBox = new WinBox({
                 title: 'Game TV',
@@ -1834,8 +2111,9 @@ window.gameTV = {
             return
         }
 
-        // Fecha o Guia EPG caso esteja aberto
+        // Fecha o Guia EPG e Catálogo Sob Demanda caso estejam abertos
         setGuideVisibility(false)
+        setGameVideosVisibility(false)
 
         if (tvHistory.length === 0) {
             listContainer.innerHTML =

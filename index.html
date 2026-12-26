@@ -166,178 +166,6 @@
 
         </section>
 
-
-        <!-- FILTER OVERLAY (escurece o fundo) -->
-        <div class="filter-overlay" id="filterOverlay"></div>
-
-        <!-- FILTER DRAWER (sidebar da direita) -->
-        <aside class="filter-drawer" id="filterDrawer" role="dialog" aria-label="Filtros Avançados">
-
-            <!-- Header -->
-            <div class="fd-header">
-                <div class="fd-title">
-                    <i class="fa-solid fa-sliders"></i>
-                    FILTROS AVANÇADOS
-                </div>
-                <button class="fd-close" id="fdCloseBtn" title="Fechar filtros">
-                    <i class="fa-solid fa-xmark"></i>
-                </button>
-            </div>
-
-            <!-- Chips de filtros ativos -->
-            <div class="fd-active-chips" id="fdActiveChips"></div>
-
-            <!-- Corpo com scroll -->
-            <div class="fd-body">
-
-                <!-- ORDENAR -->
-                <div class="fd-section">
-                    <div class="fd-section-label">
-                        <i class="fa-solid fa-arrow-up-wide-short"></i>
-                        Ordenar por
-                    </div>
-                    <select id="filterSortBy" class="fd-select">
-                        <option value="title">Título (A → Z)</option>
-                        <option value="title-desc">Título (Z → A)</option>
-                        <option value="date">Mais Recentes</option>
-                        <option value="date-desc">Mais Antigos</option>
-                        <option value="price">Preço (Menor → Maior)</option>
-                        <option value="price-desc">Preço (Maior → Menor)</option>
-                        <option value="metacritic">Rating (Maior → Menor)</option>
-                        <option value="metacritic-desc">Rating (Menor → Maior)</option>
-                    </select>
-                </div>
-
-                <!-- STATUS -->
-                <div class="fd-section">
-                    <div class="fd-section-label">
-                        <i class="fa-solid fa-circle-half-stroke"></i>
-                        Status
-                    </div>
-                    <div id="statusFilters" class="fd-facet-group no-limit">
-                        <!-- Gerado dinamicamente -->
-                    </div>
-                </div>
-
-                <!-- PLATAFORMAS -->
-                <div class="fd-section">
-                    <div class="fd-section-label">
-                        <i class="fa-solid fa-gamepad"></i>
-                        Plataformas
-                    </div>
-                    <div id="platformFilters" class="fd-facet-group no-limit">
-                        <!-- Gerado dinamicamente -->
-                    </div>
-                </div>
-
-                <!-- METACRITIC -->
-                <div class="fd-section">
-                    <div class="fd-section-label">
-                        <i class="fa-solid fa-star"></i>
-                        Metacritic
-                    </div>
-                    <div class="dual-range-wrapper">
-                        <div class="range-track"></div>
-                        <div class="range-fill" id="mcRangeFill"></div>
-                        <input type="range" id="filterMcMin" min="0" max="100" value="0">
-                        <input type="range" id="filterMcMax" min="0" max="100" value="100">
-                    </div>
-                    <div class="range-values">
-                        <span id="mcMinDisplay">0</span>
-                        <span id="mcMaxDisplay">100</span>
-                    </div>
-                </div>
-
-                <!-- PREÇO -->
-                <div class="fd-section">
-                    <div class="fd-section-label">
-                        <i class="fa-solid fa-tag"></i>
-                        Preço Pago (R$)
-                    </div>
-                    <div class="dual-range-wrapper">
-                        <div class="range-track"></div>
-                        <div class="range-fill" id="priceRangeFill"></div>
-                        <input type="range" id="filterPriceMin" min="0" max="10000" step="10" value="0">
-                        <input type="range" id="filterPriceMax" min="0" max="10000" step="10" value="10000">
-                    </div>
-                    <div class="range-values">
-                        <span>R$ <span id="priceMinDisplay">0</span></span>
-                        <span>R$ <span id="priceMaxDisplay">10000</span></span>
-                    </div>
-                </div>
-
-                <!-- TEMPO DE JOGO -->
-                <div class="fd-section">
-                    <div class="fd-section-label">
-                        <i class="fa-regular fa-clock"></i>
-                        Tempo de Jogo (horas)
-                    </div>
-                    <div class="dual-range-wrapper">
-                        <div class="range-track"></div>
-                        <div class="range-fill" id="timeRangeFill"></div>
-                        <input type="range" id="filterTimeMin" min="0" max="500" step="1" value="0">
-                        <input type="range" id="filterTimeMax" min="0" max="500" step="1" value="500">
-                    </div>
-                    <div class="range-values">
-                        <span><span id="timeMinDisplay">0</span>h</span>
-                        <span><span id="timeMaxDisplay">500</span>h</span>
-                    </div>
-                </div>
-
-                <!-- GÊNEROS -->
-                <div class="fd-section">
-                    <div class="fd-section-label">
-                        <i class="fa-solid fa-masks-theater"></i>
-                        Gêneros
-                    </div>
-                    <input type="search" id="genreSearch" class="fd-search" placeholder="🔍  Buscar gênero...">
-                    <div id="genreFilters" class="fd-facet-group">
-                        <!-- Gerado dinamicamente -->
-                    </div>
-                </div>
-
-                <!-- TAGS -->
-                <div class="fd-section">
-                    <div class="fd-section-label">
-                        <i class="fa-solid fa-tags"></i>
-                        Tags
-                    </div>
-                    <div id="tagFilters" class="fd-facet-group no-limit">
-                        <button type="button" class="tag-filter-btn" data-tag="Digital">Digital</button>
-                        <button type="button" class="tag-filter-btn" data-tag="Lacrado">Lacrado</button>
-                        <button type="button" class="tag-filter-btn" data-tag="Completo">Completo</button>
-                        <button type="button" class="tag-filter-btn" data-tag="Usado">Usado</button>
-                        <button type="button" class="tag-filter-btn" data-tag="Novo">Novo</button>
-                        <button type="button" class="tag-filter-btn" data-tag="Fisico">Físico</button>
-                    </div>
-                </div>
-
-                <!-- SUB-GÊNEROS (oculto por padrão, abre se tiver dados) -->
-                <div class="fd-section" id="subgenreSection" style="display:none">
-                    <div class="fd-section-label">
-                        <i class="fa-solid fa-layer-group"></i>
-                        Sub-gêneros
-                    </div>
-                    <input type="search" id="subgenreSearch" class="fd-search" placeholder="🔍  Buscar sub-gênero...">
-                    <div id="subgenreFilters" class="fd-facet-group">
-                        <!-- Gerado dinamicamente -->
-                    </div>
-                </div>
-
-            </div>
-
-            <!-- Footer -->
-            <div class="fd-footer">
-                <button class="fd-clear-btn" id="btnClearFilters">
-                    <i class="fa-solid fa-xmark"></i> Limpar tudo
-                </button>
-                <div class="fd-result-count" id="fdResultCount">
-                    — jogos
-                    <small>correspondentes</small>
-                </div>
-            </div>
-        </aside>
-
         <!-- Active Filters Chips bar (abaixo das tabs) -->
         <div id="activeFiltersContainer" class="hidden"></div>
 
@@ -349,6 +177,176 @@
             <div id="feedContent" class="tab-pane hidden" style="padding: 20px;"></div>
         </div>
     </div>
+
+    <!-- FILTER OVERLAY & DRAWER (nível raiz do body, acima da Bottom Nav mobile) -->
+    <div class="filter-overlay" id="filterOverlay"></div>
+
+    <aside class="filter-drawer" id="filterDrawer" role="dialog" aria-label="Filtros Avançados">
+
+        <!-- Header -->
+        <div class="fd-header">
+            <div class="fd-title">
+                <i class="fa-solid fa-sliders"></i>
+                FILTROS AVANÇADOS
+            </div>
+            <button type="button" class="fd-close" id="fdCloseBtn" title="Fechar filtros" aria-label="Fechar filtros">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+        </div>
+
+        <!-- Chips de filtros ativos -->
+        <div class="fd-active-chips" id="fdActiveChips"></div>
+
+        <!-- Corpo com scroll -->
+        <div class="fd-body">
+
+            <!-- ORDENAR -->
+            <div class="fd-section">
+                <div class="fd-section-label">
+                    <i class="fa-solid fa-arrow-up-wide-short"></i>
+                    Ordenar por
+                </div>
+                <select id="filterSortBy" class="fd-select">
+                    <option value="title">Título (A → Z)</option>
+                    <option value="title-desc">Título (Z → A)</option>
+                    <option value="date">Mais Recentes</option>
+                    <option value="date-desc">Mais Antigos</option>
+                    <option value="price">Preço (Menor → Maior)</option>
+                    <option value="price-desc">Preço (Maior → Menor)</option>
+                    <option value="metacritic">Rating (Maior → Menor)</option>
+                    <option value="metacritic-desc">Rating (Menor → Maior)</option>
+                </select>
+            </div>
+
+            <!-- STATUS -->
+            <div class="fd-section">
+                <div class="fd-section-label">
+                    <i class="fa-solid fa-circle-half-stroke"></i>
+                    Status
+                </div>
+                <div id="statusFilters" class="fd-facet-group no-limit">
+                    <!-- Gerado dinamicamente -->
+                </div>
+            </div>
+
+            <!-- PLATAFORMAS -->
+            <div class="fd-section">
+                <div class="fd-section-label">
+                    <i class="fa-solid fa-gamepad"></i>
+                    Plataformas
+                </div>
+                <div id="platformFilters" class="fd-facet-group no-limit">
+                    <!-- Gerado dinamicamente -->
+                </div>
+            </div>
+
+            <!-- METACRITIC -->
+            <div class="fd-section">
+                <div class="fd-section-label">
+                    <i class="fa-solid fa-star"></i>
+                    Metacritic
+                </div>
+                <div class="dual-range-wrapper">
+                    <div class="range-track"></div>
+                    <div class="range-fill" id="mcRangeFill"></div>
+                    <input type="range" id="filterMcMin" min="0" max="100" value="0">
+                    <input type="range" id="filterMcMax" min="0" max="100" value="100">
+                </div>
+                <div class="range-values">
+                    <span id="mcMinDisplay">0</span>
+                    <span id="mcMaxDisplay">100</span>
+                </div>
+            </div>
+
+            <!-- PREÇO -->
+            <div class="fd-section">
+                <div class="fd-section-label">
+                    <i class="fa-solid fa-tag"></i>
+                    Preço Pago (R$)
+                </div>
+                <div class="dual-range-wrapper">
+                    <div class="range-track"></div>
+                    <div class="range-fill" id="priceRangeFill"></div>
+                    <input type="range" id="filterPriceMin" min="0" max="10000" step="10" value="0">
+                    <input type="range" id="filterPriceMax" min="0" max="10000" step="10" value="10000">
+                </div>
+                <div class="range-values">
+                    <span>R$ <span id="priceMinDisplay">0</span></span>
+                    <span>R$ <span id="priceMaxDisplay">10000</span></span>
+                </div>
+            </div>
+
+            <!-- TEMPO DE JOGO -->
+            <div class="fd-section">
+                <div class="fd-section-label">
+                    <i class="fa-regular fa-clock"></i>
+                    Tempo de Jogo (horas)
+                </div>
+                <div class="dual-range-wrapper">
+                    <div class="range-track"></div>
+                    <div class="range-fill" id="timeRangeFill"></div>
+                    <input type="range" id="filterTimeMin" min="0" max="500" step="1" value="0">
+                    <input type="range" id="filterTimeMax" min="0" max="500" step="1" value="500">
+                </div>
+                <div class="range-values">
+                    <span><span id="timeMinDisplay">0</span>h</span>
+                    <span><span id="timeMaxDisplay">500</span>h</span>
+                </div>
+            </div>
+
+            <!-- GÊNEROS -->
+            <div class="fd-section">
+                <div class="fd-section-label">
+                    <i class="fa-solid fa-masks-theater"></i>
+                    Gêneros
+                </div>
+                <input type="search" id="genreSearch" class="fd-search" placeholder="🔍  Buscar gênero...">
+                <div id="genreFilters" class="fd-facet-group">
+                    <!-- Gerado dinamicamente -->
+                </div>
+            </div>
+
+            <!-- TAGS -->
+            <div class="fd-section">
+                <div class="fd-section-label">
+                    <i class="fa-solid fa-tags"></i>
+                    Tags
+                </div>
+                <div id="tagFilters" class="fd-facet-group no-limit">
+                    <button type="button" class="tag-filter-btn" data-tag="Digital">Digital</button>
+                    <button type="button" class="tag-filter-btn" data-tag="Lacrado">Lacrado</button>
+                    <button type="button" class="tag-filter-btn" data-tag="Completo">Completo</button>
+                    <button type="button" class="tag-filter-btn" data-tag="Usado">Usado</button>
+                    <button type="button" class="tag-filter-btn" data-tag="Novo">Novo</button>
+                    <button type="button" class="tag-filter-btn" data-tag="Fisico">Físico</button>
+                </div>
+            </div>
+
+            <!-- SUB-GÊNEROS (oculto por padrão, abre se tiver dados) -->
+            <div class="fd-section" id="subgenreSection" style="display:none">
+                <div class="fd-section-label">
+                    <i class="fa-solid fa-layer-group"></i>
+                    Sub-gêneros
+                </div>
+                <input type="search" id="subgenreSearch" class="fd-search" placeholder="🔍  Buscar sub-gênero...">
+                <div id="subgenreFilters" class="fd-facet-group">
+                    <!-- Gerado dinamicamente -->
+                </div>
+            </div>
+
+        </div>
+
+        <!-- Footer -->
+        <div class="fd-footer">
+            <button type="button" class="fd-clear-btn" id="btnClearFilters">
+                <i class="fa-solid fa-xmark"></i> Limpar tudo
+            </button>
+            <div class="fd-result-count" id="fdResultCount">
+                — jogos
+                <small>correspondentes</small>
+            </div>
+        </div>
+    </aside>
 
     <div id="gameModal" class="modal-overlay modal-fullscreen-mobile hidden">
         <div class="modal-content glass-panel modal-game-form">
@@ -388,13 +386,15 @@
                             <option value="Outros">Outros</option>
                         </select>
                     </div>
-                    <div class="input-group flex-1">
-                        <label for="inputPrice">Preço Pago (R$)</label>
-                        <input type="number" id="inputPrice" step="0.01" placeholder="0.00">
-                    </div>
-                    <div class="input-group flex-1">
-                        <label for="inputPlaytime">Tempo Jogo (Horas)</label>
-                        <input type="number" id="inputPlaytime" step="1" placeholder="Ex: 20">
+                    <div class="row-flex row-flex-pair flex-2">
+                        <div class="input-group flex-1">
+                            <label for="inputPrice">Preço Pago (R$)</label>
+                            <input type="number" id="inputPrice" step="0.01" placeholder="0.00">
+                        </div>
+                        <div class="input-group flex-1">
+                            <label for="inputPlaytime">Tempo Jogo (Horas)</label>
+                            <input type="number" id="inputPlaytime" step="1" placeholder="Ex: 20">
+                        </div>
                     </div>
                 </div>
                 <div class="row-flex">

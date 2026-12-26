@@ -413,9 +413,26 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
                 await route.fulfill({
                     status: 200,
                     contentType: 'application/json',
-                    body: JSON.stringify({ videoId: 'dQw4w9WgXcQ', videos: ['dQw4w9WgXcQ'] }),
+                    body: JSON.stringify({
+                        videoId: 'dQw4w9WgXcQ',
+                        videoIds: ['dQw4w9WgXcQ', 'uHGShqcAHlQ'],
+                        videos: ['dQw4w9WgXcQ', 'uHGShqcAHlQ'],
+                    }),
                 })
             })
+            await page.route('https://www.youtube.com/iframe_api', (route) =>
+                route.fulfill({ status: 200, contentType: 'application/javascript', body: '' })
+            )
+            await page.route('https://i.ytimg.com/**', (route) =>
+                route.fulfill({
+                    status: 200,
+                    contentType: 'image/png',
+                    body: Buffer.from(
+                        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+                        'base64'
+                    ),
+                })
+            )
 
             await page.goto('http://localhost:5500/')
             await expect(page.locator('#globalLoader')).toHaveClass(/hidden/, { timeout: 15000 })
@@ -438,24 +455,47 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             expect(colecaoMetrics.firstCardY).toBeLessThanOrEqual(380)
             expect(colecaoMetrics.gridCols).toBe(2)
 
-            // 8b. Toggle 'Resumo & Gráficos' expande KPIs + Gráfico + HLTB 2x2 sem overflow horizontal
+            // 8b. Toggle 'Gráficos' expande KPIs + Gráfico (4 abas sem corte) + HLTB 2x2 sem overflow horizontal
             await expect(page.locator('#dashboardGrid')).toBeHidden()
             await page.click('#btnToggleMobileDashboard')
             await expect(page.locator('#dashboardGrid')).toBeVisible()
             await expect(page.locator('#timeStatsContainer')).toBeVisible()
-            const timeStatsBox = await page.evaluate(() => {
+            const dashboardMetrics = await page.evaluate(() => {
                 const el = document.getElementById('timeStatsContainer')
+                const controls = document.querySelector('.chart-controls')
+                const cRect = controls.getBoundingClientRect()
+                const tabs = [...controls.querySelectorAll('.chart-tab')].filter(
+                    (b) => getComputedStyle(b).display !== 'none'
+                )
+                const allTabsFit = tabs.every((b) => b.getBoundingClientRect().right <= cRect.right + 1.5)
                 return {
                     scrollWidth: el.scrollWidth,
                     clientWidth: el.clientWidth,
                     docScrollWidth: document.documentElement.scrollWidth,
                     innerWidth: window.innerWidth,
+                    visibleChartTabs: tabs.length,
+                    allTabsFit,
                 }
             })
-            expect(timeStatsBox.scrollWidth).toBeLessThanOrEqual(timeStatsBox.clientWidth + 1)
-            expect(timeStatsBox.docScrollWidth).toBeLessThanOrEqual(timeStatsBox.innerWidth)
+            expect(dashboardMetrics.scrollWidth).toBeLessThanOrEqual(dashboardMetrics.clientWidth + 1)
+            expect(dashboardMetrics.docScrollWidth).toBeLessThanOrEqual(dashboardMetrics.innerWidth)
+            expect(dashboardMetrics.visibleChartTabs).toBe(4)
+            expect(dashboardMetrics.allTabsFit).toBe(true)
             // Recolhe novamente
             await page.click('#btnToggleMobileDashboard')
+
+            // 8b2. Drawer de Filtros: botão 'Limpar tudo' no rodapé diretamente clicável (acima de #mobileBottomNav)
+            await page.click('#btnOpenFilters')
+            await expect(page.locator('#filterDrawer')).toHaveClass(/open/)
+            await page.waitForTimeout(380)
+            const filterFooterClickable = await page.evaluate(() => {
+                const btn = document.getElementById('btnClearFilters')
+                const r = btn.getBoundingClientRect()
+                const topEl = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+                return Boolean(topEl && (topEl === btn || btn.contains(topEl)))
+            })
+            expect(filterFooterClickable).toBe(true)
+            await page.click('#fdCloseBtn')
 
             // 8c. Menu hambúrguer clicável sem interceptação de backdrop
             await page.click('#btnMobileMenuToggle')
@@ -501,6 +541,8 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
                 const mc = document.querySelector('#recRadarModal .modal-content')
                 const closeBtn = mc.querySelector('.close-btn')
                 const cr = closeBtn.getBoundingClientRect()
+                const navBtns = [...document.querySelectorAll('#recRadarModal .modal-nav-btn')]
+                const allNavHidden = navBtns.every((b) => getComputedStyle(b).display === 'none')
                 return {
                     scrollWidth: mc.scrollWidth,
                     clientWidth: mc.clientWidth,
@@ -508,24 +550,147 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
                     closeH: Math.round(cr.height),
                     closeRight: Math.round(cr.right),
                     vw: window.innerWidth,
+                    allNavHidden,
                 }
             })
             expect(recModalMetrics.scrollWidth).toBeLessThanOrEqual(recModalMetrics.clientWidth + 1)
             expect(recModalMetrics.closeW).toBeLessThanOrEqual(56)
             expect(recModalMetrics.closeH).toBeGreaterThanOrEqual(40)
             expect(recModalMetrics.closeRight).toBeLessThanOrEqual(recModalMetrics.vw)
+            expect(recModalMetrics.allNavHidden).toBe(true)
             await page.click('#btnRecRadarClose')
 
-            // 8f. Bottom Nav -> Feed: oculta .recommendations-section e zero overflow
+            // 8f. Bottom Nav -> Feed: oculta .recommendations-section e .controls-panel com zero overflow
             await page.click('#mobileBottomNav [data-mobile-tab="feed"]')
             await expect(page.locator('.feed-card', { hasText: 'Hollow Knight' })).toBeVisible()
             await expect(page.locator('#recommendationsSection')).toBeHidden()
+            await expect(page.locator('.controls-panel')).toBeHidden()
             const feedOverflow = await page.evaluate(
                 () => document.documentElement.scrollWidth <= window.innerWidth
             )
             expect(feedOverflow).toBe(true)
 
-            // 8g. Bottom Nav -> Sheet 'Mais' -> abrir #feedbackModal (Bottom Sheet sem overflow nem botão esticado)
+            // 8g. Bottom Nav -> Sheet 'Mais' -> Game TV fullscreen mobile (paridade PC + Guia 'Canais' + troca de canal)
+            await page.click('#mobileBottomNav [data-mobile-action="open-more"]')
+            await expect(page.locator('#mobileMoreSheet')).not.toHaveClass(/hidden/)
+            await page.click('#mobileMoreSheet [data-sheet-action="gametv"]')
+            await expect(page.locator('#mobileGameTVModal')).toBeVisible()
+            await expect(page.locator('#tvMobileGuideBtn')).toBeVisible({ timeout: 10000 })
+
+            const tvMobileMetrics = await page.evaluate(() => {
+                const modal = document.getElementById('mobileGameTVModal')
+                const closeBtn = document.getElementById('btnCloseMobileGameTV')
+                const headerTitle = document.getElementById('mobileTvHeaderTitle')?.textContent || ''
+                const mr = modal.getBoundingClientRect()
+                const cr = closeBtn.getBoundingClientRect()
+                const topAtClose = document.elementFromPoint(cr.left + cr.width / 2, cr.top + cr.height / 2)
+                return {
+                    w: Math.round(mr.width),
+                    h: Math.round(mr.height),
+                    vw: window.innerWidth,
+                    scrollW: modal.scrollWidth,
+                    clientW: modal.clientWidth,
+                    closeW: Math.round(cr.width),
+                    closeH: Math.round(cr.height),
+                    closeClickable: Boolean(topAtClose && (topAtClose === closeBtn || closeBtn.contains(topAtClose))),
+                    hasDuplicateTvEmoji: headerTitle.includes('📺'),
+                    hasFicha: Boolean(document.getElementById('btnOpenGameDetailTV')),
+                    hasMoreVideos: Boolean(document.getElementById('btnMoreGameVideosTV')),
+                    hasTicker: Boolean(document.getElementById('tvTickerBar')),
+                    hasProgress: Boolean(document.getElementById('tvProgressBarContainer')),
+                    inlineEpgCount: document.querySelectorAll('#tvInlineEPGList .epg-channel-row').length,
+                }
+            })
+            expect(tvMobileMetrics.w).toBeLessThanOrEqual(tvMobileMetrics.vw)
+            expect(tvMobileMetrics.scrollW).toBeLessThanOrEqual(tvMobileMetrics.clientW + 1)
+            expect(tvMobileMetrics.closeW).toBeGreaterThanOrEqual(44)
+            expect(tvMobileMetrics.closeH).toBeGreaterThanOrEqual(44)
+            expect(tvMobileMetrics.closeClickable).toBe(true)
+            expect(tvMobileMetrics.hasDuplicateTvEmoji).toBe(false)
+            expect(tvMobileMetrics.hasFicha).toBe(true)
+            expect(tvMobileMetrics.hasMoreVideos).toBe(true)
+            expect(tvMobileMetrics.hasTicker).toBe(true)
+            expect(tvMobileMetrics.hasProgress).toBe(true)
+            expect(tvMobileMetrics.inlineEpgCount).toBe(6)
+
+            // Valida controles de Play/Pause e Som
+            await page.click('#tvPlayPauseBtn')
+            await expect(page.locator('#tvPlayPauseLabel')).toHaveText('Play')
+            await page.click('#tvPlayPauseBtn')
+            await expect(page.locator('#tvPlayPauseLabel')).toHaveText('Pausar')
+            await page.click('#tvMuteBtn')
+            await expect(page.locator('#tvMuteLabel')).toHaveText('Mudo')
+            await page.click('#tvMuteBtn')
+            await expect(page.locator('#tvMuteLabel')).toHaveText('Som')
+
+            // Valida Catálogo Sob Demanda (+Vídeos) dentro do viewport
+            await page.click('#btnMoreGameVideosTV')
+            await expect(page.locator('#tvGameVideosMenu')).toHaveClass(/is-open/)
+            const videosMenuRect = await page.evaluate(() => {
+                const m = document.getElementById('tvGameVideosMenu')
+                const r = m.getBoundingClientRect()
+                return {
+                    x: Math.round(r.x),
+                    right: Math.round(r.right),
+                    vw: window.innerWidth,
+                    scrollW: m.scrollWidth,
+                    clientW: m.clientWidth,
+                }
+            })
+            expect(videosMenuRect.x).toBeGreaterThanOrEqual(0)
+            expect(videosMenuRect.right).toBeLessThanOrEqual(videosMenuRect.vw + 1)
+            expect(videosMenuRect.scrollW).toBeLessThanOrEqual(videosMenuRect.clientW + 1)
+            await page.click('#tvGameVideosMenu .mobile-tv-sheet-close')
+            await expect(page.locator('#tvGameVideosMenu')).not.toHaveClass(/is-open/)
+
+            // Valida abertura do Guia 'Canais' (100% dentro do viewport, estilizado, clicável e troca real de canal)
+            await page.click('#tvMobileGuideBtn')
+            await expect(page.locator('#tvGuideMenu')).toHaveClass(/is-open/)
+            const guideMetrics = await page.evaluate(() => {
+                const g = document.getElementById('tvGuideMenu')
+                const gr = g.getBoundingClientRect()
+                const channels = [...g.querySelectorAll('#tvEPGChannelList .epg-channel-row')]
+                const scopes = [...g.querySelectorAll('.tv-scope-chip')]
+                const ostBtn = g.querySelector('#tvEPGChannelList .epg-channel-row[data-tv-channel="OST"]')
+                const or = ostBtn.getBoundingClientRect()
+                const topAtOst = document.elementFromPoint(or.left + or.width / 2, or.top + or.height / 2)
+                const rawGrayBgs = ['rgb(239, 239, 239)', 'rgb(240, 240, 240)', 'rgb(229, 229, 229)']
+                const unstyledBtns = [...channels, ...scopes].filter((b) =>
+                    rawGrayBgs.includes(getComputedStyle(b).backgroundColor)
+                ).length
+                const minBtnH = Math.min(...[...channels, ...scopes].map((b) => Math.round(b.getBoundingClientRect().height)))
+                return {
+                    x: Math.round(gr.x),
+                    right: Math.round(gr.right),
+                    vw: window.innerWidth,
+                    scrollW: g.scrollWidth,
+                    clientW: g.clientWidth,
+                    channelCount: channels.length,
+                    scopeCount: scopes.length,
+                    unstyledBtns,
+                    minBtnH,
+                    ostClickable: Boolean(topAtOst && (topAtOst === ostBtn || ostBtn.contains(topAtOst))),
+                }
+            })
+            expect(guideMetrics.x).toBeGreaterThanOrEqual(0)
+            expect(guideMetrics.right).toBeLessThanOrEqual(guideMetrics.vw + 1)
+            expect(guideMetrics.scrollW).toBeLessThanOrEqual(guideMetrics.clientW + 1)
+            expect(guideMetrics.channelCount).toBe(6)
+            expect(guideMetrics.scopeCount).toBe(4)
+            expect(guideMetrics.unstyledBtns).toBe(0)
+            expect(guideMetrics.minBtnH).toBeGreaterThanOrEqual(36)
+            expect(guideMetrics.ostClickable).toBe(true)
+
+            // Troca de canal para CH 106 (OST) e confirma fechamento do guia + atualização do player ao vivo
+            await page.click('#tvGuideMenu #tvEPGChannelList .epg-channel-row[data-tv-channel="OST"]')
+            await expect(page.locator('.mobile-tv-pill.is-live')).toContainText('CH 106', { timeout: 10000 })
+            await expect(page.locator('#mobileTvHeaderTitle')).toContainText('CH 106')
+            await expect(page.locator('#tvGuideMenu')).not.toHaveClass(/is-open/)
+
+            await page.click('#btnCloseMobileGameTV')
+            await expect(page.locator('#mobileGameTVModal')).toHaveCount(0)
+
+            // 8g2. Bottom Nav -> Sheet 'Mais' -> abrir #feedbackModal (Bottom Sheet sem overflow nem botão esticado)
             await page.click('#mobileBottomNav [data-mobile-action="open-more"]')
             await expect(page.locator('#mobileMoreSheet')).not.toHaveClass(/hidden/)
             await page.click('#mobileMoreSheet [data-sheet-action="feedback"]')
@@ -546,7 +711,7 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             expect(fbModalMetrics.closeH).toBeGreaterThanOrEqual(40)
             await page.click('#btnFeedbackClose')
 
-            // 8h. Modo Visitante (?u=alice_gamer): zero overflow, HLTB 2x2 totalmente visível após expandir resumo
+            // 8h. Modo Visitante (?u=alice_gamer): zero vazamento HLTB em mini-tags, fita completa e HLTB 2x2 visível
             await page.goto('http://localhost:5500/?u=alice_gamer')
             await expect(page.locator('#globalLoader')).toHaveClass(/hidden/, { timeout: 15000 })
             await expect(page.locator('#appContainer')).toBeVisible()
@@ -554,16 +719,29 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             await expect(page.locator('#timeStatsContainer')).toBeVisible()
             const visitorMetrics = await page.evaluate(() => {
                 const ts = document.getElementById('timeStatsContainer')
+                const leakedHltbTags = [...document.querySelectorAll('.mini-tag')].filter((t) =>
+                    /hltb:/i.test(t.textContent || '')
+                ).length
+                const hollowCard = [...document.querySelectorAll('.game-card')].find((c) =>
+                    (c.textContent || '').includes('Hollow Knight')
+                )
+                const hollowRibbon = hollowCard?.querySelector('.hltb-info-overlay')?.textContent || ''
                 return {
                     docScrollWidth: document.documentElement.scrollWidth,
                     innerWidth: window.innerWidth,
                     tsScrollWidth: ts.scrollWidth,
                     tsClientWidth: ts.clientWidth,
                     text: ts.textContent || '',
+                    leakedHltbTags,
+                    hollowRibbon,
                 }
             })
             expect(visitorMetrics.docScrollWidth).toBeLessThanOrEqual(visitorMetrics.innerWidth)
             expect(visitorMetrics.tsScrollWidth).toBeLessThanOrEqual(visitorMetrics.tsClientWidth + 1)
+            expect(visitorMetrics.leakedHltbTags).toBe(0)
+            expect(visitorMetrics.hollowRibbon).toContain('27h')
+            expect(visitorMetrics.hollowRibbon).toContain('41h')
+            expect(visitorMetrics.hollowRibbon).toContain('64h')
             expect(visitorMetrics.text).toContain('História Principal')
             expect(visitorMetrics.text).toContain('Completista (100%)')
             expect(visitorMetrics.text).toContain('Horas Jogadas')
