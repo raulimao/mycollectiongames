@@ -437,7 +437,7 @@ const GameService = {
 
 
 // --- EXPORTS ---
-export { GameService, SocialService, PriceService, CacheService }
+export { GameService, SocialService, PriceService, CacheService, FeedbackService }
 
 // --- API SOCIAL ---
 
@@ -614,4 +614,16 @@ const SocialService = {
         if (error) throw error
         return orphanIds.length
     }
+}
+
+// --- API FEEDBACK COMUNITÁRIO (RLS WRITE-ONLY: apenas INSERT sem .select()) ---
+const FeedbackService = {
+    async submitFeedback(payload) {
+        const { error } = await supabase.from('community_feedback').insert(payload)
+        if (error) {
+            console.error('Erro ao enviar feedback comunitário:', error)
+            throw error
+        }
+        return true
+    },
 }
