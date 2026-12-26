@@ -3056,8 +3056,8 @@ const openMobileMoreSheet = () => {
         ? `
             <div class="mobile-sheet-section-label">Ferramentas & Social</div>
             <div class="mobile-sheet-grid">
-                <button type="button" class="mobile-sheet-item" data-sheet-action="gametv">
-                    <i class="fa-solid fa-tv" style="color:#f43f5e"></i><span>Game TV</span>
+                <button type="button" class="mobile-sheet-item${activeTab === 'feed' ? ' is-active' : ''}" data-sheet-tab="feed">
+                    <i class="fa-solid fa-rss" style="color:#38bdf8"></i><span>Feed Social</span>
                 </button>
                 <button type="button" class="mobile-sheet-item" data-sheet-action="compare">
                     <i class="fa-solid fa-code-compare" style="color:#8b5cf6"></i><span>Comparar</span>
@@ -3091,6 +3091,9 @@ const openMobileMoreSheet = () => {
         : `
             <div class="mobile-sheet-section-label">Social & Conta</div>
             <div class="mobile-sheet-grid">
+                <button type="button" class="mobile-sheet-item${activeTab === 'feed' ? ' is-active' : ''}" data-sheet-tab="feed">
+                    <i class="fa-solid fa-rss" style="color:#38bdf8"></i><span>Feed Social</span>
+                </button>
                 <button type="button" class="mobile-sheet-item" data-sheet-action="followers">
                     <i class="fa-solid fa-users" style="color:#a78bfa"></i><span>Seguidores</span>
                 </button>
@@ -3167,7 +3170,8 @@ const renderMobileBottomNav = (state) => {
     const isShared = state.isSharedMode
     const currentUser = state.user
     const activeTab = state.filter || 'collection'
-    const isMoreActive = ['backlog', 'store', 'sold'].includes(activeTab)
+    const isMoreActive = ['backlog', 'store', 'sold', 'feed'].includes(activeTab)
+    const isGameTvOpen = Boolean(document.getElementById('mobileGameTVModal'))
 
     nav.classList.remove('hidden')
 
@@ -3190,9 +3194,9 @@ const renderMobileBottomNav = (state) => {
             <span>Desejados</span>
         </button>
         ${addButtonHtml}
-        <button type="button" class="mobile-nav-btn${activeTab === 'feed' ? ' active' : ''}" data-mobile-tab="feed">
-            <i class="fa-solid fa-satellite-dish"></i>
-            <span>Feed</span>
+        <button type="button" class="mobile-nav-btn${isGameTvOpen ? ' active' : ''}" data-mobile-action="gametv" aria-label="Abrir Game TV">
+            <i class="fa-solid fa-tv"></i>
+            <span>Game TV</span>
         </button>
         <button type="button" class="mobile-nav-btn${isMoreActive ? ' active' : ''}" data-mobile-action="open-more">
             <i class="fa-solid fa-ellipsis"></i>
@@ -3212,6 +3216,11 @@ const renderMobileBottomNav = (state) => {
     nav.querySelector('[data-mobile-action="add-game"]')?.addEventListener('click', () => {
         closeMobileMoreSheet()
         document.getElementById('btnOpenAddModal')?.click()
+    })
+
+    nav.querySelector('[data-mobile-action="gametv"]')?.addEventListener('click', () => {
+        closeMobileMoreSheet()
+        window.gameTV?.toggle()
     })
 
     nav.querySelector('[data-mobile-action="open-more"]')?.addEventListener('click', () => {

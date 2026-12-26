@@ -1274,13 +1274,13 @@
     }
 
     .mobile-tv-action-chip {
-        min-height: 38px;
-        padding: 6px 12px;
+        min-height: 44px;
+        padding: 8px 12px;
         border-radius: 10px;
         border: 1px solid rgba(255, 255, 255, 0.14);
         background: rgba(255, 255, 255, 0.06);
         color: #f3f4f6;
-        font-size: 0.75rem;
+        font-size: 0.76rem;
         font-weight: 700;
         font-family: var(--font-ui);
         display: inline-flex;
@@ -1289,6 +1289,150 @@
         white-space: nowrap;
         flex-shrink: 0;
         cursor: pointer;
+    }
+
+    .mobile-tv-action-chip.is-fullscreen {
+        background: rgba(139, 92, 246, 0.2);
+        border-color: rgba(167, 139, 250, 0.55);
+        color: #ddd6fe;
+    }
+
+    .mobile-tv-stage-fs-btn {
+        position: absolute;
+        right: 10px;
+        bottom: 10px;
+        z-index: 6;
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+        border-radius: 12px;
+        border: 1px solid rgba(255, 255, 255, 0.24);
+        background: rgba(10, 10, 16, 0.72);
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
+        color: #fff;
+        font-size: 1rem;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+    }
+
+    .mobile-tv-max-topbar,
+    .mobile-tv-max-controls {
+        display: none;
+    }
+
+    /* Camada 1 — Modo Tela Cheia CSS Universal (Android + iOS Safari + Retrato/Paisagem) */
+    .mobile-tv-overlay.is-player-maximized .mobile-tv-header,
+    .mobile-tv-overlay.is-player-maximized .mobile-tv-scroll,
+    .mobile-tv-overlay.is-player-maximized .mobile-tv-controls,
+    .mobile-tv-overlay.is-player-maximized .mobile-tv-stage-fs-btn {
+        display: none;
+    }
+
+    .mobile-tv-overlay.is-player-maximized .mobile-tv-stage {
+        position: fixed;
+        inset: 0;
+        width: 100vw;
+        height: 100dvh;
+        z-index: 2200;
+        background: #000;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+    }
+
+    .mobile-tv-overlay.is-player-maximized .mobile-tv-max-topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: max(10px, env(safe-area-inset-top, 10px)) max(12px, env(safe-area-inset-right, 12px)) 10px max(12px, env(safe-area-inset-left, 12px));
+        background: linear-gradient(180deg, rgba(0, 0, 0, 0.88) 0%, rgba(0, 0, 0, 0.4) 100%);
+        z-index: 2210;
+        flex-shrink: 0;
+    }
+
+    .mobile-tv-max-title {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        flex: 1;
+    }
+
+    .mobile-tv-max-game {
+        font-size: 0.82rem;
+        font-weight: 700;
+        color: #f8fafc;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .mobile-tv-max-exit-btn {
+        min-width: 44px;
+        min-height: 44px;
+        padding: 0 14px;
+        border-radius: 12px;
+        border: 1px solid rgba(244, 63, 94, 0.65);
+        background: rgba(244, 63, 94, 0.22);
+        color: #fff;
+        font-size: 0.78rem;
+        font-weight: 700;
+        font-family: var(--font-ui);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        cursor: pointer;
+        flex-shrink: 0;
+    }
+
+    .mobile-tv-overlay.is-player-maximized .mobile-tv-video-frame {
+        flex: 1;
+        width: 100%;
+        height: 100%;
+        aspect-ratio: auto;
+        min-height: 0;
+    }
+
+    .mobile-tv-overlay.is-player-maximized .mobile-tv-max-controls {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 6px;
+        padding: 10px max(10px, env(safe-area-inset-right, 10px)) max(12px, env(safe-area-inset-bottom, 12px)) max(10px, env(safe-area-inset-left, 10px));
+        background: rgba(10, 10, 16, 0.92);
+        border-top: 1px solid rgba(255, 255, 255, 0.1);
+        z-index: 2210;
+        flex-shrink: 0;
+    }
+
+    .mobile-tv-max-ctrl-btn {
+        min-height: 46px;
+        min-width: 44px;
+        padding: 6px 4px;
+        border-radius: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: rgba(255, 255, 255, 0.08);
+        color: #f1f5f9;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 3px;
+        font-size: 0.66rem;
+        font-weight: 600;
+        font-family: var(--font-ui);
+        cursor: pointer;
+    }
+
+    .mobile-tv-max-ctrl-btn.is-primary {
+        background: #f43f5e;
+        border-color: #f43f5e;
+        color: #fff;
     }
 
     .mobile-tv-action-chip.is-primary {
@@ -1342,7 +1486,12 @@
         font-size: 0.7rem;
         color: #cbd5e1;
         font-family: var(--font-num);
-        animation: mobileTvTicker 36s linear infinite;
+        animation: mobileTvTicker 55s linear infinite;
+    }
+
+    .mobile-tv-ticker:hover .tv-ticker-track,
+    .mobile-tv-ticker:active .tv-ticker-track {
+        animation-play-state: paused;
     }
 
     @keyframes mobileTvTicker {
@@ -1757,6 +1906,138 @@
         right: 12px;
         bottom: calc(74px + env(safe-area-inset-bottom, 0px));
     }
+}
+
+/* Proteção de Tela Cheia para smartphones rotacionados em paisagem (>767px) — afeta exclusivamente #mobileGameTVModal */
+.mobile-tv-overlay .mobile-tv-video-frame iframe {
+    width: 100%;
+    height: 100%;
+    border: 0;
+}
+
+.mobile-tv-overlay.is-player-maximized {
+    position: fixed;
+    inset: 0;
+    z-index: 2200;
+    background: #000;
+    width: 100vw;
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.mobile-tv-overlay.is-player-maximized .mobile-tv-header,
+.mobile-tv-overlay.is-player-maximized .mobile-tv-scroll,
+.mobile-tv-overlay.is-player-maximized .mobile-tv-controls,
+.mobile-tv-overlay.is-player-maximized .mobile-tv-stage-fs-btn {
+    display: none;
+}
+
+.mobile-tv-overlay.is-player-maximized .mobile-tv-stage {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100dvh;
+    z-index: 2200;
+    background: #000;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+}
+
+.mobile-tv-overlay.is-player-maximized .mobile-tv-max-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: max(10px, env(safe-area-inset-top, 10px)) max(12px, env(safe-area-inset-right, 12px)) 10px max(12px, env(safe-area-inset-left, 12px));
+    background: linear-gradient(180deg, rgba(0, 0, 0, 0.88) 0%, rgba(0, 0, 0, 0.4) 100%);
+    z-index: 2210;
+    flex-shrink: 0;
+}
+
+.mobile-tv-overlay.is-player-maximized .mobile-tv-max-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1;
+}
+
+.mobile-tv-overlay.is-player-maximized .mobile-tv-max-game {
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: #f8fafc;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.mobile-tv-overlay.is-player-maximized .mobile-tv-max-exit-btn {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 14px;
+    border-radius: 12px;
+    border: 1px solid rgba(244, 63, 94, 0.65);
+    background: rgba(244, 63, 94, 0.22);
+    color: #fff;
+    font-size: 0.78rem;
+    font-weight: 700;
+    font-family: var(--font-ui);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.mobile-tv-overlay.is-player-maximized .mobile-tv-video-frame {
+    position: relative;
+    flex: 1;
+    width: 100%;
+    height: 100%;
+    aspect-ratio: auto;
+    min-height: 0;
+    background: #000;
+    overflow: hidden;
+}
+
+.mobile-tv-overlay.is-player-maximized .mobile-tv-max-controls {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 6px;
+    padding: 8px max(10px, env(safe-area-inset-right, 10px)) max(10px, env(safe-area-inset-bottom, 10px)) max(10px, env(safe-area-inset-left, 10px));
+    background: rgba(10, 10, 16, 0.92);
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+    z-index: 2210;
+    flex-shrink: 0;
+}
+
+.mobile-tv-overlay.is-player-maximized .mobile-tv-max-ctrl-btn {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 6px 4px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.08);
+    color: #f1f5f9;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    font-size: 0.66rem;
+    font-weight: 600;
+    font-family: var(--font-ui);
+    cursor: pointer;
+}
+
+.mobile-tv-overlay.is-player-maximized .mobile-tv-max-ctrl-btn.is-primary {
+    background: #f43f5e;
+    border-color: #f43f5e;
+    color: #fff;
 }
 
 @media (prefers-reduced-motion: reduce) {

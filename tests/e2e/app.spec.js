@@ -560,8 +560,24 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             expect(recModalMetrics.allNavHidden).toBe(true)
             await page.click('#btnRecRadarClose')
 
-            // 8f. Bottom Nav -> Feed: oculta .recommendations-section e .controls-panel com zero overflow
-            await page.click('#mobileBottomNav [data-mobile-tab="feed"]')
+            // 8f. Navegação Mobile: Bottom Nav exibe 'Game TV' (sem 'Feed') e Sheet 'Mais' exibe 'Feed Social' (sem 'Game TV')
+            const bottomNavState = await page.evaluate(() => ({
+                hasGameTv: Boolean(document.querySelector('#mobileBottomNav [data-mobile-action="gametv"]')),
+                hasFeed: Boolean(document.querySelector('#mobileBottomNav [data-mobile-tab="feed"]')),
+            }))
+            expect(bottomNavState.hasGameTv).toBe(true)
+            expect(bottomNavState.hasFeed).toBe(false)
+
+            await page.click('#mobileBottomNav [data-mobile-action="open-more"]')
+            await expect(page.locator('#mobileMoreSheet')).not.toHaveClass(/hidden/)
+            const moreSheetState = await page.evaluate(() => ({
+                hasFeed: Boolean(document.querySelector('#mobileMoreSheet [data-sheet-tab="feed"]')),
+                hasGameTv: Boolean(document.querySelector('#mobileMoreSheet [data-sheet-action="gametv"]')),
+            }))
+            expect(moreSheetState.hasFeed).toBe(true)
+            expect(moreSheetState.hasGameTv).toBe(false)
+
+            await page.click('#mobileMoreSheet [data-sheet-tab="feed"]')
             await expect(page.locator('.feed-card', { hasText: 'Hollow Knight' })).toBeVisible()
             await expect(page.locator('#recommendationsSection')).toBeHidden()
             await expect(page.locator('.controls-panel')).toBeHidden()
@@ -570,20 +586,29 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             )
             expect(feedOverflow).toBe(true)
 
-            // 8g. Bottom Nav -> Sheet 'Mais' -> Game TV fullscreen mobile (paridade PC + Guia 'Canais' + troca de canal)
-            await page.click('#mobileBottomNav [data-mobile-action="open-more"]')
-            await expect(page.locator('#mobileMoreSheet')).not.toHaveClass(/hidden/)
-            await page.click('#mobileMoreSheet [data-sheet-action="gametv"]')
+            // 8g. Game TV aberta direto da Bottom Nav (1 toque): rebranding autoral, ticker legível (>=30s), Tela Cheia e Guia 'Canais'
+            await page.click('#mobileBottomNav [data-mobile-action="gametv"]')
             await expect(page.locator('#mobileGameTVModal')).toBeVisible()
             await expect(page.locator('#tvMobileGuideBtn')).toBeVisible({ timeout: 10000 })
 
             const tvMobileMetrics = await page.evaluate(() => {
                 const modal = document.getElementById('mobileGameTVModal')
                 const closeBtn = document.getElementById('btnCloseMobileGameTV')
+                const fsBtn = document.getElementById('btnToggleTvFullscreen')
+                const stageFsBtn = document.getElementById('btnStageFullscreenTV')
+                const tickerTrack = document.querySelector('#tvTickerBar .tv-ticker-track')
                 const headerTitle = document.getElementById('mobileTvHeaderTitle')?.textContent || ''
                 const mr = modal.getBoundingClientRect()
                 const cr = closeBtn.getBoundingClientRect()
+                const fsr = fsBtn ? fsBtn.getBoundingClientRect() : { width: 0, height: 0 }
+                const sfsr = stageFsBtn ? stageFsBtn.getBoundingClientRect() : { width: 0, height: 0 }
                 const topAtClose = document.elementFromPoint(cr.left + cr.width / 2, cr.top + cr.height / 2)
+                const animDurationStr = tickerTrack ? getComputedStyle(tickerTrack).animationDuration : '0s'
+                const tickerDurationSec = parseFloat(animDurationStr) || 0
+                const allTvText = (modal.textContent || '').toLowerCase()
+                const forbiddenFound = ['twitch', 'ign', 'mtv', 'playtv', 'telecine'].filter((b) =>
+                    new RegExp(`\\b${b}\\b`, 'i').test(allTvText)
+                )
                 return {
                     w: Math.round(mr.width),
                     h: Math.round(mr.height),
@@ -597,8 +622,13 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
                     hasFicha: Boolean(document.getElementById('btnOpenGameDetailTV')),
                     hasMoreVideos: Boolean(document.getElementById('btnMoreGameVideosTV')),
                     hasTicker: Boolean(document.getElementById('tvTickerBar')),
+                    tickerDurationSec,
                     hasProgress: Boolean(document.getElementById('tvProgressBarContainer')),
                     inlineEpgCount: document.querySelectorAll('#tvInlineEPGList .epg-channel-row').length,
+                    fsChipH: Math.round(fsr.height),
+                    stageFsW: Math.round(sfsr.width),
+                    stageFsH: Math.round(sfsr.height),
+                    forbiddenFound,
                 }
             })
             expect(tvMobileMetrics.w).toBeLessThanOrEqual(tvMobileMetrics.vw)
@@ -610,8 +640,44 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             expect(tvMobileMetrics.hasFicha).toBe(true)
             expect(tvMobileMetrics.hasMoreVideos).toBe(true)
             expect(tvMobileMetrics.hasTicker).toBe(true)
+            expect(tvMobileMetrics.tickerDurationSec).toBeGreaterThanOrEqual(30)
             expect(tvMobileMetrics.hasProgress).toBe(true)
             expect(tvMobileMetrics.inlineEpgCount).toBe(6)
+            expect(tvMobileMetrics.fsChipH).toBeGreaterThanOrEqual(44)
+            expect(tvMobileMetrics.stageFsW).toBeGreaterThanOrEqual(44)
+            expect(tvMobileMetrics.stageFsH).toBeGreaterThanOrEqual(44)
+            expect(tvMobileMetrics.forbiddenFound).toEqual([])
+
+            // Valida modo Tela Cheia (.is-player-maximized) + botão Sair clicável + restauração limpa
+            await page.click('#btnToggleTvFullscreen')
+            await expect(page.locator('#mobileGameTVModal')).toHaveClass(/is-player-maximized/)
+            const maxMetrics = await page.evaluate(() => {
+                const stage = document.getElementById('mobileTvStage')
+                const exitBtn = document.getElementById('btnExitTvFullscreen')
+                const sr = stage.getBoundingClientRect()
+                const er = exitBtn.getBoundingClientRect()
+                const topAtExit = document.elementFromPoint(er.left + er.width / 2, er.top + er.height / 2)
+                return {
+                    stageW: Math.round(sr.width),
+                    stageH: Math.round(sr.height),
+                    vw: window.innerWidth,
+                    vh: window.innerHeight,
+                    exitW: Math.round(er.width),
+                    exitH: Math.round(er.height),
+                    exitInViewport: er.left >= 0 && er.right <= window.innerWidth + 1 && er.top >= 0,
+                    exitClickable: Boolean(topAtExit && (topAtExit === exitBtn || exitBtn.contains(topAtExit))),
+                }
+            })
+            expect(maxMetrics.stageW).toBeGreaterThanOrEqual(maxMetrics.vw - 1)
+            expect(maxMetrics.stageH).toBeGreaterThanOrEqual(maxMetrics.vh - 1)
+            expect(maxMetrics.exitW).toBeGreaterThanOrEqual(44)
+            expect(maxMetrics.exitH).toBeGreaterThanOrEqual(44)
+            expect(maxMetrics.exitInViewport).toBe(true)
+            expect(maxMetrics.exitClickable).toBe(true)
+
+            await page.click('#btnExitTvFullscreen')
+            await expect(page.locator('#mobileGameTVModal')).not.toHaveClass(/is-player-maximized/)
+            await expect(page.locator('#tvMobileGuideBtn')).toBeVisible()
 
             // Valida controles de Play/Pause e Som
             await page.click('#tvPlayPauseBtn')
@@ -643,7 +709,7 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             await page.click('#tvGameVideosMenu .mobile-tv-sheet-close')
             await expect(page.locator('#tvGameVideosMenu')).not.toHaveClass(/is-open/)
 
-            // Valida abertura do Guia 'Canais' (100% dentro do viewport, estilizado, clicável e troca real de canal)
+            // Valida abertura do Guia 'Canais' (100% dentro do viewport, estilizado, zero marcas terceiras e troca real de canal)
             await page.click('#tvMobileGuideBtn')
             await expect(page.locator('#tvGuideMenu')).toHaveClass(/is-open/)
             const guideMetrics = await page.evaluate(() => {
@@ -659,6 +725,10 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
                     rawGrayBgs.includes(getComputedStyle(b).backgroundColor)
                 ).length
                 const minBtnH = Math.min(...[...channels, ...scopes].map((b) => Math.round(b.getBoundingClientRect().height)))
+                const guideText = (g.textContent || '').toLowerCase()
+                const forbiddenInGuide = ['twitch', 'ign', 'mtv', 'playtv', 'telecine'].filter((b) =>
+                    new RegExp(`\\b${b}\\b`, 'i').test(guideText)
+                )
                 return {
                     x: Math.round(gr.x),
                     right: Math.round(gr.right),
@@ -670,6 +740,7 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
                     unstyledBtns,
                     minBtnH,
                     ostClickable: Boolean(topAtOst && (topAtOst === ostBtn || ostBtn.contains(topAtOst))),
+                    forbiddenInGuide,
                 }
             })
             expect(guideMetrics.x).toBeGreaterThanOrEqual(0)
@@ -680,10 +751,11 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             expect(guideMetrics.unstyledBtns).toBe(0)
             expect(guideMetrics.minBtnH).toBeGreaterThanOrEqual(36)
             expect(guideMetrics.ostClickable).toBe(true)
+            expect(guideMetrics.forbiddenInGuide).toEqual([])
 
-            // Troca de canal para CH 106 (OST) e confirma fechamento do guia + atualização do player ao vivo
+            // Troca de canal para CH 106 (VAULT OST) e confirma fechamento do guia + atualização do player ao vivo
             await page.click('#tvGuideMenu #tvEPGChannelList .epg-channel-row[data-tv-channel="OST"]')
-            await expect(page.locator('.mobile-tv-pill.is-live')).toContainText('CH 106', { timeout: 10000 })
+            await expect(page.locator('.mobile-tv-pill.is-live').last()).toContainText('CH 106 • VAULT OST', { timeout: 10000 })
             await expect(page.locator('#mobileTvHeaderTitle')).toContainText('CH 106')
             await expect(page.locator('#tvGuideMenu')).not.toHaveClass(/is-open/)
 

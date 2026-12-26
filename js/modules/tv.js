@@ -3,6 +3,7 @@ import { Config } from '../config.js'
 import { GameService, CacheService } from '../services/api.js'
 import { postProxyJson } from '../services/proxy.js'
 import { escapeHtml, sanitizeUrl } from '../utils/sanitize.js'
+import { TV_CHANNELS, computeTickerDurationSeconds } from '../utils/tvHelpers.js'
 import { openGameDetails, showToast } from './ui.js'
 
 let tvBox = null
@@ -13,6 +14,8 @@ let currentZapSessionId = 0
 let sharedAudioCtx = null
 let isTVMuted = false
 let isTVPaused = false
+let isPlayerMaximized = false
+let enteredNativeFullscreen = false
 let wasAutoPausedByMinimize = false
 let isTickerVisible = true
 let prefetchedItem = null
@@ -28,14 +31,7 @@ const sameGameQueryOffset = {}
 const MAX_HISTORY_ITEMS = 30
 const MAX_RECENT_GAMES_MEMORY = 8
 
-const CHANNEL_META = {
-    MIX: { num: 'CH 101', label: 'VAULT MIX', icon: 'fa-shuffle', desc: 'Programação Variada 24h' },
-    TRAILER: { num: 'CH 102', label: 'TELECINE TRAILERS', icon: 'fa-film', desc: 'Estreias & Trailers Oficiais' },
-    GAMEPLAY: { num: 'CH 103', label: 'TWITCH ACTION', icon: 'fa-gamepad', desc: 'Gameplay Puro Sem Comentários' },
-    ANÁLISE: { num: 'CH 104', label: 'IGN REVIEW', icon: 'fa-brain', desc: 'Análises & Vereditos em PT-BR' },
-    ARTWORK: { num: 'CH 105', label: 'MUSEU HD', icon: 'fa-palette', desc: 'Galeria Ken Burns & Lo-Fi Beats' },
-    OST: { num: 'CH 106', label: 'MTV // PLAYTV OST', icon: 'fa-music', desc: 'Trilhas Sonoras & Temas Clássicos' },
-}
+const CHANNEL_META = TV_CHANNELS
 
 const SCOPE_META = {
     ALL: 'COFRE COMPLETO',
@@ -95,8 +91,8 @@ const cleanupTVTimers = (box = tvBox) => {
         'overlayShowTimeout',
         'overlayHideTimeout',
         'osdHideTimeout',
-        'mtvHideTimeout',
-        'mtvReappearTimeout',
+        'ostHideTimeout',
+        'ostReappearTimeout',
         'prefetchTimeout',
     ]
     const intervals = ['artworkInterval', 'staticInterval', 'progressInterval']
@@ -443,7 +439,7 @@ const resolveMediaForGameAndFormat = async (game, format, options = {}) => {
 
         const picked = selectFreshVideoCandidate(videoIds, format, sameGameMode)
         if (picked && picked.videoId) {
-            const embedUrl = `https://www.youtube.com/embed/${picked.videoId}?autoplay=1&controls=0&fs=0&modestbranding=1&enablejsapi=1&disablekb=1&rel=0&iv_load_policy=3`
+            const embedUrl = `https://www.youtube.com/embed/${picked.videoId}?autoplay=1&controls=0&fs=1&modestbranding=1&enablejsapi=1&disablekb=1&rel=0&iv_load_policy=3`
             return {
                 game,
                 format,
@@ -600,12 +596,101 @@ const flashActionFeedback = (iconClass) => {
     }, 450)
 }
 
+const syncBottomNavGameTVState = (isOpen) => {
+    const btn = document.querySelector('#mobileBottomNav [data-mobile-action="gametv"]')
+    if (btn) btn.classList.toggle('active', Boolean(isOpen))
+}
+
+const applyIframeFullscreenAttrs = () => {
+    if (!tvBox || !tvBox.body) return
+    const iframes = tvBox.body.querySelectorAll('iframe')
+    iframes.forEach((iframe) => {
+        iframe.setAttribute('allow', 'autoplay; fullscreen; encrypted-media; picture-in-picture')
+        iframe.setAttribute('allowfullscreen', '')
+    })
+}
+
+const syncFullscreenUI = () => {
+    const mobileModal = document.getElementById('mobileGameTVModal')
+    if (mobileModal) {
+        mobileModal.classList.toggle('is-player-maximized', isPlayerMaximized)
+    }
+    const desktopContainer = tvBox?.body?.querySelector('.tv-container')
+    if (desktopContainer) {
+        desktopContainer.classList.toggle('is-player-maximized', isPlayerMaximized)
+    }
+
+    const chipBtn = tvBox?.body?.querySelector('#btnToggleTvFullscreen')
+    if (chipBtn) {
+        chipBtn.innerHTML = isPlayerMaximized
+            ? '<i class="fa-solid fa-compress"></i> <span>Sair</span>'
+            : '<i class="fa-solid fa-expand"></i> <span>Tela Cheia</span>'
+        chipBtn.setAttribute('aria-pressed', isPlayerMaximized ? 'true' : 'false')
+    }
+
+    const stageBtn = tvBox?.body?.querySelector('#btnStageFullscreenTV')
+    if (stageBtn) {
+        stageBtn.innerHTML = isPlayerMaximized
+            ? '<i class="fa-solid fa-compress"></i>'
+            : '<i class="fa-solid fa-expand"></i>'
+        stageBtn.setAttribute('aria-label', isPlayerMaximized ? 'Sair da tela cheia' : 'Tela cheia')
+    }
+
+    const desktopBtn = tvBox?.body?.querySelector('#btnDesktopFullscreenTV')
+    if (desktopBtn) {
+        desktopBtn.innerHTML = isPlayerMaximized
+            ? '<i class="fa-solid fa-compress"></i>'
+            : '<i class="fa-solid fa-expand"></i>'
+        desktopBtn.title = isPlayerMaximized ? 'Sair da Tela Cheia (Esc)' : 'Tela Cheia (F)'
+    }
+}
+
+const exitNativeFullscreenSafe = () => {
+    try {
+        if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+            Promise.resolve(document.exitFullscreen()).catch(() => {})
+        } else if (document.webkitFullscreenElement && typeof document.webkitExitFullscreen === 'function') {
+            document.webkitExitFullscreen()
+        }
+    } catch {
+        // Ignora caso o navegador bloqueie exitFullscreen
+    }
+    try {
+        if (window.screen?.orientation && typeof window.screen.orientation.unlock === 'function') {
+            window.screen.orientation.unlock()
+        }
+    } catch {
+        // Ignora caso orientation.unlock não seja suportado
+    }
+    enteredNativeFullscreen = false
+}
+
+const handleNativeFullscreenChange = () => {
+    const nativeEl = document.fullscreenElement || document.webkitFullscreenElement
+    if (nativeEl) {
+        enteredNativeFullscreen = true
+        return
+    }
+    if (enteredNativeFullscreen && isPlayerMaximized) {
+        enteredNativeFullscreen = false
+        isPlayerMaximized = false
+        syncFullscreenUI()
+        try {
+            window.screen?.orientation?.unlock?.()
+        } catch {
+            // Ignora
+        }
+    }
+}
+
+document.addEventListener('fullscreenchange', handleNativeFullscreenChange)
+document.addEventListener('webkitfullscreenchange', handleNativeFullscreenChange)
+
 const applyMuteStateToActivePlayer = () => {
     if (!tvBox || !tvBox.body) return
-    const muteIcon = tvBox.body.querySelector('#tvMuteIcon')
-    if (muteIcon) {
-        muteIcon.className = isTVMuted ? 'fa-solid fa-volume-xmark' : 'fa-solid fa-volume-high'
-    }
+    tvBox.body.querySelectorAll('#tvMuteIcon, .tv-mute-icon').forEach((icon) => {
+        icon.className = isTVMuted ? 'fa-solid fa-volume-xmark tv-mute-icon' : 'fa-solid fa-volume-high tv-mute-icon'
+    })
     const muteLabel = tvBox.body.querySelector('#tvMuteLabel')
     if (muteLabel) {
         muteLabel.textContent = isTVMuted ? 'Mudo' : 'Som'
@@ -629,10 +714,9 @@ const applyMuteStateToActivePlayer = () => {
 const setPausedState = (shouldPause) => {
     if (!tvBox || !tvBox.body) return
     isTVPaused = Boolean(shouldPause)
-    const playIcon = tvBox.body.querySelector('#tvPlayPauseIcon')
-    if (playIcon) {
-        playIcon.className = isTVPaused ? 'fa-solid fa-play' : 'fa-solid fa-pause'
-    }
+    tvBox.body.querySelectorAll('#tvPlayPauseIcon, .tv-playpause-icon').forEach((icon) => {
+        icon.className = isTVPaused ? 'fa-solid fa-play tv-playpause-icon' : 'fa-solid fa-pause tv-playpause-icon'
+    })
     const playLabel = tvBox.body.querySelector('#tvPlayPauseLabel')
     if (playLabel) {
         playLabel.textContent = isTVPaused ? 'Play' : 'Pausar'
@@ -1037,15 +1121,15 @@ const renderTVResult = (result) => {
             ? `<button id="btnQuickPlayTV" title="Mudar status para Jogando" style="pointer-events:auto; background:rgba(16,185,129,0.2); color:#10b981; border:1px solid rgba(16,185,129,0.45); padding:6px 10px; border-radius:6px; font-weight:bold; font-size:0.72rem; cursor:pointer; display:flex; align-items:center; gap:5px; transition:all 0.2s;" onmouseover="this.style.background='#10b981'; this.style.color='#000';" onmouseout="this.style.background='rgba(16,185,129,0.2)'; this.style.color='#10b981';"><i class="fa-solid fa-play"></i> Jogar Agora</button>`
             : ''
 
-        // Tarja MTV / PlayTV Lower Third para o canal OST ou músicas
+        // Tarja Vault OST Lower Third para o canal OST ou músicas
         const safeCover = escapeHtml(sanitizeUrl(result.game.image_url)).replace(/'/g, '%27')
-        const mtvLowerThirdHtml =
+        const ostLowerThirdHtml =
             result.format === 'OST' || result.type === 'artwork'
                 ? `
-            <div id="tvMtvLowerThird" style="position:absolute; bottom:115px; left:-420px; z-index:9997; pointer-events:none; display:flex; align-items:center; gap:12px; background:linear-gradient(90deg, rgba(10,10,16,0.92) 0%, rgba(20,20,30,0.85) 85%, transparent 100%); border-left:4px solid #d946ef; padding:10px 24px 10px 12px; border-radius:0 10px 10px 0; box-shadow:0 8px 25px rgba(0,0,0,0.6); transition:left 0.7s cubic-bezier(0.16, 1, 0.3, 1); max-width:80%;">
+            <div id="tvOstLowerThird" style="position:absolute; bottom:115px; left:-420px; z-index:9997; pointer-events:none; display:flex; align-items:center; gap:12px; background:linear-gradient(90deg, rgba(10,10,16,0.92) 0%, rgba(20,20,30,0.85) 85%, transparent 100%); border-left:4px solid #d946ef; padding:10px 24px 10px 12px; border-radius:0 10px 10px 0; box-shadow:0 8px 25px rgba(0,0,0,0.6); transition:left 0.7s cubic-bezier(0.16, 1, 0.3, 1); max-width:80%;">
                 <div style="width:42px; height:42px; border-radius:6px; background:url('${safeCover}') center/cover #222; flex-shrink:0; border:1px solid rgba(255,255,255,0.15);"></div>
                 <div style="display:flex; flex-direction:column; gap:2px; overflow:hidden;">
-                    <div style="font-size:0.62rem; font-weight:900; color:#d946ef; letter-spacing:1.5px; text-transform:uppercase; font-family:var(--font-num, monospace);"><i class="fa-solid fa-compact-disc fa-spin"></i> MTV VAULT // SOUNDTRACK</div>
+                    <div style="font-size:0.62rem; font-weight:900; color:#d946ef; letter-spacing:1.5px; text-transform:uppercase; font-family:var(--font-num, monospace);"><i class="fa-solid fa-compact-disc fa-spin"></i> VAULT OST // SOUNDTRACK</div>
                     <div style="font-size:0.9rem; font-weight:800; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${safeTitle}</div>
                     <div style="font-size:0.68rem; color:#9ca3af; text-transform:uppercase;">Original Game Audio • ${safePlatform}</div>
                 </div>
@@ -1054,6 +1138,7 @@ const renderTVResult = (result) => {
                 : ''
 
         const tickerMessages = buildLiveTickerMessages()
+        const tickerDurationSec = computeTickerDurationSeconds(tickerMessages)
         const tickerString = tickerMessages.map((m) => `<span style="margin-right:55px;">${escapeHtml(m)}</span>`).join('')
 
         const smartOverlayHtml = `
@@ -1108,7 +1193,10 @@ const renderTVResult = (result) => {
                             <i class="fa-solid fa-photo-film"></i>
                         </button>
                         <button onclick="if(window.gameTV) window.gameTV.toggleMute()" title="Mudo / Som (M)" class="tv-ctrl-circle">
-                            <i id="tvMuteIcon" class="${muteIconClass}"></i>
+                            <i id="tvMuteIcon" class="${muteIconClass} tv-mute-icon"></i>
+                        </button>
+                        <button id="btnDesktopFullscreenTV" onclick="if(window.gameTV) window.gameTV.togglePlayerFullscreen()" title="Tela Cheia (F)" class="tv-ctrl-circle">
+                            <i class="fa-solid ${isPlayerMaximized ? 'fa-compress' : 'fa-expand'}"></i>
                         </button>
                     </div>
 
@@ -1121,11 +1209,11 @@ const renderTVResult = (result) => {
                     </div>
                 </div>
 
-                <!-- Bloomberg / ESPN Gamer Ticker -->
+                <!-- Vault News Gamer Ticker -->
                 <div id="tvTickerBar" style="display:${isTickerVisible ? 'flex' : 'none'}; align-items:center; background:rgba(0,0,0,0.65); border-top:1px solid rgba(255,255,255,0.08); margin:2px -20px -8px -20px; padding:4px 12px; overflow:hidden; pointer-events:auto;">
                     <span style="background:#f43f5e; color:white; font-family:var(--font-num, monospace); font-size:0.58rem; font-weight:900; padding:2px 6px; border-radius:3px; margin-right:10px; flex-shrink:0; letter-spacing:1px;">VAULT NEWS</span>
                     <div style="overflow:hidden; flex:1; white-space:nowrap;">
-                        <div class="tv-ticker-track" style="display:inline-block; font-size:0.66rem; color:#d1d5db; font-weight:600; font-family:var(--font-num, monospace); letter-spacing:0.5px;">
+                        <div class="tv-ticker-track" style="display:inline-block; font-size:0.66rem; color:#d1d5db; font-weight:600; font-family:var(--font-num, monospace); letter-spacing:0.5px; animation-duration:${tickerDurationSec}s;">
                             ${tickerString}${tickerString}
                         </div>
                     </div>
@@ -1143,15 +1231,45 @@ const renderTVResult = (result) => {
                 : ''
             tvBox.body.innerHTML = `
                 <div class="mobile-tv-shell">
-                    <div class="mobile-tv-stage">
+                    <div class="mobile-tv-stage" id="mobileTvStage">
+                        <div class="mobile-tv-max-topbar" aria-label="Cabeçalho tela cheia">
+                            <div class="mobile-tv-max-title">
+                                <span class="mobile-tv-pill is-live">${channelInfo.num} • ${channelInfo.label}</span>
+                                <span class="mobile-tv-max-game">${safeTitle}</span>
+                            </div>
+                            <button type="button" id="btnExitTvFullscreen" class="mobile-tv-max-exit-btn" onclick="if(window.gameTV) window.gameTV.togglePlayerFullscreen(false)" aria-label="Sair da tela cheia">
+                                <i class="fa-solid fa-compress"></i>
+                                <span>Sair</span>
+                            </button>
+                        </div>
                         <div class="mobile-tv-video-frame">
                             ${mediaHtml}
                             <div id="tvClickShield" class="mobile-tv-shield"></div>
                             <div id="tvActionFeedback" class="mobile-tv-action-feedback"></div>
+                            <button type="button" id="btnStageFullscreenTV" class="mobile-tv-stage-fs-btn" onclick="if(window.gameTV) window.gameTV.togglePlayerFullscreen()" aria-label="Tela cheia">
+                                <i class="fa-solid ${isPlayerMaximized ? 'fa-compress' : 'fa-expand'}"></i>
+                            </button>
                         </div>
                         <div id="tvProgressBarContainer" class="mobile-tv-progress" onclick="if(window.gameTV) window.gameTV.seekProgress(event)" role="slider" aria-label="Progresso do vídeo">
                             <div id="tvProgressBarFill" class="mobile-tv-progress-fill"></div>
                             <span id="tvProgressTime" class="mobile-tv-progress-time">00:00 / 00:00</span>
+                        </div>
+                        <div class="mobile-tv-max-controls" role="toolbar" aria-label="Controles rápidos em tela cheia">
+                            <button type="button" class="mobile-tv-max-ctrl-btn" onclick="window.gameTV.prev()" aria-label="Vídeo anterior">
+                                <i class="fa-solid fa-backward-step"></i><span>Anterior</span>
+                            </button>
+                            <button type="button" class="mobile-tv-max-ctrl-btn is-primary" onclick="window.gameTV.togglePlayPause()" aria-label="Reproduzir ou Pausar">
+                                <i class="fa-solid ${isTVPaused ? 'fa-play' : 'fa-pause'} tv-playpause-icon"></i><span>${isTVPaused ? 'Play' : 'Pausar'}</span>
+                            </button>
+                            <button type="button" class="mobile-tv-max-ctrl-btn" onclick="window.gameTV.next()" aria-label="Próximo vídeo">
+                                <i class="fa-solid fa-forward-step"></i><span>Próximo</span>
+                            </button>
+                            <button type="button" class="mobile-tv-max-ctrl-btn" onclick="window.gameTV.toggleMute()" aria-label="Ativar ou silenciar som">
+                                <i class="${muteIconClass} tv-mute-icon"></i><span>Som</span>
+                            </button>
+                            <button type="button" class="mobile-tv-max-ctrl-btn" onclick="window.gameTV.togglePlayerFullscreen(false)" aria-label="Sair da tela cheia">
+                                <i class="fa-solid fa-compress"></i><span>Sair</span>
+                            </button>
                         </div>
                     </div>
 
@@ -1171,6 +1289,9 @@ const renderTVResult = (result) => {
                             </div>
 
                             <div class="mobile-tv-actions-row">
+                                <button type="button" id="btnToggleTvFullscreen" class="mobile-tv-action-chip is-fullscreen" onclick="if(window.gameTV) window.gameTV.togglePlayerFullscreen()" aria-pressed="${isPlayerMaximized ? 'true' : 'false'}">
+                                    <i class="fa-solid ${isPlayerMaximized ? 'fa-compress' : 'fa-expand'}"></i> <span>${isPlayerMaximized ? 'Sair' : 'Tela Cheia'}</span>
+                                </button>
                                 <button type="button" id="btnOpenGameDetailTV" class="mobile-tv-action-chip is-primary">
                                     <i class="fa-solid fa-up-right-from-square"></i> Ficha
                                 </button>
@@ -1190,7 +1311,7 @@ const renderTVResult = (result) => {
                         <div id="tvTickerBar" class="mobile-tv-ticker" style="display:${isTickerVisible ? 'flex' : 'none'};">
                             <span class="mobile-tv-ticker-badge">VAULT NEWS</span>
                             <div class="mobile-tv-ticker-viewport">
-                                <div class="tv-ticker-track">${tickerString}${tickerString}</div>
+                                <div class="tv-ticker-track" style="animation-duration:${tickerDurationSec}s;">${tickerString}${tickerString}</div>
                             </div>
                             <button type="button" class="mobile-tv-ticker-close" onclick="window.gameTV.toggleTicker()" aria-label="Ocultar ticker"><i class="fa-solid fa-xmark"></i></button>
                         </div>
@@ -1294,7 +1415,19 @@ const renderTVResult = (result) => {
                     100% { transform: translateX(-50%); }
                 }
                 .tv-ticker-track {
-                    animation: tvTickerScroll 38s linear infinite;
+                    animation: tvTickerScroll ${tickerDurationSec}s linear infinite;
+                }
+                #tvTickerBar:hover .tv-ticker-track,
+                #tvTickerBar:active .tv-ticker-track {
+                    animation-play-state: paused;
+                }
+                .tv-container.is-player-maximized {
+                    position: fixed !important;
+                    inset: 0 !important;
+                    width: 100vw !important;
+                    height: 100vh !important;
+                    z-index: 999999 !important;
+                    background: #000 !important;
                 }
                 /* IMPORTANTE: Sem pointer-events:auto nos filhos do Guia para jamais capturar cliques quando o Guia estiver invisível */
                 .epg-channel-row {
@@ -1340,7 +1473,7 @@ const renderTVResult = (result) => {
                     <div style="font-size:0.62rem; color:#cbd5e1; margin-top:2px;">${result.isSameGameZap ? '🔁 MAIS VÍDEOS DE' : 'NO AR'}: ${safeTitle} (${escapeHtml(result.format)})</div>
                 </div>
 
-                ${mtvLowerThirdHtml}
+                ${ostLowerThirdHtml}
                 ${smartOverlayHtml}
                 ${historyHtml}
                 
@@ -1385,6 +1518,18 @@ const renderTVResult = (result) => {
         }
 
         renderEPGRows()
+        syncFullscreenUI()
+
+        // Ajusta a duração real do ticker após o layout do texto para manter velocidade legível (~45 px/s)
+        window.requestAnimationFrame(() => {
+            const track = tvBox?.body?.querySelector('.tv-ticker-track')
+            if (track && track.scrollWidth > 0) {
+                const measuredSec = computeTickerDurationSeconds(tickerMessages, {
+                    measuredTotalWidthPx: track.scrollWidth,
+                })
+                track.style.animationDuration = `${measuredSec}s`
+            }
+        })
 
         const shield = tvBox.body.querySelector('#tvClickShield')
         if (shield) {
@@ -1406,7 +1551,7 @@ const renderTVResult = (result) => {
                     clearTimeout(shieldClickTimer)
                     shieldClickTimer = null
                 }
-                if (tvBox) tvBox.maximize()
+                window.gameTV.togglePlayerFullscreen()
             }
         }
 
@@ -1458,20 +1603,20 @@ const renderTVResult = (result) => {
             if (osd) osd.style.opacity = '0'
         }, 5000)
 
-        // Animação da tarja MTV Lower Third no início da música e aos 45s
-        const mtvBanner = tvBox.body.querySelector('#tvMtvLowerThird')
-        if (mtvBanner) {
+        // Animação da tarja Vault OST Lower Third no início da música e aos 45s
+        const ostBanner = tvBox.body.querySelector('#tvOstLowerThird')
+        if (ostBanner) {
             setTimeout(() => {
-                if (mtvBanner) mtvBanner.style.left = '0px'
+                if (ostBanner) ostBanner.style.left = '0px'
             }, 900)
-            tvBox.mtvHideTimeout = setTimeout(() => {
-                if (mtvBanner) mtvBanner.style.left = '-420px'
+            tvBox.ostHideTimeout = setTimeout(() => {
+                if (ostBanner) ostBanner.style.left = '-420px'
             }, 9500)
-            tvBox.mtvReappearTimeout = setTimeout(() => {
-                if (mtvBanner) {
-                    mtvBanner.style.left = '0px'
+            tvBox.ostReappearTimeout = setTimeout(() => {
+                if (ostBanner) {
+                    ostBanner.style.left = '0px'
                     setTimeout(() => {
-                        if (mtvBanner) mtvBanner.style.left = '-420px'
+                        if (ostBanner) ostBanner.style.left = '-420px'
                     }, 7000)
                 }
             }, 45000)
@@ -1497,7 +1642,7 @@ const renderTVResult = (result) => {
         const playerVarsCommon = {
             autoplay: 1,
             controls: 0,
-            fs: 0,
+            fs: 1,
             modestbranding: 1,
             enablejsapi: 1,
             disablekb: 1,
@@ -1601,6 +1746,7 @@ const renderTVResult = (result) => {
                         playerVars: playerVarsCommon,
                         events: {
                             onReady: (event) => {
+                                applyIframeFullscreenAttrs()
                                 applyMuteStateToActivePlayer()
                                 const duration = event.target.getDuration()
                                 // Pulo Inteligente: Apenas para GAMEPLAYS acima de 15 minutos.
@@ -1739,7 +1885,7 @@ const renderStaticProxyNotice = () => {
         '<div style="display:flex; flex-direction:column; gap:12px; justify-content:center; align-items:center; height:100%; padding:24px; text-align:center; color:#cbd5e1; font-family:var(--font-ui, sans-serif); background:#050507;"><i class="fa-solid fa-satellite-dish" style="font-size:2rem; color:#8b5cf6; opacity:0.85;"></i><strong style="font-family:var(--font-num, monospace); color:#fff; letter-spacing:1px;">SMART PROXY OFFLINE NO GITHUB PAGES</strong><p style="margin:0; max-width:420px; font-size:0.85rem; color:#94a3b8; line-height:1.5;">A Game TV requer o backend Python (<code>server.py</code>) ativo. Execute localmente via <code>start.bat</code> ou configure o backend remoto em <code>PROXY_BASE</code>.</p></div>'
 }
 
-const renderAdultVaultBumper = async (sessionId, nextChannelMeta, nextResult) => {
+const renderVaultNetworkBumper = async (sessionId, nextChannelMeta, nextResult) => {
     if (!tvBox || !tvBox.body) return
     playBumperChord()
 
@@ -1850,7 +1996,7 @@ const playNext = async (preferredGame = null, forceBumper = false, options = {})
 
     // Vinheta [vault network] estilo TV Paga ao trocar de canal no EPG ou a cada 4 zaps (exceto quando pedindo +Vídeos do mesmo jogo)
     if (result && !sameGameMode && (forceBumper || zapCounter % 4 === 0)) {
-        const stillValid = await renderAdultVaultBumper(sessionId, channelInfo, result)
+        const stillValid = await renderVaultNetworkBumper(sessionId, channelInfo, result)
         if (!stillValid) return
     }
 
@@ -1902,6 +2048,12 @@ document.addEventListener('keydown', (e) => {
     } else if (e.key === 'h' || e.key === 'H') {
         e.preventDefault()
         window.gameTV.showHistory()
+    } else if (e.key === 'f' || e.key === 'F') {
+        e.preventDefault()
+        window.gameTV.togglePlayerFullscreen()
+    } else if (e.key === 'Escape' && isPlayerMaximized) {
+        e.preventDefault()
+        window.gameTV.togglePlayerFullscreen(false)
     }
 })
 
@@ -1940,13 +2092,17 @@ window.gameTV = {
                     currentZapSessionId++
                     prefetchedItem = null
                     currentActiveResult = null
+                    isPlayerMaximized = false
+                    exitNativeFullscreenSafe()
                     cleanupTVTimers(tvBox)
                     overlay.remove()
                     document.body.style.overflow = ''
                     tvBox = null
+                    syncBottomNavGameTVState(false)
                 }
 
                 overlay.querySelector('#btnCloseMobileGameTV')?.addEventListener('click', closeMobileTV)
+                syncBottomNavGameTVState(true)
 
                 tvBox = {
                     isMobileFullscreen: true,
@@ -1991,6 +2147,8 @@ window.gameTV = {
                     currentZapSessionId++
                     prefetchedItem = null
                     currentActiveResult = null
+                    isPlayerMaximized = false
+                    exitNativeFullscreenSafe()
                     cleanupTVTimers(tvBox)
                     tvBox = null
                 },
@@ -2053,7 +2211,7 @@ window.gameTV = {
             ...currentActiveResult,
             type: 'youtube',
             id: videoId,
-            url: `https://www.youtube.com/embed/${videoId}?autoplay=1&controls=0&fs=0&modestbranding=1&enablejsapi=1&disablekb=1&rel=0&iv_load_policy=3`,
+            url: `https://www.youtube.com/embed/${videoId}?autoplay=1&controls=0&fs=1&modestbranding=1&enablejsapi=1&disablekb=1&rel=0&iv_load_policy=3`,
             isSameGameZap: true,
         }
         tvHistory.push(updatedResult)
@@ -2100,6 +2258,49 @@ window.gameTV = {
         isTickerVisible = !isTickerVisible
         const bar = tvBox.body.querySelector('#tvTickerBar')
         if (bar) bar.style.display = isTickerVisible ? 'flex' : 'none'
+    },
+    togglePlayerFullscreen: (forceState) => {
+        if (!tvBox || !tvBox.body) return
+        const nextState = typeof forceState === 'boolean' ? forceState : !isPlayerMaximized
+        isPlayerMaximized = nextState
+
+        if (nextState) {
+            setGuideVisibility(false)
+            setGameVideosVisibility(false)
+            const hist = tvBox.body.querySelector('#tvHistoryOverlay')
+            if (hist) hist.style.display = 'none'
+        }
+
+        syncFullscreenUI()
+
+        if (nextState) {
+            const targetEl = tvBox.isMobileFullscreen
+                ? tvBox.body.querySelector('#mobileTvStage') || document.getElementById('mobileGameTVModal')
+                : tvBox.body.querySelector('.tv-container') || tvBox.body
+
+            try {
+                const videoEl = tvBox.body.querySelector('#tvVideoPlayer')
+                if (targetEl && typeof targetEl.requestFullscreen === 'function') {
+                    Promise.resolve(targetEl.requestFullscreen()).catch(() => {})
+                } else if (targetEl && typeof targetEl.webkitRequestFullscreen === 'function') {
+                    targetEl.webkitRequestFullscreen()
+                } else if (videoEl && typeof videoEl.webkitEnterFullscreen === 'function') {
+                    videoEl.webkitEnterFullscreen()
+                }
+            } catch {
+                // Fallback CSS .is-player-maximized permanece ativo com segurança
+            }
+
+            try {
+                if (window.screen?.orientation && typeof window.screen.orientation.lock === 'function') {
+                    Promise.resolve(window.screen.orientation.lock('landscape')).catch(() => {})
+                }
+            } catch {
+                // Ignora caso o dispositivo recuse lock de orientação
+            }
+        } else {
+            exitNativeFullscreenSafe()
+        }
     },
     showHistory: () => {
         const overlay = tvBox?.body?.querySelector('#tvHistoryOverlay') || document.getElementById('tvHistoryOverlay')
