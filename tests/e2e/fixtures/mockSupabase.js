@@ -152,6 +152,7 @@ function createDefaultDb() {
                 created_at: '2026-02-02T11:00:00Z',
             },
         ],
+        community_feedback: [],
     }
 }
 
@@ -469,6 +470,56 @@ async function setupMockSupabase(page, options = {}) {
                     matched.forEach((n) => Object.assign(n, bodyJson || {}))
                     tracker.mutations.push({ method, table, query: url.search, body: bodyJson })
                     return respondRows(matched)
+                }
+            }
+
+            // --- community_feedback (RLS write-only: apenas INSERT autenticado, GET bloqueado) ---
+            if (table === 'community_feedback') {
+                if (method === 'GET') {
+                    return sendJson(403, {
+                        code: '42501',
+                        message: 'permission denied for table community_feedback (write-only RLS)',
+                    })
+                }
+                if (method === 'POST') {
+                    const authHeader = headers['authorization'] || ''
+                    if (!authHeader.startsWith('Bearer ')) {
+                        return sendJson(401, { message: 'Missing bearer token' })
+                    }
+                    const items = Array.isArray(bodyJson) ? bodyJson : [bodyJson]
+                    const allowedCats = ['bug', 'sugestao', 'outro']
+                    for (const item of items) {
+                        const msgTrim = String(item?.message || '').trim()
+                        if (
+                            !item ||
+                            item.user_id !== db.currentUser.id ||
+                            item.status !== 'novo' ||
+                            !allowedCats.includes(item.category) ||
+                            msgTrim.length < 5 ||
+                            msgTrim.length > 1000
+                        ) {
+                            return sendJson(403, {
+                                code: '42501',
+                                message: 'new row violates row-level security policy for table "community_feedback"',
+                            })
+                        }
+                    }
+                    items.forEach((item, idx) => {
+                        db.community_feedback.push({
+                            id: `fb-e2e-${Date.now()}-${idx}`,
+                            created_at: new Date().toISOString(),
+                            ...item,
+                        })
+                    })
+                    tracker.mutations.push({ method, table, body: items })
+                    return route.fulfill({
+                        status: 201,
+                        headers: {
+                            'access-control-allow-origin': '*',
+                            'access-control-allow-headers': '*',
+                        },
+                        body: '',
+                    })
                 }
             }
 

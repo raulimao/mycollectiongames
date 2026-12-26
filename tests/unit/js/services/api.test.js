@@ -16,7 +16,7 @@ jest.mock('../../../../js/services/supabase.js', () => ({
     },
 }))
 
-import { GameService, SocialService } from '../../../../js/services/api.js'
+import { GameService, SocialService, FeedbackService } from '../../../../js/services/api.js'
 
 describe('GameService.updateGame - Unit Tests', () => {
     beforeEach(() => {
@@ -276,5 +276,58 @@ describe('SocialService & Profile Queries - Regression Protection (select * + er
         mockFrom.mockReturnValueOnce({ update: jest.fn(() => ({ eq: eqReadAll1 })) })
         await SocialService.markAllNotificationsRead('user-1')
         expect(consoleErrorSpy).toHaveBeenCalledWith(expect.any(String), rlsErr)
+    })
+})
+
+describe('FeedbackService.submitFeedback - Write-Only RLS Contract Tests', () => {
+    let consoleErrorSpy
+
+    beforeEach(() => {
+        jest.clearAllMocks()
+        consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {})
+    })
+
+    afterEach(() => {
+        consoleErrorSpy.mockRestore()
+    })
+
+    it('should call supabase.from("community_feedback").insert(payload) WITHOUT chaining .select()', async () => {
+        const selectSpy = jest.fn()
+        const insertPromise = Promise.resolve({ error: null })
+        insertPromise.select = selectSpy
+        const insertMock = jest.fn(() => insertPromise)
+        mockFrom.mockReturnValueOnce({ insert: insertMock })
+
+        const payload = {
+            user_id: 'user-1',
+            user_nickname: 'raul',
+            category: 'sugestao',
+            message: 'Adicionar filtros salvos na coleção',
+            page_context: '/?tab=collection',
+            user_agent: 'Mozilla/5.0',
+            status: 'novo',
+        }
+
+        await expect(FeedbackService.submitFeedback(payload)).resolves.toBe(true)
+
+        expect(mockFrom).toHaveBeenCalledWith('community_feedback')
+        expect(insertMock).toHaveBeenCalledWith(payload)
+        expect(selectSpy).not.toHaveBeenCalled()
+    })
+
+    it('should log via console.error and throw when Supabase returns { error }', async () => {
+        const dbErr = new Error('new row violates row-level security policy for table "community_feedback"')
+        const insertMock = jest.fn().mockResolvedValue({ error: dbErr })
+        mockFrom.mockReturnValueOnce({ insert: insertMock })
+
+        await expect(
+            FeedbackService.submitFeedback({
+                user_id: 'user-1',
+                category: 'bug',
+                message: 'Erro ao abrir filtro',
+                status: 'novo',
+            })
+        ).rejects.toThrow('new row violates row-level security policy')
+        expect(consoleErrorSpy).toHaveBeenCalledWith(expect.any(String), dbErr)
     })
 })

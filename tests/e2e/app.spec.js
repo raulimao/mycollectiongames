@@ -259,4 +259,62 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         expect(pageErrors).toEqual([])
         expect(tracker.interceptedRequests.length).toBe(tracker.supabaseRequests.length)
     })
+
+    test('6. Feedback Comunitário: valida mensagem curta, contador dinâmico e envia POST write-only para community_feedback', async ({
+        page,
+    }) => {
+        const pageErrors = []
+        const consoleErrors = []
+        page.on('pageerror', (err) => pageErrors.push(err.message))
+        page.on('console', (msg) => {
+            if (msg.type() === 'error') consoleErrors.push(msg.text())
+        })
+
+        const { tracker } = await setupMockSupabase(page)
+        await page.goto('/')
+        await expect(page.locator('#globalLoader')).toHaveClass(/hidden/, { timeout: 15000 })
+        await expect(page.locator('#appContainer')).toBeVisible()
+
+        // Abrir dropdown do usuário e clicar em "Enviar Feedback"
+        await page.click('#authActions .user-name')
+        await expect(page.locator('#userDropdown')).not.toHaveClass(/hidden/)
+        await page.click('#userDropdown [data-action="open-feedback"]')
+        await expect(page.locator('#feedbackModal')).not.toHaveClass(/hidden/)
+
+        // 1. Tenta enviar mensagem curta ('oi') -> validação bloqueia sem disparar POST
+        await page.fill('#feedbackMessage', 'oi')
+        await expect(page.locator('#feedbackCharCount')).toHaveText('2 / 1000')
+        await page.click('#btnFeedbackSubmit')
+        await expect(page.locator('#feedbackModal')).not.toHaveClass(/hidden/)
+        expect(tracker.mutations.filter((m) => m.table === 'community_feedback')).toHaveLength(0)
+
+        // 2. Seleciona categoria 'sugestao', digita mensagem válida e envia
+        const validMessage = 'Seria ótimo ter filtro rápido por ano de lançamento.'
+        await page.selectOption('#feedbackCategory', 'sugestao')
+        await page.fill('#feedbackMessage', validMessage)
+        await expect(page.locator('#feedbackCharCount')).toHaveText(`${validMessage.length} / 1000`)
+        await page.click('#btnFeedbackSubmit')
+
+        await expect(page.locator('#feedbackModal')).toHaveClass(/hidden/)
+        await expect(page.locator('#toastContainer')).toContainText('Obrigado! Seu feedback foi enviado com sucesso.')
+
+        // Confirma POST write-only interceptado com payload íntegro e ZERO GET em community_feedback
+        const fbMutations = tracker.mutations.filter((m) => m.method === 'POST' && m.table === 'community_feedback')
+        expect(fbMutations).toHaveLength(1)
+        expect(fbMutations[0].body[0]).toMatchObject({
+            user_id: 'user-e2e-1',
+            user_nickname: 'raul_e2e',
+            category: 'sugestao',
+            message: validMessage,
+            status: 'novo',
+        })
+        const fbReads = tracker.supabaseRequests.filter(
+            (r) => r.method === 'GET' && r.url.includes('/rest/v1/community_feedback')
+        )
+        expect(fbReads).toHaveLength(0)
+
+        expect(pageErrors).toEqual([])
+        expect(consoleErrors).toEqual([])
+        expect(tracker.interceptedRequests.length).toBe(tracker.supabaseRequests.length)
+    })
 })
