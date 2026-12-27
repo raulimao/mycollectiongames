@@ -92,3 +92,21 @@ export const createModalFocusManager = () => {
         },
     }
 }
+
+export const runViewTransition = (updateFn) => {
+    if (typeof updateFn !== 'function') return
+    const prefersReducedMotion =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        Boolean(window.matchMedia('(prefers-reduced-motion: reduce)')?.matches)
+
+    if (!prefersReducedMotion && typeof document !== 'undefined' && typeof document.startViewTransition === 'function') {
+        try {
+            document.startViewTransition(() => updateFn())
+            return
+        } catch {
+            // Fallback síncrono se o browser rejeitar a transição concorrente
+        }
+    }
+    updateFn()
+}

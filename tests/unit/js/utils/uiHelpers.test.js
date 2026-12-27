@@ -4,6 +4,7 @@ import {
     getDefaultStatusForFilter,
     createLatestRequestGuard,
     activateButtonOnKey,
+    runViewTransition,
 } from '../../../../js/utils/uiHelpers.js'
 
 describe('uiHelpers — Fallback SVG, Status por Aba, Request Guard & A11y', () => {
@@ -65,5 +66,53 @@ describe('uiHelpers — Fallback SVG, Status por Aba, Request Guard & A11y', () 
         expect(enterEvt.preventDefault).toHaveBeenCalledTimes(1)
         expect(spaceEvt.preventDefault).toHaveBeenCalledTimes(1)
         expect(tabEvt.preventDefault).not.toHaveBeenCalled()
+    })
+
+    test('runViewTransition usa document.startViewTransition quando suportado e sem reduced-motion', () => {
+        const originalStart = document.startViewTransition
+        const originalMatchMedia = window.matchMedia
+        const updateFn = jest.fn()
+
+        try {
+            window.matchMedia = jest.fn(() => ({ matches: false }))
+            document.startViewTransition = jest.fn((cb) => {
+                cb()
+                return { finished: Promise.resolve() }
+            })
+
+            runViewTransition(updateFn)
+            expect(document.startViewTransition).toHaveBeenCalledTimes(1)
+            expect(updateFn).toHaveBeenCalledTimes(1)
+        } finally {
+            document.startViewTransition = originalStart
+            window.matchMedia = originalMatchMedia
+        }
+    })
+
+    test('runViewTransition faz fallback síncrono sem startViewTransition ou com prefers-reduced-motion', () => {
+        const originalStart = document.startViewTransition
+        const originalMatchMedia = window.matchMedia
+        const updateFn = jest.fn()
+
+        try {
+            // 1. Sem suporte a startViewTransition
+            document.startViewTransition = undefined
+            window.matchMedia = jest.fn(() => ({ matches: false }))
+            runViewTransition(updateFn)
+            expect(updateFn).toHaveBeenCalledTimes(1)
+
+            // 2. Com prefers-reduced-motion: reduce ativo -> ignora startViewTransition
+            document.startViewTransition = jest.fn()
+            window.matchMedia = jest.fn(() => ({ matches: true }))
+            runViewTransition(updateFn)
+            expect(document.startViewTransition).not.toHaveBeenCalled()
+            expect(updateFn).toHaveBeenCalledTimes(2)
+
+            // 3. Tolerante a argumento inválido
+            expect(() => runViewTransition(null)).not.toThrow()
+        } finally {
+            document.startViewTransition = originalStart
+            window.matchMedia = originalMatchMedia
+        }
     })
 })

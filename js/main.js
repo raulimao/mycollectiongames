@@ -9,6 +9,7 @@ import {
     getDefaultStatusForFilter,
     createLatestRequestGuard,
     activateButtonOnKey,
+    runViewTransition,
 } from './utils/uiHelpers.js'
 
 import { Diagnostics } from './modules/diagnostics.js'
@@ -17,6 +18,7 @@ import { Diagnostics } from './modules/diagnostics.js'
 window.GameVaultDebug = Diagnostics
 import {
     renderApp,
+    renderGridSkeleton,
     showToast,
     toggleModal,
     exportData,
@@ -24,6 +26,8 @@ import {
     applyAdvancedFilters,
     modalFocusManager,
     openFeedbackModal,
+    initCommandPalette,
+    closeCommandPalette,
 } from './modules/ui.js'
 import { initMobileTouchHandlers, handleOrientationChange, initNetworkDetection } from './modules/mobile.js'
 import './modules/tv.js'
@@ -448,6 +452,10 @@ const loadData = async (userId, isPartial = false) => {
             return
         }
 
+        if ((appStore.get().allGamesStats || []).length === 0) {
+            renderGridSkeleton(8)
+        }
+
         // Parallel Fetch: Stats (All), Notifications, Likes
         // We removed 'fetchGames' (paginated) in favor of Client-Side Pagination using 'allStats'
         const [userProfile, stats, notifications, userLikes, allStats] = await Promise.all([
@@ -479,6 +487,7 @@ const handleVisitorMode = async (nickname) => {
 
     if (userId) {
         document.getElementById('appContainer').classList.remove('hidden')
+        renderGridSkeleton(8)
         // Fetch stats for visitor profile (blockchain removed)
         const [stats, allStats] = await Promise.all([
             SocialService.getProfileStats(userId),
@@ -524,6 +533,36 @@ const setupGlobalEvents = () => {
     safeClick('btnExport', () => exportData())
     safeClick('btnCompare', () => handleCompareClick())
     safeClick('btnSidebarFeedback', () => openFeedbackModal())
+    initCommandPalette()
+
+    // --- RESPONSIVE SLOT: Mantém .glass-header em 1 linha (<= 56px) no Mobile ---
+    const syncControlsPanelPlacement = () => {
+        const controlsPanel = document.querySelector('.controls-panel')
+        const header = document.querySelector('.glass-header')
+        const userProfile = header?.querySelector('.user-profile')
+        const workspaceContent = document.querySelector('.workspace-content')
+        if (!controlsPanel || !header || !workspaceContent) return
+
+        const isMobileViewport = window.matchMedia('(max-width: 767px)').matches
+        if (isMobileViewport) {
+            if (controlsPanel.parentElement !== workspaceContent) {
+                workspaceContent.insertBefore(controlsPanel, workspaceContent.firstChild)
+            }
+        } else if (controlsPanel.parentElement !== header) {
+            if (userProfile) {
+                header.insertBefore(controlsPanel, userProfile)
+            } else {
+                header.appendChild(controlsPanel)
+            }
+        }
+    }
+    syncControlsPanelPlacement()
+    if (typeof window.matchMedia === 'function') {
+        const mobileMq = window.matchMedia('(max-width: 767px)')
+        if (typeof mobileMq.addEventListener === 'function') {
+            mobileMq.addEventListener('change', syncControlsPanelPlacement)
+        }
+    }
 
     // --- SIDEBAR DESKTOP RECOLHÍVEL (248px <-> 72px com persistência localStorage) ---
     const appContainerEl = document.getElementById('appContainer')
@@ -568,15 +607,17 @@ const setupGlobalEvents = () => {
         if (!dash) return
         const nextExpanded =
             typeof forceState === 'boolean' ? forceState : !dash.classList.contains('is-desktop-expanded')
-        dash.classList.toggle('is-desktop-expanded', nextExpanded)
+        runViewTransition(() => {
+            dash.classList.toggle('is-desktop-expanded', nextExpanded)
 
-        const triggers = [
-            document.getElementById('btnToggleDesktopAnalytics'),
-            document.getElementById('btnSidebarAnalytics'),
-        ].filter(Boolean)
-        triggers.forEach((btn) => {
-            btn.setAttribute('aria-expanded', nextExpanded ? 'true' : 'false')
-            btn.classList.toggle('is-active', nextExpanded)
+            const triggers = [
+                document.getElementById('btnToggleDesktopAnalytics'),
+                document.getElementById('btnSidebarAnalytics'),
+            ].filter(Boolean)
+            triggers.forEach((btn) => {
+                btn.setAttribute('aria-expanded', nextExpanded ? 'true' : 'false')
+                btn.classList.toggle('is-active', nextExpanded)
+            })
         })
 
         if (nextExpanded && typeof window.Chart !== 'undefined') {
@@ -672,6 +713,12 @@ const setupGlobalEvents = () => {
     // --- FECHAR COM ESC (HIERÁRQUICO & CENTRALIZADO) ---
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
+            const cmdPalette = document.getElementById('commandPaletteModal')
+            if (cmdPalette && !cmdPalette.classList.contains('hidden')) {
+                closeCommandPalette()
+                return
+            }
+
             if (filterDrawerEl && filterDrawerEl.classList.contains('open')) {
                 closeFilters()
                 return
@@ -733,16 +780,16 @@ const setupGlobalEvents = () => {
                     const { user } = appStore.get()
                     if (user) {
                         const likes = await SocialService.getUserLikes(user.id)
-                        appStore.setState({ filter: 'feed', feedData: feed, userLikes: likes })
+                        runViewTransition(() => appStore.setState({ filter: 'feed', feedData: feed, userLikes: likes }))
                     } else {
-                        appStore.setState({ filter: 'feed', feedData: feed })
+                        runViewTransition(() => appStore.setState({ filter: 'feed', feedData: feed }))
                     }
                 } catch (err) {
                     console.error('Erro ao carregar feed:', err)
                     showToast('Erro no feed.', 'error')
                 }
             } else {
-                appStore.setState({ filter: tab })
+                runViewTransition(() => appStore.setState({ filter: tab }))
             }
         })
     })

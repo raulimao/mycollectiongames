@@ -151,6 +151,41 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         expect(ultrawideMetrics.overflowX).toBe(false)
         expect(ultrawideMetrics.firstCardY).toBeLessThanOrEqual(260)
 
+        // 1g. Fase 11.3 — Command Palette (Ctrl+K / botão Ctrl K): busca jogo, abre detalhe e navega via teclado
+        await page.setViewportSize({ width: 1440, height: 900 })
+        await page.keyboard.press('Control+k')
+        const cmdModal = page.locator('#commandPaletteModal')
+        await expect(cmdModal).toBeVisible()
+        await expect(cmdModal).toHaveAttribute('role', 'dialog')
+        await expect(cmdModal).toHaveAttribute('aria-modal', 'true')
+        await expect(page.locator('#commandPaletteInput')).toBeFocused()
+
+        await page.fill('#commandPaletteInput', 'Super Mario')
+        await expect(page.locator('#commandPaletteList .cmd-palette-item')).toContainText(['Super Mario Odyssey'])
+        await page.keyboard.press('Enter')
+        await expect(cmdModal).toHaveClass(/hidden/)
+        await expect(page.locator('#gameDetailModal')).not.toHaveClass(/hidden/)
+        await expect(page.locator('#detailTitle')).toContainText('SUPER MARIO ODYSSEY')
+        await page.keyboard.press('Escape')
+        await expect(page.locator('#gameDetailModal')).toHaveClass(/hidden/)
+
+        // Abrir via botão Ctrl K, buscar ação "Feed" e executar com Enter
+        await page.click('#btnOpenCommandPalette')
+        await expect(cmdModal).toBeVisible()
+        await page.fill('#commandPaletteInput', 'Feed')
+        await page.keyboard.press('ArrowDown')
+        await page.keyboard.press('ArrowUp')
+        await page.keyboard.press('Enter')
+        await expect(cmdModal).toHaveClass(/hidden/)
+        await expect(page.locator('#searchInput')).toBeHidden()
+        await page.click('#desktopSidebar button.tab-btn[data-tab="collection"]')
+
+        // Fechar Command Palette via Escape
+        await page.keyboard.press('Control+k')
+        await expect(cmdModal).toBeVisible()
+        await page.keyboard.press('Escape')
+        await expect(cmdModal).toHaveClass(/hidden/)
+
         expect(pageErrors).toEqual([])
         expect(consoleErrors).toEqual([])
         expect(cspViolations).toEqual([])
@@ -218,6 +253,12 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
 
         // Modo STATUS (coleção contém 'À venda', que antes disparava ReferenceError no modo status)
         await page.click('button.chart-tab:has-text("STATUS")')
+        await expect
+            .poll(async () =>
+                page.evaluate(() => window.Chart?.getChart(document.getElementById('collectionChart'))?.config.type)
+            )
+            .toBe('polarArea')
+
         const statusChartState = await page.evaluate(() => {
             const canvas = document.getElementById('collectionChart')
             const chart = window.Chart?.getChart(canvas)
@@ -253,20 +294,27 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await expect(page.locator('.game-card')).toHaveCount(3)
 
         await page.click('button.chart-tab:has-text("DNA")')
-        const dnaType = await page.evaluate(() => window.Chart?.getChart(document.getElementById('collectionChart'))?.config.type)
-        expect(dnaType).toBe('radar')
+        await expect
+            .poll(async () =>
+                page.evaluate(() => window.Chart?.getChart(document.getElementById('collectionChart'))?.config.type)
+            )
+            .toBe('radar')
 
         await page.click('button.chart-tab:has-text("GASTOS")')
-        const costType = await page.evaluate(() => window.Chart?.getChart(document.getElementById('collectionChart'))?.config.type)
-        expect(costType).toBe('bar')
+        await expect
+            .poll(async () =>
+                page.evaluate(() => window.Chart?.getChart(document.getElementById('collectionChart'))?.config.type)
+            )
+            .toBe('bar')
 
         // Também valida STATUS na aba Desejados (100% status 'Desejado')
         await page.click('button.tab-btn[data-tab="wishlist"]')
         await page.click('button.chart-tab:has-text("STATUS")')
-        const wishlistStatusLabels = await page.evaluate(
-            () => window.Chart?.getChart(document.getElementById('collectionChart'))?.data.labels || []
-        )
-        expect(wishlistStatusLabels).toEqual(['Desejado'])
+        await expect
+            .poll(async () =>
+                page.evaluate(() => window.Chart?.getChart(document.getElementById('collectionChart'))?.data.labels || [])
+            )
+            .toEqual(['Desejado'])
 
         expect(pageErrors).toEqual([])
         expect(tracker.interceptedRequests.length).toBe(tracker.supabaseRequests.length)
@@ -489,6 +537,20 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await expect(timeStats).toBeVisible()
         await expect(timeStats).toContainText('35h')
 
+        // Command Palette no Modo Visitante oculta ações exclusivas do dono
+        await page.keyboard.press('Control+k')
+        await expect(page.locator('#commandPaletteModal')).toBeVisible()
+        await page.fill('#commandPaletteInput', 'Novo Jogo')
+        await expect(page.locator('#commandPaletteList')).not.toContainText('+ Novo Jogo')
+        await page.fill('#commandPaletteInput', 'Exportar')
+        await expect(page.locator('#commandPaletteList')).not.toContainText('Exportar Excel')
+        await page.fill('#commandPaletteInput', 'Feedback')
+        await expect(page.locator('#commandPaletteList')).not.toContainText('Enviar Feedback')
+        await page.fill('#commandPaletteInput', 'Celeste')
+        await expect(page.locator('#commandPaletteList')).toContainText('Celeste')
+        await page.keyboard.press('Escape')
+        await expect(page.locator('#commandPaletteModal')).toHaveClass(/hidden/)
+
         expect(pageErrors).toEqual([])
         expect(consoleErrors).toEqual([])
         expect(tracker.interceptedRequests.length).toBe(tracker.supabaseRequests.length)
@@ -510,8 +572,14 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             const pageErrors = []
             const consoleErrors = []
             const cspViolations = []
+            const failedLocalResponses = []
 
             page.on('pageerror', (err) => pageErrors.push(err.message))
+            page.on('response', (res) => {
+                if (res.url().startsWith('http://localhost:5500/') && res.status() >= 400) {
+                    failedLocalResponses.push(`${res.status()} ${res.url()}`)
+                }
+            })
             page.on('console', (msg) => {
                 if (msg.type() === 'error') {
                     const txt = msg.text()
@@ -565,21 +633,25 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             await expect(page.locator('#appContainer')).toBeVisible()
             await expect(page.locator('.game-card')).toHaveCount(3)
 
-            // 8a. Zero overflow horizontal na Coleção + 1º card acima da dobra (Y <= 380) em grade de 2 colunas
+            // 8a. Zero overflow horizontal na Coleção + Header compacto (<= 60px) + 1º card acima da dobra em 2 colunas
             const colecaoMetrics = await page.evaluate(() => {
                 const grid = document.querySelector('.games-grid')
                 const firstCard = document.querySelector('.game-card')
+                const header = document.querySelector('.glass-header')
                 const cols = grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').length : 0
                 return {
                     scrollWidth: document.documentElement.scrollWidth,
                     innerWidth: window.innerWidth,
+                    headerHeight: header ? Math.round(header.getBoundingClientRect().height) : 999,
                     firstCardY: firstCard ? firstCard.getBoundingClientRect().top : 9999,
                     gridCols: cols,
                 }
             })
             expect(colecaoMetrics.scrollWidth).toBeLessThanOrEqual(colecaoMetrics.innerWidth)
+            expect(colecaoMetrics.headerHeight).toBeLessThanOrEqual(60)
             expect(colecaoMetrics.firstCardY).toBeLessThanOrEqual(380)
             expect(colecaoMetrics.gridCols).toBe(2)
+            expect(failedLocalResponses).toEqual([])
 
             // 8b. Toggle 'Gráficos' expande KPIs + Gráfico (4 abas sem corte) + HLTB 2x2 sem overflow horizontal
             await expect(page.locator('#dashboardGrid')).toBeHidden()

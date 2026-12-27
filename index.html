@@ -163,6 +163,10 @@
                         <div class="search-box">
                             <i class="fa-solid fa-search"></i>
                             <input type="text" id="searchInput" placeholder="Buscar na coleção..." aria-label="Buscar na coleção">
+                            <button type="button" id="btnOpenCommandPalette" class="cmd-k-trigger"
+                                title="Abrir Command Palette (Ctrl+K)" aria-label="Abrir Command Palette (Ctrl+K)">
+                                <kbd>Ctrl</kbd><kbd>K</kbd>
+                            </button>
                         </div>
                         <button type="button" class="filter-fab" id="btnOpenFilters" title="Filtros Avançados">
                             <i class="fa-solid fa-sliders"></i>
@@ -682,6 +686,26 @@
     <div id="mobileSheetBackdrop" class="mobile-sheet-backdrop hidden"></div>
     <aside id="mobileMoreSheet" class="mobile-more-sheet hidden" role="dialog" aria-label="Mais opções"></aside>
     <div id="floatingPanelsRoot" class="floating-panels-root"></div>
+
+    <!-- Command Palette (Ctrl+K / Cmd+K) -->
+    <div id="commandPaletteModal" class="modal-overlay cmd-palette-overlay hidden" role="dialog" aria-modal="true"
+        aria-label="Command Palette">
+        <div class="cmd-palette-panel glass-panel">
+            <div class="cmd-palette-header">
+                <i class="fa-solid fa-terminal cmd-palette-icon" aria-hidden="true"></i>
+                <input type="text" id="commandPaletteInput" class="cmd-palette-input"
+                    placeholder="Buscar jogos, abas ou ações rápidas..." autocomplete="off"
+                    aria-label="Buscar comandos e jogos">
+                <button type="button" id="btnCloseCommandPalette" class="cmd-palette-esc-btn" aria-label="Fechar Command Palette">ESC</button>
+            </div>
+            <div id="commandPaletteList" class="cmd-palette-list" role="listbox" aria-label="Resultados do Command Palette"></div>
+            <div class="cmd-palette-footer" aria-hidden="true">
+                <span><kbd>↑</kbd><kbd>↓</kbd> Navegar</span>
+                <span><kbd>↵</kbd> Abrir</span>
+                <span><kbd>ESC</kbd> Fechar</span>
+            </div>
+        </div>
+    </div>
 
     <div id="toastContainer" class="toast-container"></div>
 

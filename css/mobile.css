@@ -49,7 +49,32 @@
         max-width: 100%;
     }
 
-    /* Hierarquia Mobile: Desejados do usuário antes do Recommender */
+    /* Hierarquia Mobile: Busca compacta -> Resumo -> Conteúdo -> Desejados antes do Recommender */
+    .workspace-content > .controls-panel {
+        order: 0;
+        width: 100%;
+        padding: 0;
+        margin: 0 0 8px 0;
+        background: transparent;
+        border: none;
+    }
+
+    .workspace-content > .controls-panel.is-feed-mode {
+        display: none;
+    }
+
+    .workspace-content > .controls-panel .main-wrapper {
+        max-width: 100%;
+    }
+
+    .cmd-k-trigger {
+        display: none;
+    }
+
+    .search-box input {
+        padding: 0 12px 0 38px;
+    }
+
     #mobileSummaryBar { order: 1; }
     #summaryStrip { order: 2; display: none; margin-bottom: 10px; }
     #summaryStrip.mobile-expanded { display: block; }
@@ -79,32 +104,15 @@
     .glass-header {
         position: sticky;
         top: 6px;
-        height: auto;
+        height: 54px;
         min-height: 52px;
-        padding: 6px 10px;
-        margin-bottom: 10px;
+        max-height: 58px;
+        padding: 4px 10px;
+        margin-bottom: 8px;
         border-radius: 14px;
         gap: 8px;
-        flex-wrap: wrap;
+        flex-wrap: nowrap;
         align-items: center;
-    }
-
-    .glass-header .controls-panel {
-        order: 3;
-        flex: 1 0 100%;
-        width: 100%;
-        padding: 4px 0 2px;
-        margin: 0;
-        background: transparent;
-        border: none;
-    }
-
-    .glass-header .controls-panel.is-feed-mode {
-        display: none;
-    }
-
-    .glass-header .controls-panel .main-wrapper {
-        max-width: 100%;
     }
 
     .header-left {

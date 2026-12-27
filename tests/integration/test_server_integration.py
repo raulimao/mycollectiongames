@@ -141,3 +141,18 @@ def test_pwa_manifest_and_icons_served():
     assert svg_res.status == 200
     assert b"<svg" in svg_res.read()
 
+
+def test_ui_submodules_served_via_whitelist():
+    for path in (
+        "/js/modules/ui/charts.js",
+        "/js/modules/ui/modals.js",
+        "/js/modules/ui/recommendations.js",
+        "/js/modules/ui/commandPalette.js",
+        "/js/utils/commandPalette.js",
+    ):
+        req = urllib.request.Request(f"http://localhost:{TEST_PORT}{path}", method="GET")
+        res = urllib.request.urlopen(req, timeout=5)
+        assert res.status == 200
+        assert "javascript" in (res.headers.get("Content-Type") or "").lower()
+        assert len(res.read()) > 50
+
