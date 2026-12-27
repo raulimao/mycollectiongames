@@ -24,8 +24,9 @@
         rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 
+    <link rel="stylesheet" href="css/tokens.css">
     <link rel="stylesheet" href="css/style.css">
-    <link rel="stylesheet" href="css/components.css?v=5">
+    <link rel="stylesheet" href="css/components.css?v=6">
     <link rel="stylesheet" href="css/mobile.css">
 
     <!-- Bibliotecas essenciais pinadas com defer (WinBox e SheetJS carregados sob demanda via lazyLoader.js) -->
@@ -45,7 +46,7 @@
 
     <div id="loginOverlay" class="login-overlay hidden">
         <div class="login-content glass-panel">
-            <div class="logo" style="margin-bottom: 20px; font-size: 2.5rem;">
+            <div class="logo login-logo">
                 <span class="logo-icon">👾</span>
                 <span class="logo-text">GAME<span>VAULT</span></span>
             </div>
@@ -53,119 +54,182 @@
             <button id="btnGoogle" class="btn-social google">
                 <i class="fa-brands fa-google"></i> Entrar com Google
             </button>
-            <p style="margin-top:20px; color:#666; font-size:0.8rem">
-                Visitando? <a href="#" onclick="document.getElementById('loginOverlay').classList.add('hidden');"
-                    style="color:var(--primary)">Apenas navegar</a>
+            <p class="login-guest-link">
+                Visitando? <a href="#" onclick="document.getElementById('loginOverlay').classList.add('hidden');">Apenas navegar</a>
             </p>
         </div>
     </div>
 
     <div id="appContainer" class="app-container hidden">
-        <header class="glass-header">
-            <div class="header-left">
-                <div class="logo" role="button" tabindex="0" onclick="window.handleLogoClick()" style="cursor: pointer;"
+        <!-- SIDEBAR DESKTOP RECOLHÍVEL (>=768px; oculta no Mobile <=767px) -->
+        <aside id="desktopSidebar" class="desktop-sidebar" aria-label="Navegação principal">
+            <div class="sidebar-brand-row">
+                <div class="logo sidebar-logo" role="button" tabindex="0" onclick="window.handleLogoClick()"
                     title="Ir para Home / Login" aria-label="GameVault — Ir para Home">
                     <span class="icon">👾</span>
-                    <h1>VAULT</h1>
+                    <span class="sidebar-brand-text">VAULT</span>
                 </div>
+                <button type="button" id="btnToggleSidebar" class="sidebar-collapse-btn"
+                    aria-expanded="true" aria-controls="desktopSidebar" title="Recolher menu lateral"
+                    aria-label="Recolher menu lateral">
+                    <i class="fa-solid fa-angles-left"></i>
+                </button>
             </div>
 
-            <div class="user-profile">
-                <div id="headerActions" style="display:flex; gap:10px; align-items:center;"></div>
-                <img id="userAvatar" class="avatar-img" src="" alt="User" decoding="async" style="display:none">
-                <div id="authActions" style="display: flex; align-items: center; gap: 10px;"></div>
-            </div>
-        </header>
-
-        <section id="mobileSummaryBar" class="mobile-summary-bar glass-panel" aria-label="Resumo rápido da coleção"></section>
-
-        <section id="dashboardGrid" class="dashboard-grid">
-            <div id="kpi-container" class="kpi-group"></div>
-
-            <div class="chart-container glass-panel">
-                <div class="chart-header">
-                    <span class="chart-title-deco">ANALYTICS // SYSTEM</span>
-                    <div class="chart-controls">
-                        <button class="chart-tab active" onclick="window.switchChart('platform')"><i
-                                class="fa-solid fa-gamepad"></i> PLATFORM</button>
-                        <button class="chart-tab" onclick="window.switchChart('status')"><i
-                                class="fa-solid fa-chart-pie"></i> STATUS</button>
-                        <button class="chart-tab" onclick="window.switchChart('dna')"><i class="fa-solid fa-dna"></i>
-                            DNA</button>
-                        <button class="chart-tab" onclick="window.switchChart('cost')"><i class="fa-solid fa-coins"></i>
-                            GASTOS</button>
-                    </div>
-                </div>
-                <div class="canvas-wrapper">
-                    <canvas id="collectionChart"></canvas>
-                </div>
-                <div id="chartFilterBadge" class="chart-filter-badge hidden" role="button" tabindex="0" onclick="window.clearChartFilter()">
-                    <i class="fa-solid fa-filter"></i> FILTRANDO: <span id="filterName">...</span>
-                    <small>(Limpar)</small>
-                </div>
-            </div>
-
-            <!-- TIME STATS (HLTB) -->
-            <div id="timeStatsContainer" class="time-stats-wrapper glass-panel"></div>
-        </section>
-
-        <section class="controls-panel glass-panel">
-            <div class="tabs-group">
-                <button class="tab-btn active" data-tab="collection">Coleção</button>
-                <button class="tab-btn" data-tab="backlog">Backlog</button>
-                <button class="tab-btn" data-tab="wishlist">Desejados</button>
-                <button class="tab-btn" data-tab="store"><i class="fa-solid fa-shop"></i> Loja</button>
-                <button class="tab-btn" data-tab="sold">Vendidos</button>
-                <button class="tab-btn" data-tab="feed" style="color: var(--secondary)"><i
-                        class="fa-solid fa-satellite-dish"></i> Feed</button>
-            </div>
-            <div class="toolbar-actions">
-                <div class="tools-wrapper">
-
-
-
-                    <button id="btnExport" class="btn-primary btn-icon" title="Backup de Dados (JSON)"
-                        aria-label="Backup de Dados">
-                        <i class="fa-solid fa-download"></i>
+            <div class="sidebar-scroll">
+                <div class="sidebar-group" data-sidebar-group="library">
+                    <div class="sidebar-group-label">Biblioteca</div>
+                    <button type="button" class="tab-btn sidebar-item active" data-tab="collection" title="Coleção">
+                        <i class="fa-solid fa-gamepad"></i>
+                        <span class="sidebar-label">Coleção</span>
+                        <span class="sidebar-count" data-count-tab="collection">0</span>
                     </button>
+                    <button type="button" class="tab-btn sidebar-item" data-tab="wishlist" title="Desejados">
+                        <i class="fa-solid fa-star"></i>
+                        <span class="sidebar-label">Desejados</span>
+                        <span class="sidebar-count" data-count-tab="wishlist">0</span>
+                    </button>
+                    <button type="button" class="tab-btn sidebar-item" data-tab="backlog" title="Backlog">
+                        <i class="fa-solid fa-layer-group"></i>
+                        <span class="sidebar-label">Backlog</span>
+                        <span class="sidebar-count" data-count-tab="backlog">0</span>
+                    </button>
+                    <button type="button" class="tab-btn sidebar-item" data-tab="store" data-owner-only="true" title="À Venda">
+                        <i class="fa-solid fa-shop"></i>
+                        <span class="sidebar-label">À Venda</span>
+                        <span class="sidebar-count" data-count-tab="store">0</span>
+                    </button>
+                    <button type="button" class="tab-btn sidebar-item" data-tab="sold" data-owner-only="true" title="Vendidos">
+                        <i class="fa-solid fa-handshake"></i>
+                        <span class="sidebar-label">Vendidos</span>
+                        <span class="sidebar-count" data-count-tab="sold">0</span>
+                    </button>
+                </div>
 
-
-                    <button onclick="if(window.gameTV) window.gameTV.toggle();" class="btn-primary btn-icon" title="Game TV - Assista vídeos da sua coleção"
-                        aria-label="Game TV" style="background: linear-gradient(135deg, #f43f5e, #e11d48);">
+                <div class="sidebar-group" data-sidebar-group="media">
+                    <div class="sidebar-group-label">Mídia &amp; Social</div>
+                    <button type="button" class="sidebar-item sidebar-item-tv" data-sidebar-action="gametv"
+                        onclick="if(window.gameTV) window.gameTV.toggle();" title="Game TV — Vídeos da sua coleção">
                         <i class="fa-solid fa-tv"></i>
+                        <span class="sidebar-label">Game TV</span>
+                        <span class="sidebar-live-dot" aria-hidden="true"></span>
                     </button>
-
-                    <button id="btnCompare" class="btn-primary btn-icon" title="Comparar Coleção com Amigo"
-                        aria-label="Comparar Coleções" style="background: linear-gradient(135deg, #8b5cf6, #6d28d9);">
+                    <button type="button" class="tab-btn sidebar-item" data-tab="feed" title="Feed Social">
+                        <i class="fa-solid fa-rss"></i>
+                        <span class="sidebar-label">Feed Social</span>
+                    </button>
+                    <button type="button" id="btnCompare" class="sidebar-item" data-sidebar-action="compare" title="Comparar Coleções">
                         <i class="fa-solid fa-code-compare"></i>
+                        <span class="sidebar-label">Comparar</span>
                     </button>
-
                 </div>
 
-                <div class="main-wrapper">
-                    <div class="search-box">
-                        <i class="fa-solid fa-search"></i>
-                        <input type="text" id="searchInput" placeholder="Buscar na coleção...">
-                    </div>
-                    <button class="filter-fab" id="btnOpenFilters" title="Filtros Avançados">
-                        <i class="fa-solid fa-sliders"></i>
-                        FILTROS
-                        <span class="fab-badge" id="filterCountBadge" style="display:none">0</span>
+                <div class="sidebar-group" data-sidebar-group="tools">
+                    <div class="sidebar-group-label">Ferramentas</div>
+                    <button type="button" id="btnSidebarAnalytics" class="sidebar-item" data-sidebar-action="analytics"
+                        aria-expanded="false" aria-controls="dashboardGrid" title="Analytics & Gráficos">
+                        <i class="fa-solid fa-chart-pie"></i>
+                        <span class="sidebar-label">Analytics &amp; Gráficos</span>
                     </button>
-                    <button id="btnOpenAddModal" class="btn-primary btn-new-game">
-                        <i class="fa-solid fa-plus"></i> NOVO JOGO
+                    <button type="button" id="btnExport" class="sidebar-item" data-sidebar-action="export" data-owner-only="true"
+                        title="Exportar Coleção (Excel)">
+                        <i class="fa-solid fa-file-excel"></i>
+                        <span class="sidebar-label">Exportar Excel</span>
+                    </button>
+                    <button type="button" id="btnSidebarFeedback" class="sidebar-item" data-sidebar-action="feedback" data-owner-only="true"
+                        title="Enviar Feedback">
+                        <i class="fa-solid fa-comment-dots"></i>
+                        <span class="sidebar-label">Feedback</span>
                     </button>
                 </div>
             </div>
+        </aside>
 
-        </section>
+        <div class="workspace-main">
+            <header class="glass-header">
+                <div class="header-left">
+                    <div class="logo mobile-header-logo" role="button" tabindex="0" onclick="window.handleLogoClick()"
+                        title="Ir para Home / Login" aria-label="GameVault — Ir para Home">
+                        <span class="icon">👾</span>
+                        <h1>VAULT</h1>
+                    </div>
+                    <div class="desktop-view-heading">
+                        <h1 id="desktopViewTitle" class="desktop-view-title">Coleção</h1>
+                    </div>
+                </div>
 
-        <!-- Active Filters Chips bar (abaixo das tabs) -->
-        <div id="activeFiltersContainer" class="hidden"></div>
+                <section class="controls-panel" aria-label="Busca e ações rápidas">
+                    <div class="main-wrapper">
+                        <div class="search-box">
+                            <i class="fa-solid fa-search"></i>
+                            <input type="text" id="searchInput" placeholder="Buscar na coleção..." aria-label="Buscar na coleção">
+                        </div>
+                        <button type="button" class="filter-fab" id="btnOpenFilters" title="Filtros Avançados">
+                            <i class="fa-solid fa-sliders"></i>
+                            <span>Filtros</span>
+                            <span class="fab-badge" id="filterCountBadge" style="display:none">0</span>
+                        </button>
+                        <button type="button" id="btnOpenAddModal" class="btn-primary btn-new-game">
+                            <i class="fa-solid fa-plus"></i> <span>Novo Jogo</span>
+                        </button>
+                    </div>
+                </section>
 
+                <div class="user-profile">
+                    <div id="headerActions" class="header-actions-slot"></div>
+                    <img id="userAvatar" class="avatar-img" src="" alt="User" decoding="async" style="display:none">
+                    <div id="authActions" class="auth-actions-slot"></div>
+                </div>
+            </header>
 
+            <div class="workspace-content">
+                <section id="mobileSummaryBar" class="mobile-summary-bar glass-panel" aria-label="Resumo rápido da coleção"></section>
 
-        <main id="gamesContainer" class="games-grid"></main>
+                <!-- Faixa compacta de resumo + HLTB (sempre visível no Desktop >=768px; expansível no Mobile) -->
+                <section id="summaryStrip" class="summary-strip" aria-label="Métricas de tempo e acesso ao Analytics">
+                    <div id="timeStatsContainer" class="time-stats-wrapper glass-panel"></div>
+                    <button type="button" id="btnToggleDesktopAnalytics" class="desktop-analytics-toggle"
+                        aria-expanded="false" aria-controls="dashboardGrid">
+                        <i class="fa-solid fa-chart-pie"></i>
+                        <span>Analytics &amp; Gráficos</span>
+                        <i class="fa-solid fa-chevron-down toggle-chevron"></i>
+                    </button>
+                </section>
+
+                <!-- Painel retrátil de KPIs + Gráfico Chart.js (recolhido por padrão para elevar os jogos acima da dobra) -->
+                <section id="dashboardGrid" class="dashboard-grid">
+                    <div id="kpi-container" class="kpi-group"></div>
+
+                    <div class="chart-container glass-panel">
+                        <div class="chart-header">
+                            <span class="chart-title-deco">ANALYTICS // SYSTEM</span>
+                            <div class="chart-controls">
+                                <button type="button" class="chart-tab active" onclick="window.switchChart('platform')"><i
+                                        class="fa-solid fa-gamepad"></i> PLATFORM</button>
+                                <button type="button" class="chart-tab" onclick="window.switchChart('status')"><i
+                                        class="fa-solid fa-chart-pie"></i> STATUS</button>
+                                <button type="button" class="chart-tab" onclick="window.switchChart('dna')"><i class="fa-solid fa-dna"></i>
+                                    DNA</button>
+                                <button type="button" class="chart-tab" onclick="window.switchChart('cost')"><i class="fa-solid fa-coins"></i>
+                                    GASTOS</button>
+                            </div>
+                        </div>
+                        <div class="canvas-wrapper">
+                            <canvas id="collectionChart"></canvas>
+                        </div>
+                        <div id="chartFilterBadge" class="chart-filter-badge hidden" role="button" tabindex="0" onclick="window.clearChartFilter()">
+                            <i class="fa-solid fa-filter"></i> FILTRANDO: <span id="filterName">...</span>
+                            <small>(Limpar)</small>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Active Filters Chips bar -->
+                <div id="activeFiltersContainer" class="hidden"></div>
+
+                <main id="gamesContainer" class="games-grid"></main>
+            </div>
+        </div>
     </div>
 
     <!-- FILTER OVERLAY & DRAWER (nível raiz do body, acima da Bottom Nav mobile) -->
@@ -545,12 +609,11 @@
             <div class="compare-modal-body">
                 <!-- Friend Selector -->
                 <div id="compareFriendSelector">
-                    <p style="color: #ccc; font-size: 0.9rem; margin-bottom: 15px;">
+                    <p class="compare-selector-hint">
                         <i class="fa-solid fa-users"></i> Selecione um amigo para comparar coleções:
                     </p>
                     <div id="compareFriendsList" class="compare-friends-grid">
-                        <!-- Friends will be loaded here -->
-                        <div style="color: #888; text-align: center; padding: 20px; grid-column: 1/-1;">
+                        <div class="compare-loading-state">
                             <i class="fa-solid fa-spinner fa-spin"></i> Carregando amigos...
                         </div>
                     </div>
@@ -560,65 +623,53 @@
                 <div id="compareResults" class="hidden">
                     <!-- Stats Overview -->
                     <div id="compareStats" class="compare-stats-grid">
-                        <div
-                            style="text-align: center; padding: 15px; background: rgba(139,92,246,0.2); border-radius: 12px;">
-                            <div style="font-size: 0.8rem; color: #a78bfa; margin-bottom: 5px;">VOCÊ</div>
-                            <div id="compareMyName" style="font-weight: bold; color: white; font-size: 1.1rem;">-</div>
-                            <div id="compareMyCount"
-                                style="font-size: 2rem; color: #8b5cf6; font-family: var(--font-num);">0</div>
-                            <div style="font-size: 0.75rem; color: #888;">jogos</div>
+                        <div class="compare-stat-box is-mine">
+                            <div class="compare-stat-kicker">VOCÊ</div>
+                            <div id="compareMyName" class="compare-stat-name">-</div>
+                            <div id="compareMyCount" class="compare-stat-num">0</div>
+                            <div class="compare-stat-sub">jogos</div>
                         </div>
-                        <div style="text-align: center;">
-                            <i class="fa-solid fa-arrows-left-right" style="font-size: 1.5rem; color: #666;"></i>
+                        <div class="compare-vs-icon">
+                            <i class="fa-solid fa-arrows-left-right"></i>
                         </div>
-                        <div
-                            style="text-align: center; padding: 15px; background: rgba(59,130,246,0.2); border-radius: 12px;">
-                            <div style="font-size: 0.8rem; color: #60a5fa; margin-bottom: 5px;">AMIGO</div>
-                            <div id="compareFriendName" style="font-weight: bold; color: white; font-size: 1.1rem;">-
-                            </div>
-                            <div id="compareFriendCount"
-                                style="font-size: 2rem; color: #3b82f6; font-family: var(--font-num);">0</div>
-                            <div style="font-size: 0.75rem; color: #888;">jogos</div>
+                        <div class="compare-stat-box is-friend">
+                            <div class="compare-stat-kicker">AMIGO</div>
+                            <div id="compareFriendName" class="compare-stat-name">-</div>
+                            <div id="compareFriendCount" class="compare-stat-num">0</div>
+                            <div class="compare-stat-sub">jogos</div>
                         </div>
                     </div>
 
                     <!-- Summary Cards -->
                     <div class="compare-summary-grid">
-                        <div id="compareCommonCard"
-                            style="text-align: center; padding: 12px; background: rgba(34,197,94,0.2); border-radius: 8px; cursor: pointer; transition: transform 0.2s;"
+                        <button type="button" id="compareCommonCard" class="compare-summary-card is-common"
                             onclick="switchCompareTab('common')">
-                            <div style="font-size: 1.5rem; color: #22c55e; font-family: var(--font-num);"
-                                id="compareCommonCount">0</div>
-                            <div style="font-size: 0.75rem; color: #86efac;">EM COMUM</div>
-                        </div>
-                        <div id="compareMyExclusiveCard"
-                            style="text-align: center; padding: 12px; background: rgba(139,92,246,0.2); border-radius: 8px; cursor: pointer; transition: transform 0.2s;"
+                            <div class="compare-summary-num" id="compareCommonCount">0</div>
+                            <div class="compare-summary-label">EM COMUM</div>
+                        </button>
+                        <button type="button" id="compareMyExclusiveCard" class="compare-summary-card is-mine"
                             onclick="switchCompareTab('mine')">
-                            <div style="font-size: 1.5rem; color: #8b5cf6; font-family: var(--font-num);"
-                                id="compareMyExclusiveCount">0</div>
-                            <div style="font-size: 0.75rem; color: #c4b5fd;">SÓ VOCÊ TEM</div>
-                        </div>
-                        <div id="compareFriendExclusiveCard"
-                            style="text-align: center; padding: 12px; background: rgba(59,130,246,0.2); border-radius: 8px; cursor: pointer; transition: transform 0.2s;"
+                            <div class="compare-summary-num" id="compareMyExclusiveCount">0</div>
+                            <div class="compare-summary-label">SÓ VOCÊ TEM</div>
+                        </button>
+                        <button type="button" id="compareFriendExclusiveCard" class="compare-summary-card is-friend"
                             onclick="switchCompareTab('friend')">
-                            <div style="font-size: 1.5rem; color: #3b82f6; font-family: var(--font-num);"
-                                id="compareFriendExclusiveCount">0</div>
-                            <div style="font-size: 0.75rem; color: #93c5fd;">SÓ AMIGO TEM</div>
-                        </div>
+                            <div class="compare-summary-num" id="compareFriendExclusiveCount">0</div>
+                            <div class="compare-summary-label">SÓ AMIGO TEM</div>
+                        </button>
                     </div>
 
                     <!-- Games List -->
-                    <div id="compareGamesList"
-                        style="background: rgba(0,0,0,0.2); border-radius: 12px; padding: 15px; max-height: 300px; overflow-y: auto;">
-                        <div style="color: #888; text-align: center; padding: 20px;">
+                    <div id="compareGamesList" class="compare-games-list">
+                        <div class="compare-empty-hint">
                             Clique em uma categoria acima para ver os jogos
                         </div>
                     </div>
                 </div>
 
                 <!-- Back Button -->
-                <div id="compareBackBtn" class="hidden" style="margin-top: 15px;">
-                    <button onclick="resetCompareModal()" class="btn-secondary" style="width: 100%;">
+                <div id="compareBackBtn" class="hidden compare-back-wrap">
+                    <button type="button" onclick="resetCompareModal()" class="btn-secondary full-width">
                         <i class="fa-solid fa-arrow-left"></i> Escolher outro amigo
                     </button>
                 </div>

@@ -1,0 +1,103 @@
+/* ==========================================================================
+   GAMEVAULT DESIGN SYSTEM — DARK GAMING PREMIUM (PS5 / SteamOS / Linear Dark)
+   Camadas oficiais CSS Cascade Layers (@layer) + tokens semânticos em oklch()
+   ========================================================================== */
+
+@layer reset, tokens, base, layout, components, mobile, utilities;
+
+@layer tokens {
+    :root {
+        /* --- Superfícies em Camadas (oklch) --- */
+        --surface-0: oklch(13.5% 0.014 265);
+        --surface-1: oklch(17.5% 0.016 265);
+        --surface-2: oklch(21.5% 0.018 265);
+        --surface-3: oklch(25.5% 0.02 265);
+        --surface-glass: oklch(16% 0.016 265 / 0.86);
+        --surface-glass-strong: oklch(15% 0.016 265 / 0.95);
+
+        /* --- Bordas Sutis (1px refinadas) --- */
+        --border-subtle: oklch(100% 0 0 / 0.07);
+        --border-default: oklch(100% 0 0 / 0.12);
+        --border-strong: oklch(100% 0 0 / 0.22);
+        --border-accent: oklch(64% 0.22 12 / 0.5);
+
+        /* --- Acentos Semânticos Calibrados (oklch) --- */
+        --accent-primary: oklch(64% 0.22 12);
+        --accent-primary-glow: oklch(64% 0.22 12 / 0.35);
+        --accent-cyan: oklch(74% 0.15 220);
+        --accent-cyan-glow: oklch(74% 0.15 220 / 0.32);
+        --accent-emerald: oklch(76% 0.17 160);
+        --accent-amber: oklch(78% 0.16 78);
+        --accent-violet: oklch(66% 0.21 295);
+        --accent-violet-glow: oklch(66% 0.21 295 / 0.32);
+        --accent-gold: oklch(84% 0.16 88);
+
+        /* --- Tipografia & Contraste WCAG AA --- */
+        --text-primary: oklch(97% 0.004 260);
+        --text-secondary: oklch(83% 0.012 260);
+        --text-muted: oklch(70% 0.015 260);
+
+        --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        --font-display: 'Orbitron', 'Inter', sans-serif;
+
+        /* Escala tipográfica com piso mínimo legível >= 11px */
+        --text-xs: 0.6875rem;   /* 11px */
+        --text-sm: 0.8125rem;   /* 13px */
+        --text-base: 0.9375rem; /* 15px */
+        --text-lg: 1.125rem;    /* 18px */
+        --text-xl: 1.375rem;    /* 22px */
+
+        /* --- Espaçamento, Raios & Elevações --- */
+        --space-1: 4px;
+        --space-2: 8px;
+        --space-3: 12px;
+        --space-4: 16px;
+        --space-5: 20px;
+        --space-6: 24px;
+        --space-8: 32px;
+
+        --radius-sm: 8px;
+        --radius-md: 12px;
+        --radius-lg: 16px;
+        --radius-xl: 20px;
+        --radius-pill: 999px;
+
+        --shadow-sm: 0 2px 8px oklch(0% 0 0 / 0.28);
+        --shadow-md: 0 10px 28px -8px oklch(0% 0 0 / 0.52);
+        --shadow-lg: 0 24px 56px -12px oklch(0% 0 0 / 0.72);
+
+        /* --- Dimensões do Shell Desktop --- */
+        --sidebar-width: 248px;
+        --sidebar-collapsed-width: 72px;
+        --topbar-height: 64px;
+
+        /* --- Z-Index Layers --- */
+        --z-app: 10;
+        --z-header: 40;
+        --z-sidebar: 45;
+        --z-modal: 3000;
+        --z-toast: 4000;
+        --z-loader: 9999;
+
+        /* --- Aliases Retrocompatíveis (mapeados aos tokens oklch) --- */
+        --bg-dark: var(--surface-0);
+        --bg-card-glass: var(--surface-glass);
+        --primary: var(--accent-violet);
+        --primary-glow: var(--accent-violet-glow);
+        --secondary: var(--accent-cyan);
+        --secondary-glow: var(--accent-cyan-glow);
+        --success: var(--accent-emerald);
+        --warning: var(--accent-amber);
+        --danger: var(--accent-primary);
+        --gold: var(--accent-gold);
+        --text-main: var(--text-primary);
+        --font-ui: var(--font-sans);
+        --font-primary: var(--font-sans);
+        --font-num: var(--font-display);
+
+        --grad-primary: linear-gradient(135deg, var(--accent-violet), var(--accent-cyan));
+        --grad-cta: linear-gradient(135deg, var(--accent-primary), var(--accent-violet));
+        --grad-glass-border: linear-gradient(135deg, oklch(100% 0 0 / 0.24), oklch(100% 0 0 / 0.06) 50%, oklch(100% 0 0 / 0.2));
+        --grad-card-overlay: linear-gradient(to top, oklch(10% 0.012 265 / 0.96) 0%, oklch(10% 0.012 265 / 0.55) 48%, transparent 100%);
+    }
+}

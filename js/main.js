@@ -23,6 +23,7 @@ import {
     renderUserList,
     applyAdvancedFilters,
     modalFocusManager,
+    openFeedbackModal,
 } from './modules/ui.js'
 import { initMobileTouchHandlers, handleOrientationChange, initNetworkDetection } from './modules/mobile.js'
 import './modules/tv.js'
@@ -522,6 +523,77 @@ const setupGlobalEvents = () => {
     safeClick('btnCloseModal', () => toggleModal(false))
     safeClick('btnExport', () => exportData())
     safeClick('btnCompare', () => handleCompareClick())
+    safeClick('btnSidebarFeedback', () => openFeedbackModal())
+
+    // --- SIDEBAR DESKTOP RECOLHÍVEL (248px <-> 72px com persistência localStorage) ---
+    const appContainerEl = document.getElementById('appContainer')
+    const btnToggleSidebar = document.getElementById('btnToggleSidebar')
+    const applySidebarCollapsed = (collapsed) => {
+        if (appContainerEl) appContainerEl.classList.toggle('is-sidebar-collapsed', collapsed)
+        if (btnToggleSidebar) {
+            btnToggleSidebar.setAttribute('aria-expanded', collapsed ? 'false' : 'true')
+            btnToggleSidebar.setAttribute('aria-label', collapsed ? 'Expandir menu lateral' : 'Recolher menu lateral')
+            btnToggleSidebar.title = collapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'
+        }
+        try {
+            localStorage.setItem('gv_sidebar_collapsed', collapsed ? '1' : '0')
+        } catch {
+            // Ignora restrição de storage
+        }
+        if (typeof window.Chart !== 'undefined') {
+            window.requestAnimationFrame(() => {
+                const canvas = document.getElementById('collectionChart')
+                const chart = canvas ? window.Chart.getChart(canvas) : null
+                if (chart) chart.resize()
+            })
+        }
+    }
+    try {
+        if (localStorage.getItem('gv_sidebar_collapsed') === '1') {
+            applySidebarCollapsed(true)
+        }
+    } catch {
+        // Ignora
+    }
+    if (btnToggleSidebar) {
+        btnToggleSidebar.addEventListener('click', () => {
+            const nextCollapsed = !appContainerEl?.classList.contains('is-sidebar-collapsed')
+            applySidebarCollapsed(nextCollapsed)
+        })
+    }
+
+    // --- ANALYTICS & GRÁFICOS RETRÁTIL NO DESKTOP ---
+    const toggleDesktopAnalytics = (forceState) => {
+        const dash = document.getElementById('dashboardGrid')
+        if (!dash) return
+        const nextExpanded =
+            typeof forceState === 'boolean' ? forceState : !dash.classList.contains('is-desktop-expanded')
+        dash.classList.toggle('is-desktop-expanded', nextExpanded)
+
+        const triggers = [
+            document.getElementById('btnToggleDesktopAnalytics'),
+            document.getElementById('btnSidebarAnalytics'),
+        ].filter(Boolean)
+        triggers.forEach((btn) => {
+            btn.setAttribute('aria-expanded', nextExpanded ? 'true' : 'false')
+            btn.classList.toggle('is-active', nextExpanded)
+        })
+
+        if (nextExpanded && typeof window.Chart !== 'undefined') {
+            window.requestAnimationFrame(() => {
+                const canvas = document.getElementById('collectionChart')
+                const chart = canvas ? window.Chart.getChart(canvas) : null
+                if (chart) chart.resize()
+            })
+        }
+    }
+    safeClick('btnToggleDesktopAnalytics', () => toggleDesktopAnalytics())
+    safeClick('btnSidebarAnalytics', () => {
+        if (appStore.get().filter === 'feed') {
+            document.querySelector('#desktopSidebar .tab-btn[data-tab="collection"]')?.click()
+        }
+        toggleDesktopAnalytics()
+    })
 
     // --- FILTROS AVANÇADOS (A11y: inert quando fechado + retorno de foco) ---
     const filterDrawerEl = document.getElementById('filterDrawer')
@@ -555,11 +627,10 @@ const setupGlobalEvents = () => {
     safeClick('fdCloseBtn', closeFilters)
     safeClick('filterOverlay', closeFilters)
 
-    // A11y teclado em elementos clicáveis do header/gráfico
-    const logoEl = document.querySelector('.glass-header .logo')
-    if (logoEl) {
+    // A11y teclado em elementos clicáveis do header/sidebar/gráfico
+    document.querySelectorAll('.glass-header .logo, .sidebar-logo').forEach((logoEl) => {
         logoEl.addEventListener('keydown', (e) => activateButtonOnKey(e, () => window.handleLogoClick?.()))
-    }
+    })
     const chartBadgeEl = document.getElementById('chartFilterBadge')
     if (chartBadgeEl) {
         chartBadgeEl.addEventListener('keydown', (e) => activateButtonOnKey(e, () => window.clearChartFilter?.()))

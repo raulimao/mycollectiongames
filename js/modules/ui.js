@@ -159,6 +159,51 @@ export const calculateInvestment = (games) => {
 
 export const formatMoney = (value) => Number(value || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 
+const VIEW_TITLES = {
+    collection: 'Coleção',
+    wishlist: 'Desejados',
+    backlog: 'Backlog',
+    store: 'À Venda',
+    sold: 'Vendidos',
+    feed: 'Feed Social',
+}
+
+const updateDesktopSidebarState = (state) => {
+    const activeFilter = state.filter || 'collection'
+    const isShared = Boolean(state.isSharedMode)
+    const isOwner = Boolean(!isShared && state.user)
+    const statsSource = state.allGamesStats || state.games || []
+
+    const titleEl = document.getElementById('desktopViewTitle')
+    if (titleEl) {
+        titleEl.textContent = VIEW_TITLES[activeFilter] || 'Coleção'
+    }
+
+    const sidebar = document.getElementById('desktopSidebar')
+    if (!sidebar) return
+
+    sidebar.querySelectorAll('[data-owner-only="true"]').forEach((el) => {
+        el.classList.toggle('hidden', !isOwner)
+    })
+
+    sidebar.querySelectorAll('.tab-btn[data-tab]').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.tab === activeFilter)
+    })
+
+    const counts = {
+        collection: statsSource.filter((g) => !['Vendido', 'Backlog', 'Desejado'].includes(g.status)).length,
+        wishlist: statsSource.filter((g) => g.status === 'Desejado').length,
+        backlog: statsSource.filter((g) => ['Backlog', 'Jogando'].includes(g.status)).length,
+        store: statsSource.filter((g) => g.status === 'À venda').length,
+        sold: statsSource.filter((g) => g.status === 'Vendido').length,
+    }
+
+    Object.entries(counts).forEach(([tabKey, count]) => {
+        const badge = sidebar.querySelector(`[data-count-tab="${tabKey}"]`)
+        if (badge) badge.textContent = String(count)
+    })
+}
+
 // --- RENDER MAIN ---
 export const renderApp = (state) => {
     const DOM = getDOM()
@@ -166,6 +211,7 @@ export const renderApp = (state) => {
     const currentUser = state.user
 
     renderHeader(state, DOM, currentUser, isShared)
+    updateDesktopSidebarState(state)
 
     const controlsPanel = document.querySelector('.controls-panel')
     const costTab = document.querySelectorAll('.chart-tab')[3]
@@ -181,19 +227,14 @@ export const renderApp = (state) => {
         if (btnAddGame) btnAddGame.classList.add('hidden')
         if (btnExport) btnExport.classList.add('hidden')
         if (costTab) costTab.style.display = 'none'
-        if (DOM.xpContainer) DOM.xpContainer.classList.add('hidden') // Hide XP for visitors
-
-
     } else {
         if (btnAddGame) btnAddGame.classList.remove('hidden')
         if (btnExport) btnExport.classList.remove('hidden')
         if (costTab) costTab.style.display = 'block'
-        if (DOM.xpContainer) DOM.xpContainer.classList.remove('hidden') // Show XP for owner
-
-
     }
 
     const dashboardGrid = document.getElementById('dashboardGrid')
+    const summaryStrip = document.getElementById('summaryStrip')
     const mobileSummaryBar = document.getElementById('mobileSummaryBar')
 
     if (state.filter === 'feed') {
@@ -204,6 +245,7 @@ export const renderApp = (state) => {
         if (timeStatsContainer) timeStatsContainer.style.display = 'none'
         const recSection = document.getElementById('recommendationsSection')
         if (recSection) recSection.style.display = 'none'
+        if (summaryStrip) summaryStrip.classList.add('hidden')
         if (dashboardGrid) dashboardGrid.classList.add('hidden')
         if (mobileSummaryBar) mobileSummaryBar.classList.add('hidden')
         renderMobileBottomNav(state)
@@ -211,6 +253,7 @@ export const renderApp = (state) => {
         return
     }
 
+    if (summaryStrip) summaryStrip.classList.remove('hidden')
     if (dashboardGrid) dashboardGrid.classList.remove('hidden')
     if (mobileSummaryBar) mobileSummaryBar.classList.remove('hidden')
     if (DOM.kpi) DOM.kpi.style.display = ''
@@ -1444,9 +1487,17 @@ export const openGameDetails = async (game, isShared) => {
             }
         }
     } else {
-        // Handle Error / Null Case
-        descEl.innerHTML = '<span style="color:var(--text-muted)">Não foi possível carregar os detalhes adicionais (API).</span>'
-        if (videoArea) videoArea.innerHTML = '<div style="padding:20px; text-align:center; color:#666">Media Center indisponível offline.</div>'
+        // Handle Error / Null Case — estado offline elegante com tokens Dark Gaming Premium
+        descEl.innerHTML = '<span>Detalhes extras temporariamente indisponíveis. Os dados da sua coleção permanecem intactos no painel ao lado.</span>'
+        if (videoArea) {
+            videoArea.innerHTML = `
+                <div class="detail-offline-card">
+                    <i class="fa-solid fa-film"></i>
+                    <strong>Media Center indisponível no momento</strong>
+                    <p>Trailers e sinopse estendida dependem do proxy RAWG/YouTube ativo.</p>
+                </div>
+            `
+        }
         mcEl.style.display = 'none'
         linkEl.classList.add('hidden')
     }
@@ -1952,36 +2003,55 @@ export const renderRecommendations = async (allGames) => {
         recSection = document.createElement('div')
         recSection.id = 'recommendationsSection'
         recSection.className = 'recommendations-section glass-panel'
-        recSection.style.marginTop = '20px'
-        recSection.style.marginBottom = '20px'
-        recSection.style.padding = '20px'
+        recSection.style.marginTop = '4px'
+        recSection.style.marginBottom = '16px'
+        recSection.style.padding = '18px 20px'
 
-        const controlsPanel = document.querySelector('.controls-panel')
-        if (controlsPanel && controlsPanel.parentNode) {
-            controlsPanel.parentNode.insertBefore(recSection, controlsPanel.nextSibling)
+        const gamesContainer = document.getElementById('gamesContainer')
+        if (gamesContainer && gamesContainer.parentNode) {
+            gamesContainer.parentNode.insertBefore(recSection, gamesContainer)
         }
     }
 
     recSection.style.display = 'block'
+    const isRecCollapsed = recSection.classList.contains('is-collapsed')
     recSection.innerHTML = `
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 15px;">
-            <h3 style="margin:0; font-family: var(--font-display); color: var(--primary);">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom: ${isRecCollapsed ? '0' : '15px'};">
+            <h3 style="margin:0; font-family: var(--font-display); color: var(--accent-violet); font-size: 1rem;">
                 <i class="fa-solid fa-dna"></i> DESCOBERTA DNA
             </h3>
-            <button id="btnRefreshRecs" class="btn-small" style="background: rgba(255,255,255,0.05); border-color: rgba(255,255,255,0.1);">
-                <i class="fa-solid fa-arrows-rotate"></i> ATUALIZAR
-            </button>
+            <div style="display:flex; align-items:center; gap:8px;">
+                <button type="button" id="btnToggleRecsSection" class="rec-toggle-btn" aria-expanded="${isRecCollapsed ? 'false' : 'true'}">
+                    <i class="fa-solid fa-chevron-${isRecCollapsed ? 'down' : 'up'}"></i>
+                    <span>${isRecCollapsed ? 'Expandir' : 'Recolher'}</span>
+                </button>
+                <button type="button" id="btnRefreshRecs" class="btn-small" style="background: var(--surface-2); border-color: var(--border-default); color: var(--text-secondary);">
+                    <i class="fa-solid fa-arrows-rotate"></i> ATUALIZAR
+                </button>
+            </div>
         </div>
         <div class="recs-filters">
             <div class="rec-pill active" data-filter="top">Top Match</div>
             <div class="rec-pill" data-filter="discovery">Novos Horizontes</div>
             <div class="rec-pill" data-filter="essentials">Clássicos</div>
         </div>
-        <div id="recsLoading" style="text-align:center; padding: 20px; color: #888;">
+        <div id="recsLoading" style="text-align:center; padding: 20px; color: var(--text-muted);">
             <i class="fa-solid fa-spinner fa-spin"></i> Analisando seu DNA Gamer e buscando no RAWG...
         </div>
         <div id="recsContent" class="hidden"></div>
     `
+
+    const toggleRecBtn = recSection.querySelector('#btnToggleRecsSection')
+    if (toggleRecBtn) {
+        toggleRecBtn.addEventListener('click', () => {
+            const collapsed = recSection.classList.toggle('is-collapsed')
+            toggleRecBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true')
+            toggleRecBtn.innerHTML = `
+                <i class="fa-solid fa-chevron-${collapsed ? 'down' : 'up'}"></i>
+                <span>${collapsed ? 'Expandir' : 'Recolher'}</span>
+            `
+        })
+    }
 
     document.getElementById('btnRefreshRecs').onclick = async () => {
         const module = await import('./recommender.js')
@@ -3036,8 +3106,12 @@ const renderMobileSummaryBar = (allGames = [], isShared = false, currentFilter =
             ? `<span class="mobile-summary-chip is-accent"><i class="fa-solid fa-clock"></i> ${mainHours}h</span>`
             : ''
 
+    const summaryStrip = document.getElementById('summaryStrip')
     if (dashboardGrid) {
         dashboardGrid.classList.toggle('mobile-expanded', mobileDashboardExpanded)
+    }
+    if (summaryStrip) {
+        summaryStrip.classList.toggle('mobile-expanded', mobileDashboardExpanded)
     }
 
     bar.innerHTML = `
@@ -3058,6 +3132,9 @@ const renderMobileSummaryBar = (allGames = [], isShared = false, currentFilter =
             mobileDashboardExpanded = !mobileDashboardExpanded
             if (dashboardGrid) {
                 dashboardGrid.classList.toggle('mobile-expanded', mobileDashboardExpanded)
+            }
+            if (summaryStrip) {
+                summaryStrip.classList.toggle('mobile-expanded', mobileDashboardExpanded)
             }
             toggleBtn.setAttribute('aria-expanded', mobileDashboardExpanded ? 'true' : 'false')
             toggleBtn.innerHTML = `

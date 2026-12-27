@@ -97,6 +97,60 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await page.evaluate(() => window.gameTV.toggle())
         await expect(page.locator('.winbox')).toHaveCount(0)
 
+        // 1f. Fase 11.2 — Desktop App Shell (1440x900) & Ultrawide (2560x1080)
+        await page.setViewportSize({ width: 1440, height: 900 })
+        await expect(page.locator('#desktopSidebar')).toBeVisible()
+        const shellDesktop = await page.evaluate(() => {
+            const sidebar = document.getElementById('desktopSidebar')
+            const header = document.querySelector('.glass-header')
+            const firstCard = document.querySelector('.game-card')
+            const feedTab = document.querySelector('#desktopSidebar [data-tab="feed"]')
+            const sidebarRect = sidebar.getBoundingClientRect()
+            const feedRect = feedTab.getBoundingClientRect()
+            return {
+                sidebarWidth: Math.round(sidebarRect.width),
+                headerTop: Math.round(header.getBoundingClientRect().top),
+                firstCardY: Math.round(firstCard.getBoundingClientRect().top),
+                feedVisible: feedRect.right <= sidebarRect.right + 1 && feedRect.width > 0,
+                overflowX: document.documentElement.scrollWidth > window.innerWidth,
+            }
+        })
+        expect(shellDesktop.sidebarWidth).toBeGreaterThanOrEqual(240)
+        expect(shellDesktop.headerTop).toBe(0)
+        expect(shellDesktop.firstCardY).toBeLessThanOrEqual(260)
+        expect(shellDesktop.feedVisible).toBe(true)
+        expect(shellDesktop.overflowX).toBe(false)
+
+        // Recolher e restaurar Sidebar Desktop (aguarda transição CSS de 220ms com expect.poll)
+        await page.click('#btnToggleSidebar')
+        await expect
+            .poll(async () =>
+                page.evaluate(() => Math.round(document.getElementById('desktopSidebar').getBoundingClientRect().width))
+            )
+            .toBeLessThanOrEqual(80)
+        await page.click('#btnToggleSidebar')
+        await expect
+            .poll(async () =>
+                page.evaluate(() => Math.round(document.getElementById('desktopSidebar').getBoundingClientRect().width))
+            )
+            .toBeGreaterThanOrEqual(240)
+
+        // Aba Feed no Desktop oculta busca e filtros na Topbar
+        await page.click('#desktopSidebar button.tab-btn[data-tab="feed"]')
+        await expect(page.locator('#searchInput')).toBeHidden()
+        await expect(page.locator('#btnOpenFilters')).toBeHidden()
+        await page.click('#desktopSidebar button.tab-btn[data-tab="collection"]')
+        await expect(page.locator('#searchInput')).toBeVisible()
+
+        // Ultrawide 2560x1080: zero overflow e 1o card acima da dobra
+        await page.setViewportSize({ width: 2560, height: 1080 })
+        const ultrawideMetrics = await page.evaluate(() => ({
+            overflowX: document.documentElement.scrollWidth > window.innerWidth,
+            firstCardY: Math.round(document.querySelector('.game-card').getBoundingClientRect().top),
+        }))
+        expect(ultrawideMetrics.overflowX).toBe(false)
+        expect(ultrawideMetrics.firstCardY).toBeLessThanOrEqual(260)
+
         expect(pageErrors).toEqual([])
         expect(consoleErrors).toEqual([])
         expect(cspViolations).toEqual([])
@@ -155,6 +209,12 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await expect(page.locator('#globalLoader')).toHaveClass(/hidden/, { timeout: 15000 })
         await expect(page.locator('#appContainer')).toBeVisible()
         await expect(page.locator('.game-card')).toHaveCount(3)
+
+        // Fase 11.2: Analytics inicia recolhido no desktop e abre sob demanda via Sidebar
+        await expect(page.locator('#dashboardGrid')).toBeHidden()
+        await page.click('#btnSidebarAnalytics')
+        await expect(page.locator('#dashboardGrid')).toBeVisible()
+        await expect(page.locator('#btnSidebarAnalytics')).toHaveAttribute('aria-expanded', 'true')
 
         // Modo STATUS (coleção contém 'À venda', que antes disparava ReferenceError no modo status)
         await page.click('button.chart-tab:has-text("STATUS")')

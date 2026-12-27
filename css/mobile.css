@@ -4,6 +4,7 @@
    Zero desktop leaks, zero dead selectors, zero !important abuse.
    ===================================================== */
 
+@layer mobile {
 @media (max-width: 767px) {
     html,
     body {
@@ -16,6 +17,16 @@
         background-attachment: scroll;
     }
 
+    .desktop-sidebar,
+    .desktop-view-heading,
+    .desktop-analytics-toggle {
+        display: none;
+    }
+
+    .mobile-header-logo {
+        display: inline-flex;
+    }
+
     .app-container {
         display: flex;
         flex-direction: column;
@@ -24,14 +35,27 @@
         margin: 0;
     }
 
+    .workspace-main {
+        display: flex;
+        flex-direction: column;
+        width: 100%;
+    }
+
+    .workspace-content {
+        display: flex;
+        flex-direction: column;
+        padding: 0;
+        gap: 0;
+        max-width: 100%;
+    }
+
     /* Hierarquia Mobile: Desejados do usuário antes do Recommender */
-    .glass-header { order: 1; }
-    #mobileSummaryBar { order: 2; }
+    #mobileSummaryBar { order: 1; }
+    #summaryStrip { order: 2; display: none; margin-bottom: 10px; }
+    #summaryStrip.mobile-expanded { display: block; }
     #dashboardGrid { order: 3; }
-    .controls-panel { order: 4; }
-    #activeFiltersContainer { order: 5; }
-    #gamesContainer { order: 6; }
-    #tabContentContainer { order: 7; }
+    #activeFiltersContainer { order: 4; }
+    #gamesContainer { order: 5; }
     #recommendationsSection { order: 8; }
 
     /* Reduce expensive blur on mobile GPUs */
@@ -55,13 +79,32 @@
     .glass-header {
         position: sticky;
         top: 6px;
+        height: auto;
         min-height: 52px;
         padding: 6px 10px;
         margin-bottom: 10px;
         border-radius: 14px;
         gap: 8px;
-        flex-wrap: nowrap;
+        flex-wrap: wrap;
         align-items: center;
+    }
+
+    .glass-header .controls-panel {
+        order: 3;
+        flex: 1 0 100%;
+        width: 100%;
+        padding: 4px 0 2px;
+        margin: 0;
+        background: transparent;
+        border: none;
+    }
+
+    .glass-header .controls-panel.is-feed-mode {
+        display: none;
+    }
+
+    .glass-header .controls-panel .main-wrapper {
+        max-width: 100%;
     }
 
     .header-left {
@@ -476,6 +519,9 @@
 
     .card-img-wrapper {
         height: 100%;
+        min-height: 0;
+        max-height: none;
+        aspect-ratio: auto;
     }
 
     /* Poster Clean: ocultar mini-tags secundárias na grade mobile (disponíveis em #gameDetailModal), zerando colisão com Metacritic */
@@ -517,7 +563,7 @@
     }
 
     .price-tag {
-        font-size: 0.65rem;
+        font-size: var(--text-xs);
         padding: 2px 5px;
         white-space: nowrap;
         flex-shrink: 0;
@@ -525,7 +571,7 @@
     }
 
     .game-card .badge {
-        font-size: 0.58rem;
+        font-size: var(--text-xs);
         padding: 2px 5px;
         white-space: nowrap;
         overflow: hidden;
@@ -541,12 +587,12 @@
     }
 
     .hltb-metric {
-        font-size: 0.66rem;
+        font-size: var(--text-xs);
         white-space: nowrap;
     }
 
     .hltb-metric i {
-        font-size: 0.66rem;
+        font-size: var(--text-xs);
     }
 
     /* Recommendations Carousel in Wishlist */
@@ -646,7 +692,7 @@
         align-items: center;
         justify-content: center;
         gap: 3px;
-        font-size: 0.65rem;
+        font-size: var(--text-xs);
         font-weight: 600;
         font-family: var(--font-ui);
         border-radius: 10px;
@@ -2049,3 +2095,4 @@
         scroll-behavior: auto !important;
     }
 }
+} /* end @layer mobile */
