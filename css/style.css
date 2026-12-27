@@ -23,7 +23,9 @@
     --grad-card-overlay: linear-gradient(to top, rgba(10, 10, 12, 0.95) 0%, rgba(10, 10, 12, 0.4) 60%, transparent 100%);
 
     --font-ui: 'Inter', sans-serif;
+    --font-primary: var(--font-ui);
     --font-num: 'Orbitron', sans-serif;
+    --font-display: var(--font-num);
 
     /* Z-Index Layers */
 
@@ -38,6 +40,15 @@
     margin: 0;
     padding: 0;
     box-sizing: border-box;
+}
+
+:focus-visible {
+    outline: 2px solid var(--secondary, #38bdf8);
+    outline-offset: 2px;
+}
+
+:focus:not(:focus-visible) {
+    outline: none;
 }
 
 body {
@@ -163,59 +174,6 @@ body {
     border: 2px solid var(--secondary);
     box-shadow: 0 0 10px var(--secondary-glow);
     object-fit: cover;
-}
-
-/* XP BAR */
-.xp-display {
-    flex: 1;
-    max-width: 300px;
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    animation: fadeIn 0.5s ease-out;
-}
-
-@media(max-width: 768px) {
-    .xp-display {
-        display: none;
-    }
-}
-
-.xp-info {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    font-family: var(--font-num);
-}
-
-.level-badge {
-    color: var(--gold);
-    font-weight: 800;
-    font-size: 0.9rem;
-    text-shadow: 0 0 10px rgba(255, 215, 0, 0.4);
-}
-
-.xp-label {
-    color: var(--text-muted);
-    font-size: 0.7rem;
-    letter-spacing: 1px;
-}
-
-.xp-bar-bg {
-    width: 100%;
-    height: 6px;
-    background: rgba(255, 255, 255, 0.1);
-    border-radius: 3px;
-    overflow: hidden;
-    position: relative;
-}
-
-.xp-bar-fill {
-    height: 100%;
-    background: linear-gradient(90deg, var(--gold), var(--primary));
-    width: 0%;
-    transition: width 1s ease-in-out;
-    box-shadow: 0 0 10px var(--primary-glow);
 }
 
 /* --- GRID & COMPONENTS --- */
@@ -413,32 +371,6 @@ body {
         display: flex;
         align-items: center;
         gap: 15px;
-    }
-
-
-    .btn-success {
-        background: linear-gradient(135deg, #10b981, #059669);
-        color: white;
-        border: none;
-        padding: 10px 20px;
-        border-radius: 8px;
-        font-weight: 700;
-        cursor: pointer;
-        font-family: var(--font-num);
-        transition: all 0.3s ease;
-        text-transform: uppercase;
-        font-size: 0.85rem;
-        box-shadow: 0 4px 15px rgba(16, 185, 129, 0.3);
-    }
-
-    .btn-success:hover {
-        transform: translateY(-2px);
-        box-shadow: 0 6px 20px rgba(16, 185, 129, 0.5);
-        filter: brightness(1.1);
-    }
-
-    .btn-success:active {
-        transform: translateY(1px);
     }
 
     .feed-nick {

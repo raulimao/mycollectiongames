@@ -343,33 +343,40 @@ const GameService = {
         }
     },
 
-    async searchRawg(query) {
+    async searchRawg(query, { signal } = {}) {
         if (!query || query.length < 3) return []
+        if (signal?.aborted) return []
         const cacheKey = `search_${query.toLowerCase()}`
         const cached = await CacheService.get(cacheKey)
         if (cached) return cached
 
         // 1. Tenta Smart Proxy resiliente (com fallback Steam + HLTB) via proxy.js
         try {
-            const json = await postProxyJson('/proxy/rawg/search', { query }, 4000)
+            const json = await postProxyJson('/proxy/rawg/search', { query }, 4000, signal)
+            if (signal?.aborted) return []
             if (Array.isArray(json?.results) && json.results.length > 0) {
                 CacheService.set(cacheKey, json.results, 60)
                 return json.results
             }
         } catch (err) {
+            if (signal?.aborted || err?.name === 'AbortError') return []
             console.warn('[Proxy] endpoint falhou:', err?.message || err)
         }
 
         // 2. Fallback direto RAWG (somente se o usuário configurou chave própria em localStorage)
-        if (!Config.isRawgConfigured()) return []
+        if (!Config.isRawgConfigured() || signal?.aborted) return []
         try {
             const rawgKey = encodeURIComponent(Config.RAWG_API_KEY)
             const url = `https://api.rawg.io/api/games?key=${rawgKey}&search=${encodeURIComponent(query)}&page_size=10&search_exact=false`
             Diagnostics.logNetwork(true, 'GET', url)
             const ctrl = new AbortController()
+            const onAbort = () => ctrl.abort()
+            if (signal) signal.addEventListener('abort', onAbort, { once: true })
             const tid = setTimeout(() => ctrl.abort(), 2500)
             const res = await fetch(url, { signal: ctrl.signal })
             clearTimeout(tid)
+            if (signal) signal.removeEventListener('abort', onAbort)
+            if (signal?.aborted) return []
             if (res.ok) {
                 const data = await res.json()
                 if (data.results && data.results.length > 0) {

@@ -11,8 +11,17 @@ import {
     getFeedbackCooldownRemaining,
 } from '../utils/feedback.js'
 import { computeHLTBTimeStats, parseCardHLTBAndVisibleTags } from '../utils/hltbStats.js'
+import {
+    DEFAULT_GAME_COVER_DATA_URI,
+    createLatestRequestGuard,
+    activateButtonOnKey,
+    createModalFocusManager,
+} from '../utils/uiHelpers.js'
+import { PINNED_CDN_URLS, loadScriptOnce } from '../utils/lazyLoader.js'
 import { formatPlatformBadge } from './recommender.js'
-// blockchain import removed
+
+const detailRequestGuard = createLatestRequestGuard()
+export const modalFocusManager = createModalFocusManager()
 
 // Cache DOM Helper
 const getDOM = () => ({
@@ -127,8 +136,12 @@ window.updateVideoContext = async (type, btn, videoUrl = null) => {
 }
 
 window.closeGameDetailModal = () => {
+    detailRequestGuard.invalidate()
     const modal = document.getElementById('gameDetailModal')
-    if (modal) modal.classList.add('hidden')
+    if (modal) {
+        modal.classList.add('hidden')
+        modalFocusManager.restoreFocus(modal)
+    }
 
     // Stop Video Playback
     const container = document.getElementById('videoPlayerContainer')
@@ -444,11 +457,11 @@ const renderHeader = (state, DOM, currentUser, isShared) => {
                 </div>
 
                 <div class="header-social-stats">
-                    <div class="header-stat-btn" title="Seguidores" onclick="window.openNetwork('followers')">
+                    <div class="header-stat-btn" role="button" tabindex="0" data-network-tab="followers" title="Seguidores" onclick="window.openNetwork('followers')">
                         <strong>${followers_count}</strong>
                         <span>Seguidores</span>
                     </div>
-                    <div class="header-stat-btn" title="Seguindo" onclick="window.openNetwork('following')">
+                    <div class="header-stat-btn" role="button" tabindex="0" data-network-tab="following" title="Seguindo" onclick="window.openNetwork('following')">
                         <strong>${following_count}</strong>
                         <span>Seguindo</span>
                     </div>
@@ -463,11 +476,11 @@ const renderHeader = (state, DOM, currentUser, isShared) => {
         centerHtml = `
             <div class="header-center-wrap">
                 <div class="header-social-stats">
-                    <div class="header-stat-btn" title="Seguidores" onclick="window.openNetwork('followers')">
+                    <div class="header-stat-btn" role="button" tabindex="0" data-network-tab="followers" title="Seguidores" onclick="window.openNetwork('followers')">
                         <strong>${followers_count}</strong>
                         <span>Seguidores</span>
                     </div>
-                    <div class="header-stat-btn" title="Seguindo" onclick="window.openNetwork('following')">
+                    <div class="header-stat-btn" role="button" tabindex="0" data-network-tab="following" title="Seguindo" onclick="window.openNetwork('following')">
                         <strong>${following_count}</strong>
                         <span>Seguindo</span>
                     </div>
@@ -476,7 +489,14 @@ const renderHeader = (state, DOM, currentUser, isShared) => {
         `
     }
 
-    if (DOM.headerActions) DOM.headerActions.innerHTML = centerHtml
+    if (DOM.headerActions) {
+        DOM.headerActions.innerHTML = centerHtml
+        DOM.headerActions.querySelectorAll('.header-stat-btn').forEach((statBtn) => {
+            statBtn.addEventListener('keydown', (e) => {
+                activateButtonOnKey(e, () => window.openNetwork?.(statBtn.dataset.networkTab || 'followers'))
+            })
+        })
+    }
 
     // Root-level portal for floating panels (#mobileMenu & #notifPanel) so they never get trapped inside .glass-header stacking context
     let floatingRoot = document.getElementById('floatingPanelsRoot')
@@ -980,7 +1000,7 @@ const renderGrid = (visibleGames, isShared, totalCount = 0) => {
         }
 
         const badgeClass = getBadgeClass(game.status)
-        const bgImage = game.image_url || 'https://via.placeholder.com/400x600?text=No+Cover'
+        const bgImage = game.image_url || DEFAULT_GAME_COVER_DATA_URI
 
         // Image Wrapper
         const imgWrapper = document.createElement('div')
@@ -1195,8 +1215,9 @@ const renderGrid = (visibleGames, isShared, totalCount = 0) => {
 export const openGameDetails = async (game, isShared) => {
     const modal = document.getElementById('gameDetailModal')
     if (!modal) return
+    const reqToken = detailRequestGuard.next()
     document.getElementById('detailTitle').innerText = game.title.toUpperCase()
-    document.getElementById('detailHero').style.backgroundImage = `url('${game.image_url}')`
+    document.getElementById('detailHero').style.backgroundImage = `url('${game.image_url || DEFAULT_GAME_COVER_DATA_URI}')`
     document.getElementById('detailPlatform').innerText = game.platform
     const badge = document.getElementById('detailStatusBadge')
     badge.innerText = game.status
@@ -1361,6 +1382,7 @@ export const openGameDetails = async (game, isShared) => {
     }
 
     modal.classList.remove('hidden')
+    modalFocusManager.rememberAndFocus(modal, '#gameDetailModal .close-btn, .close-btn')
 
     const descEl = document.getElementById('detailDesc')
     const mcEl = document.getElementById('detailMetacritic')
@@ -1368,6 +1390,7 @@ export const openGameDetails = async (game, isShared) => {
     descEl.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i> Buscando informações...'
 
     const details = await GameService.getGameDetails(game.title)
+    if (!detailRequestGuard.isLatest(reqToken) || modal.classList.contains('hidden')) return
 
     if (details) {
         descEl.innerText = details.description_ptbr || details.description_raw || 'Sem descrição.'
@@ -1375,6 +1398,7 @@ export const openGameDetails = async (game, isShared) => {
         // OTIMIZAÇÃO: Tradução Assíncrona
         if (!details.description_ptbr && details.description_raw) {
             GameService.translateText(details.description_raw).then(txt => {
+                if (!detailRequestGuard.isLatest(reqToken)) return
                 if (descEl.innerText === details.description_raw) descEl.innerText = txt
                 details.description_ptbr = txt
                 const cacheKey = `details_v17_${game.title.toLowerCase().replace(/\s/g, '')}`
@@ -1510,7 +1534,8 @@ const renderKPIs = (allGames = [], isShared = false, currentFilter = 'collection
     const lucroReal = totalRecuperado - custoVendidos
 
     if (isShared) {
-        DOM.kpi.innerHTML = generateVisitorKPI(totalBaseCount, taxaConclusao)
+        const visibleTabCount = Array.isArray(filteredGamesForTime) ? filteredGamesForTime.length : totalBaseCount
+        DOM.kpi.innerHTML = generateVisitorKPI(totalBaseCount, taxaConclusao, visibleTabCount)
     } else {
         if (currentFilter === 'wishlist') {
             const estimativa = jogosDesejados.reduce((acc, g) => acc + (Number(g.price_paid) || 0), 0)
@@ -1524,9 +1549,14 @@ const renderKPIs = (allGames = [], isShared = false, currentFilter = 'collection
     }
 }
 
-const generateVisitorKPI = (total, taxa) => `
-    <div class="kpi-card"><div><span class="kpi-label">Jogos na Base</span><div class="kpi-value">${total}</div></div><i class="fa-solid fa-layer-group fa-2x" style="opacity:0.2;"></i></div>
+const generateVisitorKPI = (total, taxa, visibleTabCount = total) => {
+    const scopeNote = visibleTabCount !== total
+        ? `<div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 4px;">${visibleTabCount} exibidos nesta aba</div>`
+        : ''
+    return `
+    <div class="kpi-card"><div><span class="kpi-label">Jogos na Base</span><div class="kpi-value">${total}</div>${scopeNote}</div><i class="fa-solid fa-layer-group fa-2x" style="opacity:0.2;"></i></div>
     <div class="kpi-card"><div style="width:100%"><span class="kpi-label">Conclusão da Base</span><div style="display:flex; justify-content:space-between; align-items:center"><div class="kpi-value" style="color:var(--success)">${taxa}%</div><i class="fa-solid fa-trophy fa-2x" style="opacity:0.2;"></i></div><div class="progress-container"><div class="progress-bar" style="width: ${taxa}%; background:var(--success)"></div></div></div></div>`
+}
 
 const generateOwnerKPI = (investLiq, taxa, recuperado, lucroReal) => {
     const lucroStr = lucroReal >= 0 ? `+${formatMoney(lucroReal)}` : `${formatMoney(lucroReal)}`
@@ -1805,21 +1835,31 @@ export const showToast = (msg, type = 'success') => {
 
 export const toggleModal = (show) => {
     const DOM = getDOM()
-    if (show) DOM.modal.classList.remove('hidden')
-    else DOM.modal.classList.add('hidden')
+    if (!DOM.modal) return
+    if (show) {
+        DOM.modal.classList.remove('hidden')
+        modalFocusManager.rememberAndFocus(DOM.modal, '#inputGameName, .close-btn')
+    } else {
+        DOM.modal.classList.add('hidden')
+        modalFocusManager.restoreFocus(DOM.modal)
+    }
 }
 
 
 
-export const exportData = () => {
+export const exportData = async () => {
     const { games, allGamesStats, sharedProfileName } = appStore.get()
     const source = (allGamesStats && allGamesStats.length > 0) ? allGamesStats : (games || [])
 
     if (!source || source.length === 0) { showToast('Nada para exportar!', 'error'); return }
 
-    showToast('Gerando Excel...', 'info')
+    showToast('Preparando exportação Excel...', 'info')
 
     try {
+        await loadScriptOnce(PINNED_CDN_URLS.SHEETJS, () => typeof window.XLSX !== 'undefined')
+        const XLSXLib = window.XLSX
+        if (!XLSXLib?.utils) throw new Error('Biblioteca SheetJS indisponível.')
+
         // 1. Prepare Data Buckets
         const tabs = {
             'Coleção': [],
@@ -1857,23 +1897,23 @@ export const exportData = () => {
         })
 
         // 3. Create Workbook
-        const wb = XLSX.utils.book_new()
+        const wb = XLSXLib.utils.book_new()
 
         Object.keys(tabs).forEach(tabName => {
             const data = tabs[tabName]
             // Sort by Name
             data.sort((a, b) => a.Nome.localeCompare(b.Nome))
-            const ws = XLSX.utils.json_to_sheet(data)
-            XLSX.utils.book_append_sheet(wb, ws, tabName)
+            const ws = XLSXLib.utils.json_to_sheet(data)
+            XLSXLib.utils.book_append_sheet(wb, ws, tabName)
         })
 
         // 4. Download
-        XLSX.writeFile(wb, `GameVault_Colecao_${sharedProfileName || 'MyGames'}_${new Date().toISOString().slice(0, 10)}.xlsx`)
+        XLSXLib.writeFile(wb, `GameVault_Colecao_${sharedProfileName || 'MyGames'}_${new Date().toISOString().slice(0, 10)}.xlsx`)
         showToast('Excel exportado com sucesso!')
 
     } catch (err) {
         console.error('Export Error:', err)
-        showToast('Erro ao exportar Excel.', 'error')
+        showToast('Erro ao exportar Excel (verifique sua conexão).', 'error')
     }
 }
 
@@ -2249,7 +2289,6 @@ window.addRecToWishlist = async (recId) => {
 
     } catch (e) {
         console.error(e)
-        const { showToast } = await import('./ui.js')
         showToast('Não foi possível adicionar o jogo: ' + e.message, 'error')
     }
 }
@@ -2263,6 +2302,9 @@ window.openRecModal = async (recId) => {
         modal = document.createElement('div')
         modal.id = 'recRadarModal'
         modal.className = 'modal-overlay modal-fullscreen-mobile hidden'
+        modal.setAttribute('role', 'dialog')
+        modal.setAttribute('aria-modal', 'true')
+        modal.setAttribute('aria-labelledby', 'recRadarTitle')
         modal.innerHTML = `
             <button type="button" class="modal-nav-btn prev" id="recRadarPrevBtnOuter" aria-label="Sugestão anterior"><i class="fa-solid fa-chevron-left"></i></button>
             <button type="button" class="modal-nav-btn next" id="recRadarNextBtnOuter" aria-label="Próxima sugestão"><i class="fa-solid fa-chevron-right"></i></button>
@@ -2277,7 +2319,7 @@ window.openRecModal = async (recId) => {
 
                     <div>
                         <div class="rec-radar-header-row">
-                            <img id="recRadarCover" src="" class="rec-radar-cover" alt="Capa do jogo" />
+                            <img id="recRadarCover" src="" class="rec-radar-cover" alt="Capa do jogo" loading="lazy" decoding="async" />
                             <div class="rec-radar-title-col">
                                 <h3 id="recRadarTitle" class="rec-radar-title"></h3>
                                 <div id="recRadarMeta" class="rec-radar-meta"></div>
@@ -2307,6 +2349,7 @@ window.openRecModal = async (recId) => {
                 modal.classList.add('hidden')
                 const videoEl = document.getElementById('recRadarVideoContainer')
                 if (videoEl) videoEl.innerHTML = ''
+                modalFocusManager.restoreFocus(modal)
             })
         }
     }
@@ -2522,17 +2565,6 @@ window.openRecModal = async (recId) => {
     })()
 }
 
-document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-        const modal = document.getElementById('recRadarModal')
-        if (modal && !modal.classList.contains('hidden')) {
-            modal.classList.add('hidden')
-            const videoContainer = document.getElementById('recRadarVideoContainer')
-            if (videoContainer) videoContainer.innerHTML = ''
-        }
-    }
-})
-
 window.editHLTBForGame = async (game) => {
     // Check if prompt modal already exists
     let promptModal = document.getElementById('hltbPromptModal')
@@ -2540,6 +2572,9 @@ window.editHLTBForGame = async (game) => {
         promptModal = document.createElement('div')
         promptModal.id = 'hltbPromptModal'
         promptModal.className = 'modal-overlay modal-bottom-sheet hidden'
+        promptModal.setAttribute('role', 'dialog')
+        promptModal.setAttribute('aria-modal', 'true')
+        promptModal.setAttribute('aria-label', 'Editar HLTB')
         promptModal.style.zIndex = '4005'
         document.body.appendChild(promptModal)
     }
@@ -2569,7 +2604,6 @@ window.editHLTBForGame = async (game) => {
         promptModal.classList.add('hidden')
         if (!userInput || userInput.trim() === '') return
 
-        const { showToast } = await import('./ui.js')
         showToast(`Buscando alternativas para "${userInput}"...`, 'info')
 
     try {
@@ -2751,6 +2785,9 @@ window.editTargetPrice = async (gameId, currentPrice) => {
         promptModal = document.createElement('div')
         promptModal.id = 'targetPricePromptModal'
         promptModal.className = 'modal-overlay modal-bottom-sheet hidden'
+        promptModal.setAttribute('role', 'dialog')
+        promptModal.setAttribute('aria-modal', 'true')
+        promptModal.setAttribute('aria-label', 'Editar Preço Alvo')
         promptModal.style.zIndex = '4010'
         document.body.appendChild(promptModal)
     }
@@ -2842,6 +2879,9 @@ export const openFeedbackModal = () => {
         modal = document.createElement('div')
         modal.id = 'feedbackModal'
         modal.className = 'modal-overlay modal-bottom-sheet hidden'
+        modal.setAttribute('role', 'dialog')
+        modal.setAttribute('aria-modal', 'true')
+        modal.setAttribute('aria-label', 'Enviar Feedback')
         modal.style.zIndex = '4020'
         modal.innerHTML = `
             <div class="modal-content glass-panel feedback-modal-content">
@@ -2882,6 +2922,7 @@ export const openFeedbackModal = () => {
 
         const closeModal = () => {
             modal.classList.add('hidden')
+            modalFocusManager.restoreFocus(modal)
         }
 
         const updateCounter = () => {

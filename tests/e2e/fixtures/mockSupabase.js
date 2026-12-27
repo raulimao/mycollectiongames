@@ -666,7 +666,27 @@ async function setupMockSupabase(page, options = {}) {
         route.fulfill({ status: 200, contentType: 'image/png', body: TINY_PNG })
     )
     await page.route('https://unpkg.com/**', (route) =>
-        route.fulfill({ status: 200, contentType: 'application/javascript', body: 'window.WinBox = window.WinBox || function(){};' })
+        route.fulfill({
+            status: 200,
+            contentType: 'application/javascript',
+            body: `window.WinBox = window.WinBox || function MockWinBox(opts) {
+                const root = document.createElement('div');
+                root.className = 'winbox mock-winbox';
+                root.style.cssText = 'position:fixed;right:16px;bottom:16px;width:640px;height:420px;z-index:9000;background:#111;';
+                const body = document.createElement('div');
+                body.className = 'wb-body';
+                body.style.cssText = 'position:relative;width:100%;height:100%;';
+                root.appendChild(body);
+                document.body.appendChild(root);
+                this.body = body;
+                this.min = false;
+                this.setTitle = (t) => { root.dataset.title = String(t || ''); };
+                this.addControl = () => {};
+                this.minimize = () => { this.min = true; if (opts && opts.onminimize) opts.onminimize.call(this); };
+                this.maximize = () => {};
+                this.close = () => { root.remove(); if (opts && opts.onclose) opts.onclose.call(this); };
+            };`,
+        })
     )
     await page.route('https://cdn.sheetjs.com/**', (route) =>
         route.fulfill({ status: 200, contentType: 'application/javascript', body: 'window.XLSX = window.XLSX || {};' })

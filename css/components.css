@@ -389,7 +389,6 @@
     padding: 0 15px 0 40px;
     /* Right padding for text, Left for icon */
     border-radius: 10px;
-    outline: none;
     transition: 0.3s;
     font-family: var(--font-ui);
     font-size: 0.9rem;
@@ -443,11 +442,6 @@
 
 .icon-btn:active {
     transform: scale(0.95);
-}
-
-#btnRoulette {
-    background: var(--secondary);
-    /* Special color for Roulette */
 }
 
 .btn-new-game {
@@ -704,10 +698,6 @@
    ============================================= */
 
 /* Botão flutuante que abre o drawer */
-.btn-new-game {
-    flex-shrink: 0;
-}
-
 .filter-fab {
     display: inline-flex;
     align-items: center;
@@ -789,11 +779,15 @@
     z-index: 1051;
     display: flex;
     flex-direction: column;
+    visibility: hidden;
+    pointer-events: none;
     transform: translateX(100%);
-    transition: transform 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+    transition: transform 0.35s cubic-bezier(0.4, 0, 0.2, 1), visibility 0.35s;
     overflow: hidden;
 }
 .filter-drawer.open {
+    visibility: visible;
+    pointer-events: auto;
     transform: translateX(0);
 }
 
@@ -963,7 +957,6 @@
     font-size: 0.82rem;
     font-family: var(--font-ui);
     cursor: pointer;
-    outline: none;
     transition: border-color 0.2s;
     appearance: none;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24'%3E%3Cpath fill='%23888' d='M7 10l5 5 5-5z'/%3E%3C/svg%3E");
@@ -990,7 +983,6 @@
     appearance: none;
     background: transparent;
     pointer-events: none;
-    outline: none;
 }
 .dual-range-wrapper .range-track {
     position: absolute;
@@ -1056,7 +1048,6 @@
     color: white;
     font-size: 0.8rem;
     font-family: var(--font-ui);
-    outline: none;
     margin-bottom: 10px;
     transition: border-color 0.2s;
     box-sizing: border-box;
@@ -1332,7 +1323,6 @@
     border-radius: 8px;
     font-size: 1rem;
     font-family: var(--font-ui);
-    outline: none;
     transition: 0.3s;
 }
 
@@ -1507,408 +1497,6 @@
 /* Ajuste específico para conteúdo modal se necessário */
 .modal-content::-webkit-scrollbar-track {
     background: rgba(0, 0, 0, 0.3);
-}
-
-/* --- NFT SOCIAL CARD PREMIUM --- */
-.nft-card {
-    width: 600px;
-    min-height: 850px;
-    /* Allow growth, start generous */
-    height: auto;
-    background: radial-gradient(circle at 50% 0%, #1a1a2e 0%, #0f0f13 100%);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 24px;
-    padding: 35px 35px 35px 60px;
-    /* Adjusted padding */
-    display: flex;
-    flex-direction: column;
-    position: relative;
-    overflow: visible;
-    /* Allow content to dictate size */
-    font-family: var(--font-ui);
-    box-shadow: 0 50px 100px rgba(0, 0, 0, 0.9);
-    color: white;
-}
-
-.nft-holo {
-    position: absolute;
-    top: -50%;
-    left: -50%;
-    width: 200%;
-    height: 200%;
-    background: radial-gradient(circle at 50% 50%, rgba(217, 70, 239, 0.15), transparent 60%),
-        linear-gradient(45deg, transparent 45%, rgba(255, 255, 255, 0.03) 50%, transparent 55%);
-    pointer-events: none;
-    z-index: 1;
-}
-
-/* --- NFT HEADER REORGANIZED --- */
-.nft-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-    padding-bottom: 15px;
-    margin-bottom: 15px;
-}
-
-.nft-header-left {
-    display: flex;
-    align-items: center;
-}
-
-.nft-header-right {
-    display: flex;
-    align-items: center;
-}
-
-.nft-sub-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    background: rgba(0, 0, 0, 0.2);
-    padding: 8px 15px;
-    border-radius: 8px;
-    margin-bottom: 20px;
-    border: 1px solid rgba(255, 255, 255, 0.05);
-}
-
-.wallet-badge-card {
-    font-family: 'Consolas', monospace;
-    color: var(--primary);
-    font-size: 0.9rem;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-}
-
-.nft-brand {
-    font-size: 1.5rem;
-    font-weight: 800;
-    letter-spacing: 2px;
-    color: white;
-}
-
-.nft-brand span {
-    color: var(--primary);
-}
-
-.nft-badge {
-    background: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    padding: 4px 10px;
-    border-radius: 4px;
-    font-size: 0.6rem;
-    font-weight: 700;
-    letter-spacing: 1px;
-    color: var(--secondary);
-}
-
-.nft-visual {
-    position: relative;
-    z-index: 2;
-    margin: 10px auto 30px;
-    /* Reduced margin */
-    width: 180px;
-    height: 180px;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-}
-
-.nft-ring {
-    position: absolute;
-    width: 100%;
-    height: 100%;
-    border-radius: 50%;
-    border: 2px solid rgba(255, 255, 255, 0.05);
-    border-top-color: var(--primary);
-    border-bottom-color: var(--secondary);
-    animation: spin 10s linear infinite;
-    box-shadow: 0 0 30px var(--primary-glow);
-}
-
-.nft-visual img {
-    width: 160px;
-    height: 160px;
-    border-radius: 50%;
-    object-fit: cover;
-    border: 4px solid #15151a;
-}
-
-.nft-level-tag {
-    position: absolute;
-    bottom: -10px;
-    background: var(--grad-primary);
-    padding: 4px 15px;
-    border-radius: 12px;
-    font-weight: 800;
-    font-size: 0.9rem;
-    box-shadow: 0 5px 15px rgba(0, 0, 0, 0.5);
-    border: 2px solid #15151a;
-    font-size: 1rem;
-    border: 2px solid var(--secondary);
-    z-index: 3;
-    font-family: var(--font-num);
-    letter-spacing: 1px;
-    box-shadow: 0 0 15px var(--secondary-glow);
-}
-
-.nft-identity {
-    text-align: center;
-    margin-bottom: 30px;
-    /* Reduced margin */
-    position: relative;
-    z-index: 2;
-}
-
-.nft-identity h2 {
-    font-family: var(--font-num);
-    font-size: 2rem;
-    /* Slightly smaller */
-    margin: 0;
-    letter-spacing: 2px;
-    text-transform: uppercase;
-    text-shadow: 0 5px 15px rgba(0, 0, 0, 0.5);
-}
-
-/* Stats Grid Premium */
-.nft-stats {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px;
-    /* Tighter gap */
-    position: relative;
-    z-index: 2;
-    margin-bottom: auto;
-}
-
-.nft-stat-item {
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    /* Stronger border */
-    padding: 12px 16px;
-    /* Compact padding */
-    border-radius: 16px;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    backdrop-filter: blur(12px);
-    transition: 0.3s;
-    position: relative;
-    overflow: hidden;
-    min-height: 80px;
-    /* Consistent height */
-}
-
-/* MVP Card Specialty */
-.nft-stat-item.mvp-card {
-    background-size: cover;
-    background-position: center;
-    border: 1px solid rgba(255, 255, 255, 0.3);
-    grid-column: span 2;
-    min-height: 100px;
-    justify-content: center;
-    /* Centered like others */
-    align-items: center;
-    /* Centered horizontally too? or Start? Let's check labels. */
-    /* Others are flex-direction column. Centering vertically is key. */
-    padding-bottom: 15px;
-}
-
-/*.mvp-card aligns text based on default flex-col (left/stretch).
-  Let's make sure it looks standard. */
-
-.nft-stat-item.mvp-card .nft-stat-label {
-    margin-bottom: 2px;
-}
-
-.nft-stat-item.mvp-card::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(90deg, rgba(0, 0, 0, 0.9) 0%, rgba(0, 0, 0, 0.7) 100%);
-    /* Stronger dim */
-    z-index: 1;
-}
-
-/* Split Card Logic */
-.nft-stat-item.split-row {
-    flex-direction: row;
-    justify-content: space-between;
-    align-items: center;
-    padding: 10px 15px;
-}
-
-.stat-col {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    /* Center align for split stats usually looks better */
-    flex: 1;
-}
-
-.stat-v-sep {
-    width: 1px;
-    height: 35px;
-    background: rgba(255, 255, 255, 0.1);
-    margin: 0 10px;
-}
-
-.stat-col .nft-stat-label {
-    font-size: 0.55rem;
-    text-align: center;
-}
-
-.stat-col .nft-stat-value {
-    font-size: 1.1rem;
-}
-
-.nft-stat-item.mvp-card * {
-    position: relative;
-    z-index: 2;
-}
-
-.nft-stat-label {
-    font-size: 0.65rem;
-    color: #aaa;
-    text-transform: uppercase;
-    font-weight: 700;
-    letter-spacing: 1.5px;
-    margin-bottom: 5px;
-}
-
-.nft-stat-value {
-    font-family: var(--font-num);
-    font-size: 1.3rem;
-    font-weight: 700;
-    white-space: nowrap;
-    /* Keep single line for numbers */
-    overflow: hidden;
-    text-overflow: ellipsis;
-    line-height: 1.1;
-}
-
-/* Allow wrapping for text-heavy fields */
-.mvp-card .nft-stat-value {
-    font-size: 1.1rem;
-    /* Smaller for long titles */
-    line-height: 1.2;
-    white-space: normal;
-    text-shadow: 0 2px 4px rgba(0, 0, 0, 0.8);
-}
-
-.nft-stat-item:nth-child(4) .nft-stat-value {
-    /* Platform */
-    white-space: normal;
-    font-size: 1.2rem;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-}
-
-.nft-stat-value.gold {
-    color: #ffd700;
-    text-shadow: 0 0 15px rgba(255, 215, 0, 0.4);
-}
-
-.nft-stat-value.accent {
-    color: var(--secondary);
-    text-shadow: 0 0 15px var(--secondary-glow);
-}
-
-.nft-stat-value.success {
-    color: #00ff9d;
-    text-shadow: 0 0 15px rgba(0, 255, 157, 0.4);
-}
-
-.nft-stat-value.danger {
-    color: #ff3366;
-    text-shadow: 0 0 15px rgba(255, 51, 102, 0.4);
-}
-
-.nft-footer {
-    border-top: 1px solid rgba(255, 255, 255, 0.05);
-    padding-top: 20px;
-    margin-top: 25px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    position: relative;
-    z-index: 2;
-}
-
-.nft-qr {
-    width: 60px;
-    height: 60px;
-    background: white;
-    padding: 3px;
-    border-radius: 4px;
-}
-
-.qr-pattern {
-    width: 100%;
-    height: 100%;
-    background-image: repeating-linear-gradient(45deg, #000 25%, transparent 25%, transparent 75%, #000 75%, #000), repeating-linear-gradient(45deg, #000 25%, #000 25%, #000 75%, #000 75%, #000);
-    background-position: 0 0, 10px 10px;
-    background-size: 10px 10px;
-    opacity: 0.8;
-}
-
-.nft-meta {
-    text-align: right;
-    font-size: 0.7rem;
-    color: #666;
-    line-height: 1.4;
-}
-
-.nft-meta-row strong {
-    color: white;
-    margin-left: 5px;
-}
-
-/* Code Rain Hash */
-.nft-side-hash {
-    position: absolute;
-    left: 12px;
-    /* Move to Left */
-    right: auto;
-    top: 50%;
-    transform: translateY(-50%);
-    height: 90%;
-    /* Occupy full height */
-    width: 20px;
-    writing-mode: vertical-rl;
-    text-orientation: mixed;
-    font-family: 'Courier New', monospace;
-    font-size: 0.55rem;
-    letter-spacing: 3px;
-    color: rgba(0, 255, 200, 0.5);
-    /* Cyber Green */
-    text-shadow: 0 0 5px rgba(0, 255, 200, 0.3);
-    overflow: hidden;
-    white-space: nowrap;
-    z-index: 5;
-    text-transform: uppercase;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    pointer-events: none;
-    line-height: 1;
-}
-
-/* ========================================
-   PROFESSIONAL PROFILE HEADER REDESIGN
-   ======================================== */
-
-/* Profile Identity Section */
-.profile-identity {
-    display: flex;
-    align-items: center;
-    gap: 20px;
-    padding-bottom: 20px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-    margin-bottom: 15px;
 }
 
 /* SKELETON SHIMMER */

@@ -3,12 +3,27 @@ import { GameService, SocialService, PriceService } from './services/api.js'
 import { HLTBService } from './services/hltbService.js'
 import { appStore } from './modules/store.js'
 import { escapeHtml, sanitizeUrl } from './utils/sanitize.js'
+import {
+    DEFAULT_GAME_COVER_DATA_URI,
+    applySafeImageFallback,
+    getDefaultStatusForFilter,
+    createLatestRequestGuard,
+    activateButtonOnKey,
+} from './utils/uiHelpers.js'
 
 import { Diagnostics } from './modules/diagnostics.js'
 
 // Force global exposure
 window.GameVaultDebug = Diagnostics
-import { renderApp, showToast, toggleModal, exportData, renderUserList, applyAdvancedFilters } from './modules/ui.js'
+import {
+    renderApp,
+    showToast,
+    toggleModal,
+    exportData,
+    renderUserList,
+    applyAdvancedFilters,
+    modalFocusManager,
+} from './modules/ui.js'
 import { initMobileTouchHandlers, handleOrientationChange, initNetworkDetection } from './modules/mobile.js'
 import './modules/tv.js'
 
@@ -508,22 +523,47 @@ const setupGlobalEvents = () => {
     safeClick('btnExport', () => exportData())
     safeClick('btnCompare', () => handleCompareClick())
 
-    // --- FILTROS AVANÇADOS ---
-    safeClick('btnOpenFilters', () => {
-        const drawer = document.getElementById('filterDrawer')
-        const overlay = document.getElementById('filterOverlay')
-        if (drawer) drawer.classList.add('open')
-        if (overlay) overlay.classList.add('open')
-    })
+    // --- FILTROS AVANÇADOS (A11y: inert quando fechado + retorno de foco) ---
+    const filterDrawerEl = document.getElementById('filterDrawer')
+    const filterOverlayEl = document.getElementById('filterOverlay')
+    if (filterDrawerEl && !filterDrawerEl.classList.contains('open')) {
+        filterDrawerEl.setAttribute('inert', '')
+        filterDrawerEl.setAttribute('aria-hidden', 'true')
+    }
+
+    const openFilters = () => {
+        if (filterDrawerEl) {
+            filterDrawerEl.removeAttribute('inert')
+            filterDrawerEl.setAttribute('aria-hidden', 'false')
+            filterDrawerEl.classList.add('open')
+            modalFocusManager.rememberAndFocus(filterDrawerEl, '#fdCloseBtn, input, button')
+        }
+        if (filterOverlayEl) filterOverlayEl.classList.add('open')
+    }
 
     const closeFilters = () => {
-        const drawer = document.getElementById('filterDrawer')
-        const overlay = document.getElementById('filterOverlay')
-        if (drawer) drawer.classList.remove('open')
-        if (overlay) overlay.classList.remove('open')
+        if (filterDrawerEl) {
+            filterDrawerEl.classList.remove('open')
+            filterDrawerEl.setAttribute('inert', '')
+            filterDrawerEl.setAttribute('aria-hidden', 'true')
+            modalFocusManager.restoreFocus(filterDrawerEl)
+        }
+        if (filterOverlayEl) filterOverlayEl.classList.remove('open')
     }
+
+    safeClick('btnOpenFilters', openFilters)
     safeClick('fdCloseBtn', closeFilters)
     safeClick('filterOverlay', closeFilters)
+
+    // A11y teclado em elementos clicáveis do header/gráfico
+    const logoEl = document.querySelector('.glass-header .logo')
+    if (logoEl) {
+        logoEl.addEventListener('keydown', (e) => activateButtonOnKey(e, () => window.handleLogoClick?.()))
+    }
+    const chartBadgeEl = document.getElementById('chartFilterBadge')
+    if (chartBadgeEl) {
+        chartBadgeEl.addEventListener('keydown', (e) => activateButtonOnKey(e, () => window.clearChartFilter?.()))
+    }
 
     document.addEventListener('click', (e) => {
         const { isNotificationsOpen } = appStore.get()
@@ -558,9 +598,14 @@ const setupGlobalEvents = () => {
         }
     })
 
-    // --- NOVO: FECHAR COM ESC (HIERÁRQUICO) ---
+    // --- FECHAR COM ESC (HIERÁRQUICO & CENTRALIZADO) ---
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
+            if (filterDrawerEl && filterDrawerEl.classList.contains('open')) {
+                closeFilters()
+                return
+            }
+
             const moreSheet = document.getElementById('mobileMoreSheet')
             if (moreSheet && !moreSheet.classList.contains('hidden')) {
                 window.closeMobileMoreSheet?.()
@@ -586,8 +631,10 @@ const setupGlobalEvents = () => {
                     topModal.classList.add('hidden')
                     const videoContainer = document.getElementById('recRadarVideoContainer')
                     if (videoContainer) videoContainer.innerHTML = ''
+                    modalFocusManager.restoreFocus(topModal)
                 } else {
                     topModal.classList.add('hidden')
+                    modalFocusManager.restoreFocus(topModal)
                 }
 
                 return // INTERROMPE! Fecha apenas 1 modal por aperto de ESC
@@ -1321,6 +1368,27 @@ const openGameModal = (gameId = null) => {
             opt.innerText = p
             select.appendChild(opt)
         })
+
+        const defaultStatus = getDefaultStatusForFilter(appStore.get().filter)
+        const statusSelect = document.getElementById('inputStatus')
+        if (statusSelect) statusSelect.value = defaultStatus
+
+        const soldGroup = document.getElementById('soldGroup')
+        if (soldGroup) {
+            if (['Vendido', 'À venda'].includes(defaultStatus)) soldGroup.classList.remove('hidden')
+            else soldGroup.classList.add('hidden')
+        }
+
+        const priceLabel = document.querySelector('label[for="inputPrice"]')
+        if (priceLabel) {
+            if (defaultStatus === 'Desejado') {
+                priceLabel.innerHTML = '<i class="fa-solid fa-crosshairs"></i> Preço Alvo (R$)'
+                priceLabel.classList.add('text-warning')
+            } else {
+                priceLabel.innerHTML = 'Preço Pago (R$)'
+                priceLabel.classList.remove('text-warning')
+            }
+        }
     }
     toggleModal(true)
 }
@@ -1718,7 +1786,7 @@ window.switchCompareTab = (tab) => {
         return
     }
 
-    const fallbackThumb = 'https://via.placeholder.com/60x90?text=?'
+    const fallbackThumb = DEFAULT_GAME_COVER_DATA_URI
     container.innerHTML = `
         <div style="color: #888; font-size: 0.8rem; margin-bottom: 10px;">${escapeHtml(title)} (${games.length})</div>
         <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(60px, 1fr)); gap: 8px;">
@@ -1732,9 +1800,8 @@ window.switchCompareTab = (tab) => {
                     const safeCover = escapeHtml(sanitizeUrl(g.image_url, fallbackThumb))
                     return `
                 <div style="text-align: center;" title="${safeTitle}">
-                    <img src="${safeCover}" 
-                         style="width: 60px; height: 90px; object-fit: cover; border-radius: 6px; border: 1px solid rgba(255,255,255,0.1);"
-                         onerror="this.src='${fallbackThumb}'">
+                    <img src="${safeCover}" loading="lazy" decoding="async"
+                         style="width: 60px; height: 90px; object-fit: cover; border-radius: 6px; border: 1px solid rgba(255,255,255,0.1);" alt="${safeTitle}">
                     <div style="font-size: 0.65rem; color: #ccc; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60px;">
                         ${shortTitle}
                     </div>
@@ -1745,6 +1812,9 @@ window.switchCompareTab = (tab) => {
             ${games.length > 50 ? `<div style="display: flex; align-items: center; justify-content: center; color: #888; font-size: 0.75rem;">+${games.length - 50} mais</div>` : ''}
         </div>
     `
+    container.querySelectorAll('img').forEach((img) => {
+        img.onerror = () => applySafeImageFallback(img)
+    })
 }
 
 window.resetCompareModal = () => {
@@ -1870,23 +1940,35 @@ window.cleanupFeed = async function () {
 const setupRawgSearch = () => {
     const input = document.getElementById('inputGameName')
     const apiDiv = document.getElementById('apiResults') // Changed from resultsDiv
+    const searchGuard = createLatestRequestGuard()
     let debounceTimer
+    let activeController = null
 
     input.addEventListener('input', async (e) => {
         clearTimeout(debounceTimer)
+        if (activeController) {
+            activeController.abort()
+            activeController = null
+        }
+
         const query = e.target.value.trim()
         apiDiv.innerHTML = ''
         if (query.length < 3) {
+            searchGuard.invalidate()
             apiDiv.classList.add('hidden')
             return
         }
 
+        const reqToken = searchGuard.next()
         apiDiv.classList.remove('hidden')
         apiDiv.innerHTML = '<div style="padding:10px; color:#666">...</div>'
 
         debounceTimer = setTimeout(async () => {
+            activeController = new AbortController()
             try {
-                const results = await GameService.searchRawg(query)
+                const results = await GameService.searchRawg(query, { signal: activeController.signal })
+                if (!searchGuard.isLatest(reqToken)) return
+
                 if (results.length === 0) {
                     apiDiv.innerHTML =
                         '<div style="padding: 10px; text-align: center; color: #888;">Nenhum resultado encontrado</div>'
@@ -1899,10 +1981,10 @@ const setupRawgSearch = () => {
                     div.className = 'api-item'
 
                     const img = document.createElement('img')
-                    img.src = sanitizeUrl(item.background_image, 'https://via.placeholder.com/40')
-                    img.onerror = () => {
-                        img.src = 'https://via.placeholder.com/40'
-                    }
+                    img.loading = 'lazy'
+                    img.decoding = 'async'
+                    img.src = sanitizeUrl(item.background_image, DEFAULT_GAME_COVER_DATA_URI)
+                    img.onerror = () => applySafeImageFallback(img)
 
                     const info = document.createElement('div')
                     info.className = 'api-info'

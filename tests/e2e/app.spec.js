@@ -13,12 +13,21 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
 
         const pageErrors = []
         const consoleErrors = []
+        const cspViolations = []
         const failedLocalResponses = []
+        const requestedUrls = []
 
         page.on('pageerror', (err) => pageErrors.push(err.message))
         page.on('console', (msg) => {
-            if (msg.type() === 'error') consoleErrors.push(msg.text())
+            if (msg.type() === 'error') {
+                const txt = msg.text()
+                consoleErrors.push(txt)
+                if (txt.toLowerCase().includes('content security policy')) {
+                    cspViolations.push(txt)
+                }
+            }
         })
+        page.on('request', (req) => requestedUrls.push(req.url()))
         page.on('response', (res) => {
             if (res.url().startsWith('http://localhost:5500/') && res.status() >= 400) {
                 failedLocalResponses.push(`${res.status()} ${res.url()}`)
@@ -26,14 +35,71 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         })
 
         const { tracker } = await setupMockSupabase(page)
+        await page.route('**/proxy/youtube', (route) =>
+            route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify({ videoId: 'dQw4w9WgXcQ', videoIds: ['dQw4w9WgXcQ'] }),
+            })
+        )
+        await page.route('https://www.youtube.com/iframe_api', (route) =>
+            route.fulfill({ status: 200, contentType: 'application/javascript', body: '' })
+        )
+
         await page.goto('/')
 
         await expect(page.locator('#globalLoader')).toHaveClass(/hidden/, { timeout: 15000 })
         await expect(page.locator('#appContainer')).toBeVisible()
         await expect(page.locator('.game-card')).toHaveCount(3) // Jogando, À venda, Platinado (Desejado fica na aba Desejados)
 
+        // 1a. Zero via.placeholder.com em requisições ou no DOM + lazy-load garante que WinBox e SheetJS não carregam no boot
+        expect(requestedUrls.some((u) => u.includes('via.placeholder.com'))).toBe(false)
+        expect(requestedUrls.some((u) => u.includes('winbox'))).toBe(false)
+        expect(requestedUrls.some((u) => u.includes('sheetjs') || u.includes('xlsx'))).toBe(false)
+
+        // 1b. A11y: modais estáticos com role="dialog" + aria-modal="true", zero via.placeholder.com no DOM e #filterDrawer inert
+        const a11yAudit = await page.evaluate(() => {
+            const modalIds = ['gameModal', 'gameDetailModal', 'nicknameModal', 'networkModal', 'profileEditModal', 'compareModal']
+            const modalsOk = modalIds.every((id) => {
+                const el = document.getElementById(id)
+                return el && el.getAttribute('role') === 'dialog' && el.getAttribute('aria-modal') === 'true'
+            })
+            const drawer = document.getElementById('filterDrawer')
+            const drawerInert = Boolean(drawer && drawer.hasAttribute('inert') && drawer.getAttribute('aria-hidden') === 'true')
+            const placeholderImgs = [...document.querySelectorAll('img')].filter((img) =>
+                (img.getAttribute('src') || '').includes('via.placeholder.com')
+            ).length
+            return { modalsOk, drawerInert, placeholderImgs }
+        })
+        expect(a11yAudit.modalsOk).toBe(true)
+        expect(a11yAudit.drawerInert).toBe(true)
+        expect(a11yAudit.placeholderImgs).toBe(0)
+
+        // 1c. #filterDrawer remove inert ao abrir e fecha corretamente com Escape
+        await page.click('#btnOpenFilters')
+        await expect(page.locator('#filterDrawer')).toHaveClass(/open/)
+        expect(await page.evaluate(() => document.getElementById('filterDrawer').hasAttribute('inert'))).toBe(false)
+        await page.keyboard.press('Escape')
+        await expect(page.locator('#filterDrawer')).not.toHaveClass(/open/)
+        expect(await page.evaluate(() => document.getElementById('filterDrawer').hasAttribute('inert'))).toBe(true)
+
+        // 1d. '+ NOVO JOGO' na aba Coleção não pré-seleciona 'Desejado' (seleciona 'Coleção')
+        await page.click('#btnOpenAddModal')
+        await expect(page.locator('#gameModal')).not.toHaveClass(/hidden/)
+        await expect(page.locator('#inputStatus')).toHaveValue('Coleção')
+        await page.keyboard.press('Escape')
+        await expect(page.locator('#gameModal')).toHaveClass(/hidden/)
+
+        // 1e. Game TV Desktop faz lazy-load do WinBox sob demanda e fecha limpo sem erros de console/CSP
+        await page.evaluate(() => window.gameTV.toggle())
+        await expect(page.locator('.winbox')).toBeVisible({ timeout: 10000 })
+        expect(requestedUrls.some((u) => u.includes('winbox@0.2.82'))).toBe(true)
+        await page.evaluate(() => window.gameTV.toggle())
+        await expect(page.locator('.winbox')).toHaveCount(0)
+
         expect(pageErrors).toEqual([])
         expect(consoleErrors).toEqual([])
+        expect(cspViolations).toEqual([])
         expect(failedLocalResponses).toEqual([])
         // Prova de isolamento: todo request ao host Supabase passou pelo page.route
         expect(tracker.supabaseRequests.length).toBeGreaterThan(0)

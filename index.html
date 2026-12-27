@@ -18,6 +18,7 @@
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=Orbitron:wght@500;700&display=swap"
         rel="stylesheet">
@@ -27,12 +28,9 @@
     <link rel="stylesheet" href="css/components.css?v=5">
     <link rel="stylesheet" href="css/mobile.css">
 
-    <!-- Bibliotecas de terceiros carregadas com defer para não bloquear a renderização inicial do DOM -->
-    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js" defer></script>
-    <script src="https://unpkg.com/winbox@0.2.82/dist/winbox.bundle.min.js" defer></script>
-    <!-- SheetJS para Exportação Excel -->
-    <script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js" defer></script>
+    <!-- Bibliotecas essenciais pinadas com defer (WinBox e SheetJS carregados sob demanda via lazyLoader.js) -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.min.js" defer></script>
 </head>
 
 <body>
@@ -65,20 +63,16 @@
     <div id="appContainer" class="app-container hidden">
         <header class="glass-header">
             <div class="header-left">
-                <div class="logo" onclick="window.handleLogoClick()" style="cursor: pointer;"
-                    title="Ir para Home / Login">
+                <div class="logo" role="button" tabindex="0" onclick="window.handleLogoClick()" style="cursor: pointer;"
+                    title="Ir para Home / Login" aria-label="GameVault — Ir para Home">
                     <span class="icon">👾</span>
                     <h1>VAULT</h1>
                 </div>
-
-                <!-- Wallet Badge REMOVED - Blockchain disabled -->
-
-                <!-- XP Container REMOVED: Will be injected into Center/Profile area dynamically -->
             </div>
 
             <div class="user-profile">
                 <div id="headerActions" style="display:flex; gap:10px; align-items:center;"></div>
-                <img id="userAvatar" class="avatar-img" src="" alt="User" style="display:none">
+                <img id="userAvatar" class="avatar-img" src="" alt="User" decoding="async" style="display:none">
                 <div id="authActions" style="display: flex; align-items: center; gap: 10px;"></div>
             </div>
         </header>
@@ -105,7 +99,7 @@
                 <div class="canvas-wrapper">
                     <canvas id="collectionChart"></canvas>
                 </div>
-                <div id="chartFilterBadge" class="chart-filter-badge hidden" onclick="window.clearChartFilter()">
+                <div id="chartFilterBadge" class="chart-filter-badge hidden" role="button" tabindex="0" onclick="window.clearChartFilter()">
                     <i class="fa-solid fa-filter"></i> FILTRANDO: <span id="filterName">...</span>
                     <small>(Limpar)</small>
                 </div>
@@ -172,16 +166,12 @@
 
 
         <main id="gamesContainer" class="games-grid"></main>
-
-        <div id="tabContentContainer" class="hidden">
-            <div id="feedContent" class="tab-pane hidden" style="padding: 20px;"></div>
-        </div>
     </div>
 
     <!-- FILTER OVERLAY & DRAWER (nível raiz do body, acima da Bottom Nav mobile) -->
     <div class="filter-overlay" id="filterOverlay"></div>
 
-    <aside class="filter-drawer" id="filterDrawer" role="dialog" aria-label="Filtros Avançados">
+    <aside class="filter-drawer" id="filterDrawer" role="dialog" aria-modal="true" aria-label="Filtros Avançados" aria-hidden="true" inert>
 
         <!-- Header -->
         <div class="fd-header">
@@ -348,7 +338,7 @@
         </div>
     </aside>
 
-    <div id="gameModal" class="modal-overlay modal-fullscreen-mobile hidden">
+    <div id="gameModal" class="modal-overlay modal-fullscreen-mobile hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
         <div class="modal-content glass-panel modal-game-form">
             <div id="editModalHero" class="modal-hero-edit">
                 <div class="modal-hero-gradient"></div>
@@ -359,7 +349,6 @@
             </div>
             <div class="modal-form-body">
                 <form id="gameForm">
-                    <input type="hidden" id="editGameId">
                 <div class="input-group">
                     <label>Nome do Jogo (Busca Automática)</label>
                     <input type="text" id="inputGameName" placeholder="Ex: Cyberpunk 2077..." autocomplete="off"
@@ -441,7 +430,7 @@
         </div>
     </div>
 
-    <div id="gameDetailModal" class="modal-overlay modal-fullscreen-mobile hidden" style="z-index: 3500;">
+    <div id="gameDetailModal" class="modal-overlay modal-fullscreen-mobile hidden" role="dialog" aria-modal="true" aria-labelledby="detailTitle" style="z-index: 3500;">
         <div class="modal-content glass-panel modal-game-detail">
             <div id="detailHero" class="modal-hero-detail">
                 <div class="modal-hero-detail-gradient"></div>
@@ -493,7 +482,7 @@
 
 
 
-    <div id="nicknameModal" class="modal-overlay hidden" style="z-index: 10000;">
+    <div id="nicknameModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-label="Criar Identidade" style="z-index: 10000;">
         <div class="modal-content glass-panel center-content" style="max-width: 400px;">
             <div style="margin-bottom: 20px;"><i class="fa-solid fa-fingerprint fa-3x brand-icon"></i></div>
             <h2 class="modal-title-center">IDENTIDADE</h2>
@@ -508,7 +497,7 @@
         </div>
     </div>
 
-    <div id="networkModal" class="modal-overlay modal-bottom-sheet hidden" style="z-index: 6000;">
+    <div id="networkModal" class="modal-overlay modal-bottom-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="networkTitle" style="z-index: 6000;">
         <div class="modal-content glass-panel modal-sheet-compact">
             <div class="modal-header">
                 <h2 id="networkTitle">SEGUIDORES</h2>
@@ -519,7 +508,7 @@
         </div>
     </div>
 
-    <div id="profileEditModal" class="modal-overlay modal-bottom-sheet hidden" style="z-index: 6500;">
+    <div id="profileEditModal" class="modal-overlay modal-bottom-sheet hidden" role="dialog" aria-modal="true" aria-label="Editar Perfil" style="z-index: 6500;">
         <div class="modal-content glass-panel modal-sheet-compact" style="max-width: 450px;">
             <div class="modal-header">
                 <h2>EDITAR PERFIL</h2>
@@ -545,7 +534,7 @@
     </div>
 
     <!-- COMPARE COLLECTIONS MODAL -->
-    <div id="compareModal" class="modal-overlay modal-fullscreen-mobile hidden" style="z-index: 6550;">
+    <div id="compareModal" class="modal-overlay modal-fullscreen-mobile hidden" role="dialog" aria-modal="true" aria-label="Comparar Coleções" style="z-index: 6550;">
         <div class="modal-content glass-panel modal-compare">
             <div class="modal-header compare-modal-header">
                 <h2><i class="fa-solid fa-code-compare"></i> COMPARAR COLEÇÕES</h2>
@@ -644,9 +633,6 @@
     <div id="floatingPanelsRoot" class="floating-panels-root"></div>
 
     <div id="toastContainer" class="toast-container"></div>
-
-    <!-- NFT SOCIAL CARD HIDDEN -->
-
 
     <noscript>
         <div

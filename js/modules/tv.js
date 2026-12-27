@@ -4,6 +4,7 @@ import { GameService, CacheService } from '../services/api.js'
 import { postProxyJson } from '../services/proxy.js'
 import { escapeHtml, sanitizeUrl } from '../utils/sanitize.js'
 import { TV_CHANNELS, computeTickerDurationSeconds } from '../utils/tvHelpers.js'
+import { PINNED_CDN_URLS, loadScriptOnce } from '../utils/lazyLoader.js'
 import { openGameDetails, showToast } from './ui.js'
 
 let tvBox = null
@@ -1482,23 +1483,23 @@ const renderTVResult = (result) => {
                 </div>
                 
                 <!-- Guia EPG de Programação com visibility:hidden por padrão para jamais interceptar cliques no centro -->
-                <div id="tvGuideMenu" style="visibility:hidden; position:absolute; top:50%; left:50%; transform:translate(-50%, -50%) scale(0.95); opacity:0; pointer-events:none; z-index:99999; background:rgba(12,12,18,0.96); backdrop-filter:blur(16px); padding:18px; border-radius:16px; border:1px solid rgba(255,255,255,0.14); display:flex; flex-direction:column; gap:8px; width:460px; max-width:94%; max-height:90%; overflow-y:auto; transition:opacity 0.22s ease, transform 0.22s ease; box-shadow:0 15px 45px rgba(0,0,0,0.9);">
-                    <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid rgba(255,255,255,0.1); padding-bottom:8px;">
+                <div id="tvGuideMenu" role="dialog" aria-modal="true" aria-label="Guia de Canais Game TV" style="visibility:hidden; position:absolute; top:50%; left:50%; transform:translate(-50%, -50%) scale(0.95); opacity:0; pointer-events:none; z-index:99999; background:rgba(12,12,18,0.96); backdrop-filter:blur(16px); padding:12px 14px; border-radius:14px; border:1px solid rgba(255,255,255,0.14); display:flex; flex-direction:column; gap:6px; width:500px; max-width:95%; max-height:94%; overflow-y:auto; transition:opacity 0.22s ease, transform 0.22s ease; box-shadow:0 15px 45px rgba(0,0,0,0.9);">
+                    <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid rgba(255,255,255,0.1); padding-bottom:6px;">
                         <div>
-                            <div style="font-size:0.78rem; font-weight:900; color:#f43f5e; text-transform:uppercase; letter-spacing:1px; font-family:var(--font-num, monospace);"><i class="fa-solid fa-satellite-dish"></i> GUIA ELETRÔNICO DE PROGRAMAÇÃO (EPG)</div>
-                            <div style="font-size:0.65rem; color:#9ca3af;">Selecione um canal para sintonizar a transmissão ao vivo</div>
+                            <div style="font-size:0.74rem; font-weight:900; color:#f43f5e; text-transform:uppercase; letter-spacing:1px; font-family:var(--font-num, monospace);"><i class="fa-solid fa-satellite-dish"></i> GUIA ELETRÔNICO DE PROGRAMAÇÃO (EPG)</div>
+                            <div style="font-size:0.62rem; color:#9ca3af;">Selecione um canal para sintonizar a transmissão ao vivo</div>
                         </div>
-                        <button onclick="window.gameTV.toggleGuide()" style="background:rgba(255,255,255,0.08); border:none; color:#fff; width:28px; height:28px; border-radius:50%; cursor:pointer; font-size:0.9rem;"><i class="fa-solid fa-xmark"></i></button>
+                        <button type="button" onclick="window.gameTV.toggleGuide()" aria-label="Fechar guia" style="background:rgba(255,255,255,0.08); border:none; color:#fff; width:28px; height:28px; border-radius:50%; cursor:pointer; font-size:0.9rem;"><i class="fa-solid fa-xmark"></i></button>
                     </div>
 
-                    <div id="tvEPGChannelList" style="display:flex; flex-direction:column; gap:6px;"></div>
+                    <div id="tvEPGChannelList" style="display:flex; flex-direction:column; gap:4px;"></div>
 
-                    <div style="font-size:0.68rem; font-weight:800; color:#38bdf8; text-transform:uppercase; letter-spacing:1px; margin-top:4px;"><i class="fa-solid fa-filter"></i> Pacote de Assinatura (Filtro de Acervo)</div>
+                    <div style="font-size:0.64rem; font-weight:800; color:#38bdf8; text-transform:uppercase; letter-spacing:1px; margin-top:2px;"><i class="fa-solid fa-filter"></i> Pacote de Assinatura (Filtro de Acervo)</div>
                     <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:6px;">
-                        <button class="tv-scope-chip ${currentTVScope === 'ALL' ? 'active' : ''}" onclick="window.gameTV.setScope('ALL')">Completo</button>
-                        <button class="tv-scope-chip ${currentTVScope === 'BACKLOG' ? 'active' : ''}" onclick="window.gameTV.setScope('BACKLOG')">Backlog</button>
-                        <button class="tv-scope-chip ${currentTVScope === 'WISHLIST' ? 'active' : ''}" onclick="window.gameTV.setScope('WISHLIST')">Desejados</button>
-                        <button class="tv-scope-chip ${currentTVScope === 'ELITE' ? 'active' : ''}" onclick="window.gameTV.setScope('ELITE')">Elite 85+</button>
+                        <button type="button" class="tv-scope-chip ${currentTVScope === 'ALL' ? 'active' : ''}" onclick="window.gameTV.setScope('ALL')">Completo</button>
+                        <button type="button" class="tv-scope-chip ${currentTVScope === 'BACKLOG' ? 'active' : ''}" onclick="window.gameTV.setScope('BACKLOG')">Backlog</button>
+                        <button type="button" class="tv-scope-chip ${currentTVScope === 'WISHLIST' ? 'active' : ''}" onclick="window.gameTV.setScope('WISHLIST')">Desejados</button>
+                        <button type="button" class="tv-scope-chip ${currentTVScope === 'ELITE' ? 'active' : ''}" onclick="window.gameTV.setScope('ELITE')">Elite 85+</button>
                     </div>
                 </div>
 
@@ -2058,7 +2059,7 @@ document.addEventListener('keydown', (e) => {
 })
 
 window.gameTV = {
-    toggle: () => {
+    toggle: async () => {
         if (tvBox) {
             tvBox.close()
         } else {
@@ -2072,6 +2073,7 @@ window.gameTV = {
                 overlay.id = 'mobileGameTVModal'
                 overlay.className = 'mobile-tv-overlay'
                 overlay.setAttribute('role', 'dialog')
+                overlay.setAttribute('aria-modal', 'true')
                 overlay.setAttribute('aria-label', 'Game TV')
                 overlay.innerHTML = `
                     <div class="mobile-tv-header">
@@ -2120,10 +2122,20 @@ window.gameTV = {
                 return
             }
 
-            const vw = Math.min(680, Math.max(300, window.innerWidth - 20))
-            const vh = Math.round((vw * 9) / 16)
+            try {
+                await loadScriptOnce(PINNED_CDN_URLS.WINBOX, () => typeof window.WinBox === 'function')
+            } catch (err) {
+                console.error('Erro ao carregar WinBox sob demanda:', err)
+                showToast('Não foi possível abrir a Game TV (WinBox indisponível offline).', 'error')
+                return
+            }
 
-            tvBox = new WinBox({
+            if (tvBox) return
+
+            const vw = Math.min(760, Math.max(540, window.innerWidth - 32))
+            const vh = Math.min(window.innerHeight - 36, Math.max(470, Math.round((vw * 9) / 16)))
+
+            tvBox = new window.WinBox({
                 title: 'Game TV',
                 background: '#e11d48',
                 border: 4,
