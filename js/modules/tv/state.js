@@ -1,0 +1,125 @@
+/**
+ * Estado encapsulado da sessão Game TV, registro centralizado de timers
+ * (eliminando leaks/race conditions) e histórico com cursor real.
+ */
+
+import {
+    MAX_TV_HISTORY_ITEMS,
+    pushHistoryEntry,
+    stepHistoryBack,
+    stepHistoryForward,
+} from '../../utils/tvHelpers.js'
+
+export const MAX_RECENT_GAMES_MEMORY = 8
+
+export const SCOPE_META = {
+    ALL: 'COFRE COMPLETO',
+    BACKLOG: 'SÓ BACKLOG',
+    WISHLIST: 'DESEJADOS',
+    ELITE: 'ELITE & ZERADOS',
+}
+
+export const tvState = {
+    tvBox: null,
+    currentTVChannel: 'MIX',
+    currentTVScope: 'ALL',
+    currentZapSessionId: 0,
+    isTVMuted: false,
+    isTVPaused: false,
+    isPlayerMaximized: false,
+    enteredNativeFullscreen: false,
+    wasAutoPausedByMinimize: false,
+    isTickerVisible: true,
+    prefetchedItem: null,
+    isPrefetching: false,
+    zapCounter: 0,
+    currentActiveResult: null,
+    epgSchedule: {},
+    playedMediaSignatures: new Set(),
+    recentGameTitles: [],
+    sameGameQueryOffset: {},
+    history: { items: [], cursor: -1 },
+}
+
+const activeTimeouts = new Set()
+const activeIntervals = new Set()
+const namedTimers = new Map()
+
+export const registerTimeout = (fn, delayMs, key = null) => {
+    if (key) clearNamedTimer(key)
+    const id = setTimeout(() => {
+        activeTimeouts.delete(id)
+        if (key && namedTimers.get(key)?.id === id) {
+            namedTimers.delete(key)
+        }
+        fn()
+    }, delayMs)
+    activeTimeouts.add(id)
+    if (key) namedTimers.set(key, { type: 'timeout', id })
+    return id
+}
+
+export const registerInterval = (fn, intervalMs, key = null) => {
+    if (key) clearNamedTimer(key)
+    const id = setInterval(fn, intervalMs)
+    activeIntervals.add(id)
+    if (key) namedTimers.set(key, { type: 'interval', id })
+    return id
+}
+
+export const clearNamedTimer = (key) => {
+    if (!key || !namedTimers.has(key)) return
+    const entry = namedTimers.get(key)
+    namedTimers.delete(key)
+    if (entry.type === 'timeout') {
+        clearTimeout(entry.id)
+        activeTimeouts.delete(entry.id)
+    } else {
+        clearInterval(entry.id)
+        activeIntervals.delete(entry.id)
+    }
+}
+
+export const clearAllTimers = () => {
+    activeTimeouts.forEach((id) => clearTimeout(id))
+    activeTimeouts.clear()
+    activeIntervals.forEach((id) => clearInterval(id))
+    activeIntervals.clear()
+    namedTimers.clear()
+}
+
+export const recordHistoryEntry = (entry) => {
+    tvState.history = pushHistoryEntry(tvState.history, entry, MAX_TV_HISTORY_ITEMS)
+    return tvState.history
+}
+
+export const goHistoryBack = () => {
+    const res = stepHistoryBack(tvState.history)
+    tvState.history = res.state
+    return res.entry
+}
+
+export const goHistoryForward = () => {
+    const res = stepHistoryForward(tvState.history)
+    tvState.history = res.state
+    return res.entry
+}
+
+export const jumpToHistoryIndex = (index) => {
+    const items = tvState.history.items
+    if (index < 0 || index >= items.length) return null
+    tvState.history = { items: [...items], cursor: index }
+    return items[index]
+}
+
+export const getHistoryItems = () => tvState.history.items
+
+export const resetSessionOnClose = () => {
+    tvState.currentZapSessionId += 1
+    tvState.prefetchedItem = null
+    tvState.currentActiveResult = null
+    tvState.isPlayerMaximized = false
+    tvState.enteredNativeFullscreen = false
+    tvState.wasAutoPausedByMinimize = false
+    tvState.tvBox = null
+}

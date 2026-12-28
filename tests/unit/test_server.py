@@ -333,6 +333,42 @@ def test_rawg_discover_rejects_invalid_json_with_400(security_server_port):
     assert "error" in body
 
 
+def test_sanitize_discover_params_validates_dates_and_tags():
+    # Validos
+    clean_ok = server._sanitize_discover_params(
+        {
+            "dates": "2025-12-27,2026-12-27",
+            "tags": "singleplayer,pixel-graphics,roguelike",
+            "page_size": 20,
+        }
+    )
+    assert clean_ok["dates"] == "2025-12-27,2026-12-27"
+    assert clean_ok["tags"] == "singleplayer,pixel-graphics,roguelike"
+
+    # Invalidos / maliciosos descartados com seguranca
+    for bad_date in (
+        "2026-01-01;DROP",
+        "../../etc/passwd",
+        "2026-02-30,2026-12-31",  # data inexistente
+        "2026-13-01,2026-12-31",  # mes invalido
+        "2026-01-01",  # falta segunda data
+        "2025-01-01,2026-01-01" + ("x" * 60),
+    ):
+        res = server._sanitize_discover_params({"dates": bad_date})
+        assert "dates" not in res, f"dates malicioso aceito: {bad_date}"
+
+    for bad_tag in (
+        "singleplayer;DROP TABLE",
+        "tag with space",
+        "UPPERCASE_INVALID",
+        "../../secret",
+        "a" * 121,
+        "",
+    ):
+        res = server._sanitize_discover_params({"tags": bad_tag})
+        assert "tags" not in res, f"tags malicioso aceito: {bad_tag}"
+
+
 # ---------------------------------------------------------------------------
 # Fase 7 — Bloco 1 (TDD): Rate-Limit (429), CORS Anti-Open-Proxy (403),
 # Limite de Payload 64 KB (413) e Headers de Segurança + CSP

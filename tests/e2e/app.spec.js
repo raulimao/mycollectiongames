@@ -42,6 +42,28 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
                 body: JSON.stringify({ videoId: 'dQw4w9WgXcQ', videoIds: ['dQw4w9WgXcQ'] }),
             })
         )
+        await page.route('**/proxy/rawg/details', (route) =>
+            route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify({
+                    details: {
+                        name: 'Super Mario Odyssey',
+                        description_ptbr: 'Aventura 3D em mundos abertos com Mario e Cappy.',
+                        metacritic: 97,
+                        trailers: [],
+                        short_screenshots: [],
+                    },
+                }),
+            })
+        )
+        await page.route('https://api.mymemory.translated.net/**', (route) =>
+            route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify({ responseStatus: 200, responseData: { translatedText: 'Descrição traduzida.' } }),
+            })
+        )
         await page.route('https://www.youtube.com/iframe_api', (route) =>
             route.fulfill({ status: 200, contentType: 'application/javascript', body: '' })
         )
@@ -52,10 +74,11 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await expect(page.locator('#appContainer')).toBeVisible()
         await expect(page.locator('.game-card')).toHaveCount(3) // Jogando, À venda, Platinado (Desejado fica na aba Desejados)
 
-        // 1a. Zero via.placeholder.com em requisições ou no DOM + lazy-load garante que WinBox e SheetJS não carregam no boot
+        // 1a. Zero via.placeholder.com em requisições ou no DOM + lazy-load garante que WinBox, SheetJS e YouTube IFrame API não carregam no boot
         expect(requestedUrls.some((u) => u.includes('via.placeholder.com'))).toBe(false)
         expect(requestedUrls.some((u) => u.includes('winbox'))).toBe(false)
         expect(requestedUrls.some((u) => u.includes('sheetjs') || u.includes('xlsx'))).toBe(false)
+        expect(requestedUrls.some((u) => u.includes('youtube.com/iframe_api'))).toBe(false)
 
         // 1b. A11y: modais estáticos com role="dialog" + aria-modal="true", zero via.placeholder.com no DOM e #filterDrawer inert
         const a11yAudit = await page.evaluate(() => {
@@ -90,10 +113,17 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await page.keyboard.press('Escape')
         await expect(page.locator('#gameModal')).toHaveClass(/hidden/)
 
-        // 1e. Game TV Desktop faz lazy-load do WinBox sob demanda e fecha limpo sem erros de console/CSP
+        // 1e. Game TV Desktop faz lazy-load do WinBox + YouTube API sob demanda, não conflita com Ctrl+K e fecha limpo
         await page.evaluate(() => window.gameTV.toggle())
         await expect(page.locator('.winbox')).toBeVisible({ timeout: 10000 })
         expect(requestedUrls.some((u) => u.includes('winbox@0.2.82'))).toBe(true)
+        await expect
+            .poll(() => requestedUrls.some((u) => u.includes('youtube.com/iframe_api')))
+            .toBe(true)
+        await page.keyboard.press('Control+k')
+        await expect(page.locator('#commandPaletteModal')).toBeVisible()
+        await page.keyboard.press('Escape')
+        await expect(page.locator('#commandPaletteModal')).toHaveClass(/hidden/)
         await page.evaluate(() => window.gameTV.toggle())
         await expect(page.locator('.winbox')).toHaveCount(0)
 
@@ -550,6 +580,34 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await expect(page.locator('#commandPaletteList')).toContainText('Celeste')
         await page.keyboard.press('Escape')
         await expect(page.locator('#commandPaletteModal')).toHaveClass(/hidden/)
+
+        // Fase 12.1: Game TV no Modo Visitante oculta price_paid (zero R$) e parseia HLTB case-insensitive (HLTB:Main:27H)
+        await page.route('**/proxy/youtube', async (route) => {
+            await route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify({ videoId: 'dQw4w9WgXcQ', videoIds: ['dQw4w9WgXcQ'] }),
+            })
+        })
+        await page.route('**/proxy/rawg/details', async (route) => {
+            await route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify({ details: { name: 'Hollow Knight', trailers: [], short_screenshots: [] } }),
+            })
+        })
+        await page.route('https://www.youtube.com/iframe_api', (route) =>
+            route.fulfill({ status: 200, contentType: 'application/javascript', body: '' })
+        )
+        await page.evaluate(() => window.gameTV.toggle())
+        await expect(page.locator('.winbox')).toBeVisible({ timeout: 10000 })
+        await expect(page.locator('#tvDesktopMetaPill')).toBeVisible({ timeout: 10000 })
+        await expect(page.locator('#tvDesktopMetaPill')).not.toContainText('R$')
+        await expect(page.locator('#tvDesktopMetaPill')).not.toContainText('123,45')
+        await expect(page.locator('#tvDesktopHltb')).toContainText(/\d+h/)
+        await expect(page.locator('#tvTickerBar')).not.toContainText('COTAÇÃO DO COFRE')
+        await page.evaluate(() => window.gameTV.toggle())
+        await expect(page.locator('.winbox')).toHaveCount(0)
 
         expect(pageErrors).toEqual([])
         expect(consoleErrors).toEqual([])

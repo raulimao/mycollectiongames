@@ -102,7 +102,9 @@ export const runViewTransition = (updateFn) => {
 
     if (!prefersReducedMotion && typeof document !== 'undefined' && typeof document.startViewTransition === 'function') {
         try {
-            document.startViewTransition(() => updateFn())
+            const transition = document.startViewTransition(() => updateFn())
+            if (transition && typeof transition.ready?.catch === 'function') transition.ready.catch(() => {})
+            if (transition && typeof transition.finished?.catch === 'function') transition.finished.catch(() => {})
             return
         } catch {
             // Fallback síncrono se o browser rejeitar a transição concorrente

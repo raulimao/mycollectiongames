@@ -156,3 +156,70 @@ def test_ui_submodules_served_via_whitelist():
         assert "javascript" in (res.headers.get("Content-Type") or "").lower()
         assert len(res.read()) > 50
 
+
+def test_tv_submodules_served_via_whitelist():
+    for path in (
+        "/js/modules/tv/state.js",
+        "/js/modules/tv/audio.js",
+        "/js/modules/tv/playerEngine.js",
+        "/js/modules/tv/discovery.js",
+    ):
+        req = urllib.request.Request(f"http://localhost:{TEST_PORT}{path}", method="GET")
+        res = urllib.request.urlopen(req, timeout=5)
+        assert res.status == 200
+        assert "javascript" in (res.headers.get("Content-Type") or "").lower()
+        assert len(res.read()) > 50
+
+
+def test_static_revalidation_cache_control_etag_and_304():
+    import http.client
+
+    def _raw_get(path: str, headers: dict[str, str] | None = None):
+        conn = http.client.HTTPConnection("127.0.0.1", TEST_PORT, timeout=5)
+        try:
+            conn.request("GET", path, headers=headers or {})
+            resp = conn.getresponse()
+            body = resp.read()
+            return resp.status, {k.lower(): v for k, v in resp.getheaders()}, body
+        finally:
+            conn.close()
+
+    # 1. HTML, JS e CSS devem retornar 200 com Cache-Control: no-cache + ETag nao vazio
+    etags: dict[str, str] = {}
+    for path in (
+        "/js/utils/tvHelpers.js",
+        "/js/modules/tv/state.js",
+        "/index.html",
+        "/css/tokens.css",
+    ):
+        status, headers, body = _raw_get(path)
+        assert status == 200, f"{path} retornou {status}"
+        assert "no-cache" in (headers.get("cache-control") or "").lower(), f"{path} sem no-cache"
+        etag = headers.get("etag") or ""
+        assert etag.startswith('"') and etag.endswith('"') and len(etag) >= 10, f"ETag invalido: {etag}"
+        assert len(body) > 50
+        etags[path] = etag
+
+    # 2. If-None-Match igual ao ETag atual -> 304 Not Modified sem corpo, preservando ETag e seguranca
+    tv_etag = etags["/js/utils/tvHelpers.js"]
+    st_304, hdr_304, body_304 = _raw_get("/js/utils/tvHelpers.js", {"If-None-Match": tv_etag})
+    assert st_304 == 304
+    assert body_304 == b""
+    assert hdr_304.get("etag") == tv_etag
+    assert "no-cache" in (hdr_304.get("cache-control") or "").lower()
+    assert hdr_304.get("x-content-type-options") == "nosniff"
+    assert "default-src" in (hdr_304.get("content-security-policy") or "")
+
+    # 3. If-None-Match stale -> 200 OK com conteudo atualizado
+    st_stale, hdr_stale, body_stale = _raw_get("/js/utils/tvHelpers.js", {"If-None-Match": '"stale-etag"'})
+    assert st_stale == 200
+    assert b"MAX_TV_HISTORY_ITEMS" in body_stale
+    assert hdr_stale.get("etag") == tv_etag
+
+    # 4. Icones continuam retornando 200 OK com ETag e Cache-Control adequado
+    st_icon, hdr_icon, body_icon = _raw_get("/icons/icon-192.png")
+    assert st_icon == 200
+    assert body_icon.startswith(b"\x89PNG\r\n\x1a\n")
+    assert hdr_icon.get("etag")
+    assert hdr_icon.get("cache-control")
+

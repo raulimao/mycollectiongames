@@ -1,8 +1,17 @@
 import {
     TV_CHANNELS,
+    DISCOVERY_CHANNELS,
+    ALL_TV_CHANNELS,
     FORBIDDEN_TV_BRANDS,
+    MAX_TV_HISTORY_ITEMS,
     computeTickerDurationSeconds,
+    normalizeGameTitleKey,
+    filterUndiscoveredGames,
+    pushHistoryEntry,
+    stepHistoryBack,
+    stepHistoryForward,
 } from '../../../../js/utils/tvHelpers.js'
+import { tvState, recordHistoryEntry, goHistoryBack } from '../../../../js/modules/tv/state.js'
 
 describe('tvHelpers — Rebranding Autoral & Velocidade Legível do Ticker', () => {
     test('TV_CHANNELS contém os 6 canais oficiais sem nenhuma marca de terceiros', () => {
@@ -53,5 +62,118 @@ describe('tvHelpers — Rebranding Autoral & Velocidade Legível do Ticker', () 
         expect(computeTickerDurationSeconds(['a'], { measuredTotalWidthPx: 5400 })).toBe(60)
         // Largura pequena ainda respeita piso de 35s
         expect(computeTickerDurationSeconds(['a'], { measuredTotalWidthPx: 1200 })).toBe(35)
+    })
+
+    test('DISCOVERY_CHANNELS (CH 201-204) e ALL_TV_CHANNELS são autorais, marcados isDiscovery e livres de marcas', () => {
+        const discEntries = Object.entries(DISCOVERY_CHANNELS)
+        expect(discEntries).toHaveLength(4)
+        expect(discEntries.map(([, meta]) => meta.num)).toEqual(['CH 201', 'CH 202', 'CH 203', 'CH 204'])
+        expect(discEntries.map(([, meta]) => meta.label)).toEqual([
+            'RADAR DNA',
+            'ESTREIAS',
+            'ACLAMADOS 85+',
+            'PÉROLAS INDIE',
+        ])
+        for (const [, meta] of discEntries) {
+            expect(meta.isDiscovery).toBe(true)
+        }
+
+        const allEntries = Object.entries(ALL_TV_CHANNELS)
+        expect(allEntries).toHaveLength(10)
+        const allText = allEntries
+            .map(([, meta]) => `${meta.num} ${meta.label} ${meta.desc}`)
+            .join(' ')
+            .toLowerCase()
+        for (const brand of FORBIDDEN_TV_BRANDS) {
+            expect(allText).not.toMatch(new RegExp(`\\b${brand}\\b`, 'i'))
+        }
+    })
+
+    test('normalizeGameTitleKey normaliza acentos, pontuação e sufixos de edição', () => {
+        expect(normalizeGameTitleKey('The Witcher 3: Wild Hunt — Game of the Year Edition')).toBe('thewitcher3wildhunt')
+        expect(normalizeGameTitleKey('The Witcher 3: Wild Hunt GOTY')).toBe('thewitcher3wildhunt')
+        expect(normalizeGameTitleKey('Okami HD')).toBe('okami')
+        expect(normalizeGameTitleKey('Pokémon Legends: Arceus (Remastered)')).toBe('pokemonlegendsarceus')
+        expect(normalizeGameTitleKey("Death Stranding Director's Cut")).toBe('deathstranding')
+        expect(normalizeGameTitleKey('Persona 5 Royal - Definitive Edition')).toBe('persona5royal')
+        expect(normalizeGameTitleKey('Cyberpunk 2077 Deluxe Edition')).toBe('cyberpunk2077')
+        expect(normalizeGameTitleKey('Hollow Knight Complete Edition')).toBe('hollowknight')
+    })
+
+    test('filterUndiscoveredGames remove jogos de qualquer lista do usuário, ignorados e duplicatas', () => {
+        const userGames = [
+            { title: 'Elden Ring', status: 'Coleção' },
+            { title: 'Hollow Knight', status: 'Vendido' },
+            { title: 'Metroid Prime 4: Beyond', status: 'Desejado' },
+            { title: 'Death Stranding', status: 'Backlog' },
+        ]
+        const candidates = [
+            { id: 1, name: 'Elden Ring GOTY' }, // já na Coleção
+            { id: 2, name: 'Hollow Knight: Complete Edition' }, // já Vendido
+            { id: 3, name: 'Metroid Prime 4: Beyond' }, // já Desejado
+            { id: 4, name: "Death Stranding Director's Cut" }, // já Backlog
+            { id: 5, name: 'Ignored Game' }, // em ignoredIds
+            { id: 6, name: 'Hades II' }, // válido
+            { id: 7, name: 'Hades II Deluxe Edition' }, // duplicata do candidato #6
+            { id: 8, name: 'Balatro' }, // válido
+        ]
+
+        const filtered = filterUndiscoveredGames(candidates, userGames, [5])
+        expect(filtered.map((g) => g.id)).toEqual([6, 8])
+    })
+
+    test('Motor de histórico com cursor navega para trás/frente sem corromper ordem e respeita teto de 50', () => {
+        let state = { items: [], cursor: -1 }
+        state = pushHistoryEntry(state, { id: 'v1', game: { title: 'A' }, format: 'TRAILER' })
+        state = pushHistoryEntry(state, { id: 'v2', game: { title: 'B' }, format: 'GAMEPLAY' })
+        state = pushHistoryEntry(state, { id: 'v3', game: { title: 'C' }, format: 'OST' })
+        expect(state.cursor).toBe(2)
+        expect(state.items.map((i) => i.id)).toEqual(['v1', 'v2', 'v3'])
+
+        // Voltar preserva a ordem cronológica exata (sem rotacionar/unshift)
+        const back1 = stepHistoryBack(state)
+        expect(back1.entry.id).toBe('v2')
+        expect(back1.state.cursor).toBe(1)
+        expect(back1.state.items.map((i) => i.id)).toEqual(['v1', 'v2', 'v3'])
+
+        const back2 = stepHistoryBack(back1.state)
+        expect(back2.entry.id).toBe('v1')
+        expect(back2.state.cursor).toBe(0)
+
+        // No início, voltar retorna null sem alterar cursor
+        const backLimit = stepHistoryBack(back2.state)
+        expect(backLimit.entry).toBeNull()
+        expect(backLimit.state.cursor).toBe(0)
+
+        // Avançar segue até o topo
+        const fwd1 = stepHistoryForward(back2.state)
+        expect(fwd1.entry.id).toBe('v2')
+        expect(fwd1.state.cursor).toBe(1)
+
+        // Novo item a partir do meio trunca o "futuro" (v3) mantendo cronologia limpa
+        const branched = pushHistoryEntry(fwd1.state, { id: 'v4', game: { title: 'D' }, format: 'TRAILER' })
+        expect(branched.items.map((i) => i.id)).toEqual(['v1', 'v2', 'v4'])
+        expect(branched.cursor).toBe(2)
+
+        // Respeita limite de 50 itens
+        let big = { items: [], cursor: -1 }
+        for (let i = 1; i <= 60; i++) {
+            big = pushHistoryEntry(big, { id: `v${i}`, game: { title: `G${i}` }, format: 'TRAILER' })
+        }
+        expect(big.items).toHaveLength(50)
+        expect(big.items[0].id).toBe('v11')
+        expect(big.items[49].id).toBe('v60')
+        expect(big.cursor).toBe(49)
+    })
+
+    test('MAX_TV_HISTORY_ITEMS é exportado corretamente e js/modules/tv/state.js importa tvHelpers sem erro', () => {
+        expect(typeof MAX_TV_HISTORY_ITEMS).toBe('number')
+        expect(MAX_TV_HISTORY_ITEMS).toBeGreaterThan(0)
+
+        tvState.history = { items: [], cursor: -1 }
+        recordHistoryEntry({ id: 'esm-1', game: { title: 'Zelda' }, format: 'TRAILER' })
+        recordHistoryEntry({ id: 'esm-2', game: { title: 'Elden Ring' }, format: 'GAMEPLAY' })
+        const prev = goHistoryBack()
+        expect(prev?.id).toBe('esm-1')
     })
 })

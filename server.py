@@ -13,6 +13,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import deque
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -903,6 +904,26 @@ def _sanitize_discover_params(raw_params: dict[str, Any]) -> dict[str, str]:
         if re.fullmatch(r"\d{1,3},\d{1,3}", meta):
             clean["metacritic"] = meta
 
+    raw_dates = raw_params.get("dates")
+    if raw_dates is not None:
+        dates_str = str(raw_dates).strip()
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2},\d{4}-\d{2}-\d{2}", dates_str):
+            start_s, end_s = dates_str.split(",", 1)
+            try:
+                datetime.strptime(start_s, "%Y-%m-%d")
+                datetime.strptime(end_s, "%Y-%m-%d")
+                clean["dates"] = dates_str
+            except ValueError:
+                pass
+
+    raw_tags = raw_params.get("tags")
+    if raw_tags is not None:
+        tags_str = str(raw_tags).strip()
+        if re.fullmatch(r"[a-z0-9,-]{1,120}", tags_str):
+            tokens = [tok for tok in tags_str.split(",") if tok]
+            if tokens:
+                clean["tags"] = ",".join(dict.fromkeys(tokens[:8]))
+
     raw_page = raw_params.get("page")
     if raw_page is not None:
         try:
@@ -1022,7 +1043,7 @@ class GameVaultHandler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(response_bytes)
 
-    def _guard_static_request(self, *, head_only: bool = False) -> bool:
+    def _guard_static_request(self, *, head_only: bool = False) -> Path | None:
         """Aplica a whitelist estrita antes de servir qualquer arquivo estático."""
         allowed, candidate = resolve_allowed_static_path(self.path, PROJECT_ROOT)
         if not allowed or candidate is None:
@@ -1032,7 +1053,7 @@ class GameVaultHandler(http.server.SimpleHTTPRequestHandler):
                 self.end_headers()
             else:
                 self._send_json(403, {"error": "Forbidden"})
-            return False
+            return None
 
         if not candidate.is_file():
             if head_only:
@@ -1041,9 +1062,70 @@ class GameVaultHandler(http.server.SimpleHTTPRequestHandler):
                 self.end_headers()
             else:
                 self._send_json(404, {"error": "Not Found"})
-            return False
+            return None
 
-        return True
+        return candidate
+
+    def _serve_static_file(self, candidate: Path, *, head_only: bool = False) -> None:
+        """Serve arquivo estático validado com ETag SHA-256, Cache-Control seguro e 304 Not Modified."""
+        try:
+            content = candidate.read_bytes()
+            stat_res = candidate.stat()
+        except OSError:
+            if head_only:
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            else:
+                self._send_json(404, {"error": "Not Found"})
+            return
+
+        suffix = candidate.suffix.lower()
+        revalidate_exts = {".html", ".js", ".mjs", ".css", ".json", ".webmanifest", ".map"}
+        cache_control = "no-cache" if suffix in revalidate_exts else "public, max-age=86400"
+        etag = f'"{hashlib.sha256(content).hexdigest()[:20]}"'
+        last_modified = self.date_time_string(stat_res.st_mtime)
+
+        if_none_match = self.headers.get("If-None-Match")
+        etag_matched = False
+        if if_none_match:
+            for raw_token in if_none_match.split(","):
+                token = raw_token.strip()
+                if not token:
+                    continue
+                if token == "*":
+                    etag_matched = True
+                    break
+                if token.startswith("W/"):
+                    token = token[2:].strip()
+                if token == etag:
+                    etag_matched = True
+                    break
+
+        if etag_matched:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", cache_control)
+            self.send_header("Last-Modified", last_modified)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+
+        content_type = self.guess_type(str(candidate))
+        if suffix in {".js", ".mjs"}:
+            content_type = "text/javascript; charset=utf-8"
+        elif suffix in {".html", ".css", ".json", ".webmanifest", ".txt", ".map"} and "charset=" not in content_type:
+            content_type = f"{content_type}; charset=utf-8"
+
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(content)))
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", cache_control)
+        self.send_header("Last-Modified", last_modified)
+        self.end_headers()
+        if not head_only:
+            self.wfile.write(content)
 
     def list_directory(self, path: str | os.PathLike[str]) -> None:
         """Desabilita listagem de diretórios em qualquer rota."""
@@ -1058,18 +1140,20 @@ class GameVaultHandler(http.server.SimpleHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
-        if not self._guard_static_request(head_only=True):
+        candidate = self._guard_static_request(head_only=True)
+        if candidate is None:
             return
-        super().do_HEAD()
+        self._serve_static_file(candidate, head_only=True)
 
     def do_GET(self) -> None:
         self._evaluate_origin()
         if self.path == "/health":
             self._send_json(200, {"status": "ok", "timestamp": time.time()})
             return
-        if not self._guard_static_request(head_only=False):
+        candidate = self._guard_static_request(head_only=False)
+        if candidate is None:
             return
-        super().do_GET()
+        self._serve_static_file(candidate, head_only=False)
 
     def do_OPTIONS(self) -> None:
         allowed, _ = self._evaluate_origin()
