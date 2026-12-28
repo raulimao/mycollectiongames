@@ -797,9 +797,15 @@ def get_game_details_hybrid(
             data = json.loads(res.read().decode("utf-8", errors="ignore"))
             results = data.get("results") or []
             if results:
-                game_id = results[0].get("id")
+                first_hit = results[0]
+                game_id = first_hit.get("id")
+                search_shots = first_hit.get("short_screenshots") or []
                 det_url = f"https://api.rawg.io/api/games/{game_id}?key={clean_key}"
                 mov_url = f"https://api.rawg.io/api/games/{game_id}/movies?key={clean_key}"
+                shots_url = (
+                    f"https://api.rawg.io/api/games/{game_id}/screenshots"
+                    f"?key={clean_key}&page_size=12"
+                )
                 req_d = urllib.request.Request(det_url, headers={"User-Agent": "Mozilla/5.0"})
                 req_m = urllib.request.Request(mov_url, headers={"User-Agent": "Mozilla/5.0"})
                 with (
@@ -809,9 +815,44 @@ def get_game_details_hybrid(
                     full_d = json.loads(rd.read().decode("utf-8", errors="ignore"))
                     movies_d = json.loads(rm.read().decode("utf-8", errors="ignore"))
                     full_d["trailers"] = movies_d.get("results") or []
-                    _enforce_cache_limit(GAME_DETAILS_CACHE)
-                    GAME_DETAILS_CACHE[norm_key] = (full_d, now + GAME_DETAILS_TTL)
-                    return full_d
+
+                api_shots: list[dict[str, Any]] = []
+                try:
+                    req_s = urllib.request.Request(
+                        shots_url, headers={"User-Agent": "Mozilla/5.0"}
+                    )
+                    with _safe_https_urlopen(req_s, timeout=2.5) as rs:
+                        shots_d = json.loads(rs.read().decode("utf-8", errors="ignore"))
+                        api_shots = shots_d.get("results") or []
+                except (
+                    urllib.error.URLError,
+                    TimeoutError,
+                    OSError,
+                    json.JSONDecodeError,
+                    ValueError,
+                ):
+                    api_shots = []
+
+                merged_urls: list[str] = []
+                seen_urls: set[str] = set()
+                for item in (*api_shots, *search_shots):
+                    img_url = item.get("image") if isinstance(item, dict) else None
+                    if isinstance(img_url, str) and img_url and img_url not in seen_urls:
+                        seen_urls.add(img_url)
+                        merged_urls.append(img_url)
+                for extra_key in ("background_image_additional", "background_image"):
+                    extra_url = full_d.get(extra_key)
+                    if isinstance(extra_url, str) and extra_url and extra_url not in seen_urls:
+                        seen_urls.add(extra_url)
+                        merged_urls.append(extra_url)
+
+                merged_shots = [{"image": u} for u in merged_urls]
+                full_d["short_screenshots"] = merged_shots
+                full_d["screenshots"] = merged_shots
+
+                _enforce_cache_limit(GAME_DETAILS_CACHE)
+                GAME_DETAILS_CACHE[norm_key] = (full_d, now + GAME_DETAILS_TTL)
+                return full_d
     except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, ValueError) as err:
         print(f"[SmartProxy] RAWG details fallback triggered for '{sanitized}': {err}")
 
@@ -970,8 +1011,89 @@ def discover_games_rawg(raw_params: dict[str, Any]) -> list[dict[str, Any]]:
     return results
 
 
+_YT_ID_RE = r"[a-zA-Z0-9_-]{11}"
+_YT_SHORTS_PATTERNS = (
+    re.compile(rf"(?:/|\\/)shorts(?:/|\\/)({_YT_ID_RE})"),
+    re.compile(rf'"reelWatchEndpoint"\s*:\s*\{{[^}}]{{0,400}}"videoId"\s*:\s*"({_YT_ID_RE})"'),
+    re.compile(rf'"reelItemRenderer"\s*:\s*\{{[^}}]{{0,600}}"videoId"\s*:\s*"({_YT_ID_RE})"'),
+    re.compile(rf'"shortsLockupViewModel"\s*:\s*\{{.{{0,1200}}?"videoId"\s*:\s*"({_YT_ID_RE})"'),
+    re.compile(rf'"entityId"\s*:\s*"shorts-shelf-item-({_YT_ID_RE})"'),
+)
+_YT_VIDEO_RENDERER_RE = re.compile(rf'"videoRenderer"\s*:\s*\{{\s*"videoId"\s*:\s*"({_YT_ID_RE})"')
+_YT_WATCH_URL_RE = re.compile(rf'/watch\?v=({_YT_ID_RE})')
+_YT_GENERIC_ID_RE = re.compile(rf'"videoId"\s*:\s*"({_YT_ID_RE})"')
+
+
+def extract_youtube_video_ids(html: str, limit: int = 15) -> list[str]:
+    """Extrai IDs de vídeos horizontais do HTML do YouTube descartando YouTube Shorts."""
+    if not html or limit <= 0:
+        return []
+
+    short_ids: set[str] = set()
+    for pattern in _YT_SHORTS_PATTERNS:
+        short_ids.update(pattern.findall(html))
+
+    # Também marca videoRenderer cujo próprio bloco (até o próximo renderer) traga badge SHORTS ou /shorts/<vid>
+    renderer_matches = list(_YT_VIDEO_RENDERER_RE.finditer(html))
+    renderer_ids: list[str] = []
+    for idx, match in enumerate(renderer_matches):
+        vid = match.group(1)
+        next_start = (
+            renderer_matches[idx + 1].start()
+            if idx + 1 < len(renderer_matches)
+            else len(html)
+        )
+        snippet_end = min(next_start, match.start() + 2400)
+        snippet = html[match.start() : snippet_end]
+        if (
+            f"/shorts/{vid}" in snippet
+            or f"\\/shorts\\/{vid}" in snippet
+            or '"style":"SHORTS"' in snippet
+            or '"overlayStyle":"SHORTS"' in snippet
+        ):
+            short_ids.add(vid)
+            continue
+        if vid not in short_ids:
+            renderer_ids.append(vid)
+
+    ordered: list[str] = []
+    seen: set[str] = set()
+
+    def _append_unique(candidates: list[str]) -> None:
+        for vid in candidates:
+            if vid not in short_ids and vid not in seen:
+                seen.add(vid)
+                ordered.append(vid)
+                if len(ordered) >= limit:
+                    return
+
+    _append_unique(renderer_ids)
+    if len(ordered) < limit:
+        _append_unique(_YT_WATCH_URL_RE.findall(html))
+
+    # Fallback seguro para payloads mínimos sem estrutura completa de videoRenderer
+    if not ordered and not short_ids:
+        _append_unique(_YT_GENERIC_ID_RE.findall(html))
+    elif len(ordered) < limit:
+        # Só aproveita IDs genéricos quando o payload não traz contexto de reel próximo
+        for match in _YT_GENERIC_ID_RE.finditer(html):
+            vid = match.group(1)
+            if vid in short_ids or vid in seen:
+                continue
+            ctx = html[max(0, match.start() - 180) : match.end() + 180]
+            if any(marker in ctx for marker in ("reelWatchEndpoint", "reelItemRenderer", "shortsLockupViewModel", "/shorts/")):
+                short_ids.add(vid)
+                continue
+            seen.add(vid)
+            ordered.append(vid)
+            if len(ordered) >= limit:
+                break
+
+    return ordered[:limit]
+
+
 def search_youtube_video_ids(query: str, limit: int = 15) -> list[str]:
-    """Busca no YouTube e extrai até `limit` IDs únicos com deduplicação e cache."""
+    """Busca no YouTube e extrai até `limit` IDs únicos (filtrando Shorts) com deduplicação e cache."""
     sanitized = _sanitize_query(query)
     normalized_key: str = sanitized.lower()
     if not normalized_key:
@@ -993,8 +1115,7 @@ def search_youtube_video_ids(query: str, limit: int = 15) -> list[str]:
     with _safe_https_urlopen(req, timeout=6) as response:
         html: str = response.read().decode("utf-8", errors="ignore")
 
-    matches: list[str] = re.findall(r'"videoId":"([a-zA-Z0-9_-]{11})"', html)
-    unique_ids: list[str] = list(dict.fromkeys(matches))[:limit]
+    unique_ids: list[str] = extract_youtube_video_ids(html, limit=limit)
 
     if unique_ids:
         _enforce_cache_limit(YOUTUBE_CACHE)

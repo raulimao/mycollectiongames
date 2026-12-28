@@ -12,6 +12,11 @@ import {
     stepHistoryForward,
     buildUpNextQueue,
     buildDiverseEPGSchedule,
+    detectPlaybackLoopWrap,
+    buildRecentReleasesCascadeParams,
+    filterQualityRecentCandidates,
+    buildGallerySlides,
+    resolveGallerySlideAtTime,
 } from '../../../../js/utils/tvHelpers.js'
 import { tvState, recordHistoryEntry, goHistoryBack } from '../../../../js/modules/tv/state.js'
 
@@ -225,5 +230,147 @@ describe('tvHelpers — Rebranding Autoral & Velocidade Legível do Ticker', () 
         for (const k of channelKeys) {
             expect(schedule[k].nextGame.title).not.toBe(schedule[k].nowGame.title)
         }
+    })
+
+    test('detectPlaybackLoopWrap detecta loop silencioso de Shorts e ignora seek manual ou reprodução normal', () => {
+        // Loop real: estava no final (58.8s de 60s) e voltou abruptamente para 0.4s sem seek manual
+        expect(
+            detectPlaybackLoopWrap({
+                prevTime: 58.8,
+                currentTime: 0.4,
+                duration: 60,
+                manualSeekAt: 0,
+                now: 10000,
+            }),
+        ).toBe(true)
+
+        // Loop real em vídeo curto (~15s): 13.5s -> 1.2s
+        expect(
+            detectPlaybackLoopWrap({
+                prevTime: 13.5,
+                currentTime: 1.2,
+                duration: 15,
+                manualSeekAt: 1000,
+                now: 6000,
+            }),
+        ).toBe(true)
+
+        // Seek manual recente (<= 2500ms) NÃO deve disparar loop
+        expect(
+            detectPlaybackLoopWrap({
+                prevTime: 59,
+                currentTime: 0.5,
+                duration: 60,
+                manualSeekAt: 9000,
+                now: 10000,
+            }),
+        ).toBe(false)
+
+        // Reprodução normal avançando
+        expect(
+            detectPlaybackLoopWrap({
+                prevTime: 25,
+                currentTime: 25.5,
+                duration: 60,
+                manualSeekAt: 0,
+                now: 10000,
+            }),
+        ).toBe(false)
+
+        // Duração inválida ou muito curta (< 5s) retorna false
+        expect(
+            detectPlaybackLoopWrap({
+                prevTime: 3,
+                currentTime: 0.1,
+                duration: 0,
+                manualSeekAt: 0,
+                now: 10000,
+            }),
+        ).toBe(false)
+        expect(
+            detectPlaybackLoopWrap({
+                prevTime: 3.8,
+                currentTime: 0.2,
+                duration: 4,
+                manualSeekAt: 0,
+                now: 10000,
+            }),
+        ).toBe(false)
+    })
+
+    test('buildRecentReleasesCascadeParams gera 3 níveis progressivos (12m+meta75 -> 18m sem meta -> 24m rating)', () => {
+        const refDate = new Date('2026-06-15T12:00:00Z')
+        const levels = buildRecentReleasesCascadeParams(refDate)
+        expect(levels).toHaveLength(3)
+
+        // Nível 1 (Estrito)
+        expect(levels[0].level).toBe(1)
+        expect(levels[0].params.dates).toBe('2025-06-15,2026-06-15')
+        expect(levels[0].params.ordering).toBe('-added')
+        expect(levels[0].params.metacritic).toBe('75,100')
+        expect(levels[0].params.page_size).toBe(40)
+
+        // Nível 2 (Relaxado: 18 meses sem trava de metacritic)
+        expect(levels[1].level).toBe(2)
+        expect(levels[1].params.dates).toBe('2024-12-17,2026-06-15')
+        expect(levels[1].params.ordering).toBe('-added')
+        expect(levels[1].params.metacritic).toBeUndefined()
+
+        // Nível 3 (Garantia: 24 meses por rating sem trava de metacritic)
+        expect(levels[2].level).toBe(3)
+        expect(levels[2].params.dates).toBe('2024-06-15,2026-06-15')
+        expect(levels[2].params.ordering).toBe('-rating')
+        expect(levels[2].params.metacritic).toBeUndefined()
+    })
+
+    test('filterQualityRecentCandidates descarta jogos sem imagem ou shovelware e preserva lançamentos relevantes', () => {
+        const candidates = [
+            { id: 1, name: 'No Image Game', background_image: '', added: 500, rating: 4.5 },
+            { id: 2, name: 'Shovelware', background_image: 'https://img/s.jpg', added: 4, rating: 1.8, metacritic: null },
+            { id: 3, name: 'Hype Launch', background_image: 'https://img/h.jpg', added: 120, rating: 0, metacritic: null },
+            { id: 4, name: 'Rated Gem', background_image: 'https://img/r.jpg', added: 5, rating: 3.9, metacritic: null },
+            { id: 5, name: 'Critic Pick', background_image: 'https://img/c.jpg', added: 2, rating: 0, metacritic: 78 },
+        ]
+        const filtered = filterQualityRecentCandidates(candidates)
+        expect(filtered.map((g) => g.name)).toEqual(['Hype Launch', 'Rated Gem', 'Critic Pick'])
+    })
+
+    test('buildGallerySlides deduplica, limita a 8, gera 3 enquadramentos se só houver 1 imagem e garante piso >= 48s', () => {
+        // Caso 1: apenas 1 imagem válida (jogo clássico sem screenshots extras)
+        const single = buildGallerySlides(['https://img/doom.jpg', 'javascript:alert(1)', ''], 'Ultimate Doom')
+        expect(single.slides).toHaveLength(3)
+        expect(new Set(single.slides.map((s) => s.preset)).size).toBe(3)
+        expect(single.slideDurationSec).toBeGreaterThanOrEqual(7)
+        expect(single.totalDurationSec).toBeGreaterThanOrEqual(48)
+
+        // Caso 2: 10 imagens (com duplicata) -> limita a 8 únicas e alterna presets Ken Burns
+        const rawMany = [
+            'https://img/1.jpg',
+            'https://img/2.jpg',
+            'https://img/2.jpg',
+            'https://img/3.jpg',
+            'https://img/4.jpg',
+            'https://img/5.jpg',
+            'https://img/6.jpg',
+            'https://img/7.jpg',
+            'https://img/8.jpg',
+            'https://img/9.jpg',
+        ]
+        const many = buildGallerySlides(rawMany, 'Elden Ring')
+        expect(many.slides).toHaveLength(8)
+        expect(many.slides[0].url).toBe('https://img/1.jpg')
+        expect(many.slides[1].preset).not.toBe(many.slides[0].preset)
+        expect(many.totalDurationSec).toBeGreaterThanOrEqual(48)
+    })
+
+    test('resolveGallerySlideAtTime calcula índice ativo com precisão para reprodução e seek manual', () => {
+        expect(resolveGallerySlideAtTime(0, 6, 8)).toBe(0)
+        expect(resolveGallerySlideAtTime(7.9, 6, 8)).toBe(0)
+        expect(resolveGallerySlideAtTime(8.0, 6, 8)).toBe(1)
+        expect(resolveGallerySlideAtTime(25.0, 6, 8)).toBe(3)
+        // Com 3 slides de 8s dentro de 48s, faz loop suave dos slides
+        expect(resolveGallerySlideAtTime(24.0, 3, 8)).toBe(0)
+        expect(resolveGallerySlideAtTime(32.5, 3, 8)).toBe(1)
+        expect(resolveGallerySlideAtTime(-5, 3, 8)).toBe(0)
     })
 })

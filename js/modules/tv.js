@@ -4,7 +4,7 @@
  * Streaming Hub 2026: Desktop Theater, Mini-Player PiP e Mobile App-Like unificados.
  */
 
-import { TV_CHANNELS } from '../utils/tvHelpers.js'
+import { ALL_TV_CHANNELS, normalizeGameTitleKey } from '../utils/tvHelpers.js'
 import { openGameDetails, showToast } from './ui.js'
 import {
     tvState,
@@ -24,6 +24,9 @@ import {
     seekActivePlayer,
     readIsCurrentlyPaused,
     promoteGameToPlaying,
+    removeGameFromDiscoveryPools,
+    stepGallerySlide,
+    jumpGallerySlide,
     renderTVResult,
     playNext,
 } from './tv/playerEngine.js'
@@ -42,7 +45,7 @@ import {
 
 export { fetchDiscoveryPool, addDiscoveryGameToWishlist, dismissDiscoveryGame, clearTVDiscoveryCache }
 
-const CHANNEL_KEYS = Object.keys(TV_CHANNELS)
+const CHANNEL_KEYS = Object.keys(ALL_TV_CHANNELS)
 let globalListenersAttached = false
 
 const cycleChannel = (delta) => {
@@ -68,6 +71,7 @@ const handleTVKeydown = (e) => {
         g: () => window.gameTV.toggleGuide(),
         v: () => window.gameTV.toggleGameVideosModal(),
         h: () => window.gameTV.showHistory(),
+        w: () => tvState.currentActiveResult?.isDiscovery && window.gameTV.addCurrentToWishlist(),
     }
     const handler = keyMap[e.code === 'Space' ? 'Space' : e.key.length === 1 ? e.key.toLowerCase() : e.key]
     if (handler) {
@@ -98,55 +102,65 @@ const teardownSession = () => {
     resetSessionOnClose()
 }
 
-const handleQuickPlay = async () => {
-    const game = tvState.currentActiveResult?.game
-    if (!game) return
-    try {
-        if (await promoteGameToPlaying(game)) {
-            showToast(`${game.title} movido para Jogando!`, 'success')
-            tvState.tvBox?.renderMediaAndContext(tvState.currentActiveResult)
-        }
-    } catch (err) {
-        console.error('Erro ao atualizar status na Game TV:', err)
-        showToast('Erro ao atualizar status do jogo.', 'error')
-    }
-}
-
 window.gameTV = {
     toggle: () => {
         if (tvState.tvBox) return teardownSession()
         ensureYouTubeAPI()
         refreshEPGSchedule()
         setGlobalListeners(true)
+        const api = window.gameTV
         tvState.tvBox = mountTVShell({
-            onClose: () => window.gameTV.close(),
-            onTogglePiP: () => window.gameTV.togglePiP(),
-            onToggleRail: () => window.gameTV.toggleRail(),
-            onToggleFullscreen: (force) => window.gameTV.togglePlayerFullscreen(force),
-            onPrev: () => window.gameTV.prev(),
-            onNext: () => window.gameTV.next(),
-            onTogglePlayPause: () => window.gameTV.togglePlayPause(),
-            onToggleMute: () => window.gameTV.toggleMute(),
+            onClose: () => api.close(),
+            onTogglePiP: () => api.togglePiP(),
+            onToggleRail: () => api.toggleRail(),
+            onToggleFullscreen: (force) => api.togglePlayerFullscreen(force),
+            onPrev: () => api.prev(),
+            onNext: () => api.next(),
+            onTogglePlayPause: () => api.togglePlayPause(),
+            onToggleMute: () => api.toggleMute(),
             onOpenDetail: () => {
                 const game = tvState.currentActiveResult?.game
                 if (!game) return
-                if (window.innerWidth > 767 && !tvState.isPiPMode) window.gameTV.togglePiP(true)
+                if (window.innerWidth > 767 && !tvState.isPiPMode) api.togglePiP(true)
                 openGameDetails(game)
             },
-            onQuickPlay: handleQuickPlay,
-            onToggleTicker: () => window.gameTV.toggleTicker(),
-            onSwitchTab: (tab) => window.gameTV.switchRailTab(tab),
-            onSetChannel: (ch) => window.gameTV.setChannel(ch),
-            onSetScope: (scope) => window.gameTV.setScope(scope),
-            onPlayUpNext: (idx) => window.gameTV.playUpNextGame(idx),
-            onPlayFormat: (fmt) => window.gameTV.playGameInFormat(fmt),
-            onPlayCandidate: (vid) => window.gameTV.playSpecificCandidate(vid),
-            onPlayHistory: (idx) => window.gameTV.playHistory(idx),
+            onQuickPlay: async () => {
+                const game = tvState.currentActiveResult?.game
+                if (!game) return
+                try {
+                    if (await promoteGameToPlaying(game)) {
+                        showToast(`${game.title} movido para Jogando!`, 'success')
+                        tvState.tvBox?.renderMediaAndContext(tvState.currentActiveResult)
+                    }
+                } catch (err) {
+                    console.error('Erro ao atualizar status na Game TV:', err)
+                    showToast('Erro ao atualizar status do jogo.', 'error')
+                }
+            },
+            onToggleTicker: () => api.toggleTicker(),
+            onSwitchTab: (tab) => api.switchRailTab(tab),
+            onSetChannel: (ch) => api.setChannel(ch),
+            onSetScope: (scope) => api.setScope(scope),
+            onPlayUpNext: (idx) => api.playUpNextGame(idx),
+            onPlayFormat: (fmt) => api.playGameInFormat(fmt),
+            onPlayCandidate: (vid) => api.playSpecificCandidate(vid),
+            onPlayHistory: (idx) => api.playHistory(idx),
             onFocusChannels: () => {
-                window.gameTV.switchRailTab('channels')
+                api.switchRailTab('channels')
                 tvState.tvBox?.scrollToRail()
             },
-            onSeekProgress: (e) => window.gameTV.seekProgress(e),
+            onAddWishlist: () => api.addCurrentToWishlist(),
+            onDismissDiscovery: () => api.dismissCurrentDiscovery(),
+            onRetryChannel: () => {
+                clearTVDiscoveryCache(tvState.currentTVChannel)
+                tvState.discoveryPools[tvState.currentTVChannel] = null
+                tvState.epgSchedule[tvState.currentTVChannel] = null
+                playNext()
+            },
+            onGalleryPrev: () => stepGallerySlide(-1),
+            onGalleryNext: () => stepGallerySlide(1),
+            onGalleryJump: (idx) => jumpGallerySlide(idx),
+            onSeekProgress: (e) => api.seekProgress(e),
         })
         playNext()
     },
@@ -237,7 +251,7 @@ window.gameTV = {
         else exitNativeFullscreenSafe()
     },
     setChannel: (channelName) => {
-        if (!tvState.tvBox || !TV_CHANNELS[channelName]) return
+        if (!tvState.tvBox || !ALL_TV_CHANNELS[channelName]) return
         const sched = tvState.epgSchedule[channelName]
         let scheduledGame = sched?.nowGame || null
         if (scheduledGame && scheduledGame.title === tvState.currentActiveResult?.game?.title) {
@@ -246,7 +260,33 @@ window.gameTV = {
         tvState.epgSchedule[channelName] = null
         tvState.currentTVChannel = channelName
         tvState.prefetchedItem = null
+        if (window.innerWidth <= 767) tvState.tvBox.scrollToStage?.()
         playNext(scheduledGame, true)
+    },
+    addCurrentToWishlist: async () => {
+        const active = tvState.currentActiveResult
+        if (!tvState.tvBox || !active?.isDiscovery || !active?.game) return
+        const platform = tvState.tvBox.getSelectedDiscoveryPlatform?.() || active.game.targetPlatform
+        tvState.tvBox.setDiscoveryWishlistState({ loading: true })
+        const res = await addDiscoveryGameToWishlist(active.game, platform)
+        if (res?.ok || res?.reason === 'duplicate') {
+            tvState.addedDiscoveryKeys.add(normalizeGameTitleKey(active.game.title))
+            removeGameFromDiscoveryPools(active.game)
+            tvState.tvBox?.setDiscoveryWishlistState({ added: true })
+            tvState.tvBox?.renderRail()
+            return res
+        }
+        tvState.tvBox?.setDiscoveryWishlistState({ loading: false, added: false })
+        return res
+    },
+    dismissCurrentDiscovery: () => {
+        const active = tvState.currentActiveResult
+        if (!tvState.tvBox || !active?.isDiscovery || !active?.game) return
+        dismissDiscoveryGame(active.game)
+        removeGameFromDiscoveryPools(active.game)
+        showToast(`${active.game.title} ocultado das descobertas.`, 'info')
+        tvState.tvBox.renderRail()
+        playNext()
     },
     setScope: (scopeName) => {
         if (!tvState.tvBox) return
@@ -286,6 +326,8 @@ window.gameTV = {
         tvState.currentZapSessionId += 1
         renderTVResult(chosen)
     },
+    stepGallerySlide: (delta) => stepGallerySlide(delta),
+    jumpGallerySlide: (index) => jumpGallerySlide(index),
     seekProgress: (event) => {
         const container = tvState.tvBox?.body?.querySelector('#tvProgressBarContainer')
         if (!container) return

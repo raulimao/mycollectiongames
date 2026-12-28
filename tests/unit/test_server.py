@@ -589,3 +589,97 @@ def test_rate_limit_blocks_excessive_proxy_requests_per_ip_with_429_and_spares_h
         assert st_health == 200
 
     server.reset_rate_limiter()
+
+
+# ---------------------------------------------------------------------------
+# Fase 12.3 — Bloco 1 (TDD): Filtro Anti-YouTube Shorts em /proxy/youtube
+# ---------------------------------------------------------------------------
+
+
+def test_extract_youtube_video_ids_filters_out_shorts_and_keeps_horizontal_videos():
+    html_payload = """
+    {"reelItemRenderer":{"videoId":"SHRT1111111","navigationEndpoint":{"reelWatchEndpoint":{"videoId":"SHRT1111111"}}}}
+    {"shortsLockupViewModel":{"entityId":"shorts-shelf-item-SHRT2222222","onTap":{"innertubeCommand":{"reelWatchEndpoint":{"videoId":"SHRT2222222"}}}}}
+    {"videoRenderer":{"videoId":"NORM1111111","title":{"runs":[{"text":"Zelda Official Trailer"}]},"navigationEndpoint":{"watchEndpoint":{"videoId":"NORM1111111"}}}}
+    {"videoRenderer":{"videoId":"SHRT3333333","thumbnailOverlays":[{"thumbnailOverlayTimeStatusRenderer":{"style":"SHORTS"}}],"navigationEndpoint":{"commandMetadata":{"webCommandMetadata":{"url":"/shorts/SHRT3333333"}}}}}
+    {"videoRenderer":{"videoId":"NORM2222222","navigationEndpoint":{"commandMetadata":{"webCommandMetadata":{"url":"/watch?v=NORM2222222"}}}}}
+    {"videoRenderer":{"videoId":"NORM1111111","title":{"runs":[{"text":"Duplicado"}]}}}
+    <a href="/shorts/SHRT4444444">short link</a>
+    {"videoId":"SHRT4444444"}
+    """
+    ids = server.extract_youtube_video_ids(html_payload, limit=15)
+    assert ids == ["NORM1111111", "NORM2222222"]
+
+
+def test_extract_youtube_video_ids_fallback_on_minimal_generic_payload():
+    minimal_html = '{"videoId":"AAA11111111"},{"videoId":"BBB22222222"},{"videoId":"AAA11111111"}'
+    ids = server.extract_youtube_video_ids(minimal_html, limit=10)
+    assert ids == ["AAA11111111", "BBB22222222"]
+
+
+def test_get_game_details_hybrid_fetches_rawg_screenshots_and_merges_unique():
+    server.GAME_DETAILS_CACHE.clear()
+
+    class _FakeResp:
+        def __init__(self, payload: dict):
+            self._data = json.dumps(payload).encode("utf-8")
+
+        def read(self):
+            return self._data
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def _fake_urlopen(req, timeout=2.5):
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        if "/api/games?" in url:
+            return _FakeResp(
+                {
+                    "results": [
+                        {
+                            "id": 999,
+                            "name": "Ultimate Doom",
+                            "short_screenshots": [
+                                {"id": -1, "image": "https://img.rawg/cover.jpg"},
+                                {"id": 1, "image": "https://img.rawg/shot1.jpg"},
+                            ],
+                        }
+                    ]
+                }
+            )
+        if "/api/games/999/movies" in url:
+            return _FakeResp({"results": []})
+        if "/api/games/999/screenshots" in url:
+            return _FakeResp(
+                {
+                    "results": [
+                        {"id": 1, "image": "https://img.rawg/shot1.jpg"},
+                        {"id": 2, "image": "https://img.rawg/shot2.jpg"},
+                        {"id": 3, "image": "https://img.rawg/shot3.jpg"},
+                    ]
+                }
+            )
+        return _FakeResp(
+            {
+                "id": 999,
+                "name": "Ultimate Doom",
+                "background_image": "https://img.rawg/cover.jpg",
+                "background_image_additional": "https://img.rawg/extra.jpg",
+            }
+        )
+
+    with patch("server._safe_https_urlopen", side_effect=_fake_urlopen):
+        details = server.get_game_details_hybrid("Ultimate Doom", rawg_key="test-key")
+
+    assert details is not None
+    shot_urls = [s["image"] for s in details.get("short_screenshots", [])]
+    assert "https://img.rawg/shot1.jpg" in shot_urls
+    assert "https://img.rawg/shot2.jpg" in shot_urls
+    assert "https://img.rawg/shot3.jpg" in shot_urls
+    assert "https://img.rawg/extra.jpg" in shot_urls
+    assert len(shot_urls) == len(set(shot_urls))
+    assert details.get("screenshots") == details.get("short_screenshots")
+    server.GAME_DETAILS_CACHE.clear()

@@ -52,7 +52,16 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
                         description_ptbr: 'Aventura 3D em mundos abertos com Mario e Cappy.',
                         metacritic: 97,
                         trailers: [],
-                        short_screenshots: [],
+                        short_screenshots: [
+                            { image: 'https://img.local/shot-1.png' },
+                            { image: 'https://img.local/shot-2.png' },
+                            { image: 'https://img.local/shot-3.png' },
+                        ],
+                        screenshots: [
+                            { image: 'https://img.local/shot-1.png' },
+                            { image: 'https://img.local/shot-2.png' },
+                            { image: 'https://img.local/shot-3.png' },
+                        ],
                     },
                 }),
             })
@@ -136,6 +145,109 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await expect(page.locator('#tvHistoryList .tv-queue-item').first()).toBeVisible()
         await page.click('#tvRailTabs [data-tv-tab="channels"]')
         await expect(page.locator('#tvEPGChannelList .epg-channel-row')).toHaveCount(6)
+        await expect(page.locator('#tvEPGDiscoveryList .epg-channel-row')).toHaveCount(4)
+
+        // Fase 12.3: Canais de Descoberta (CH 201-204), deduplicação 0% vazamento, + Desejados e Não Tenho Interesse
+        const wishlistBefore = Number(await page.locator('[data-count-tab="wishlist"]').textContent())
+        await page.click('#tvEPGDiscoveryList .epg-channel-row[data-tv-channel="DISCOVER_DNA"]')
+        await expect(page.locator('#tvDiscoveryPill')).toBeVisible({ timeout: 10000 })
+        await expect(page.locator('#btnTvOpenDetail')).toBeHidden()
+        await expect(page.locator('#btnTvAddWishlist')).toBeVisible()
+        await expect(page.locator('#btnTvDismissDiscovery')).toBeVisible()
+
+        const ownedTitles = [
+            'The Legend of Zelda: Tears of the Kingdom',
+            'Elden Ring',
+            'Super Mario Odyssey',
+            'Metroid Prime 4: Beyond',
+        ]
+        const discoveredTitle = (await page.locator('#tvContextTitle').textContent()).trim()
+        expect(ownedTitles).not.toContain(discoveredTitle)
+
+        // Valida A Seguir no canal de descoberta: 0% de jogos já possuídos
+        await page.click('#tvRailTabs [data-tv-tab="upnext"]')
+        const upNextDiscoveryTitles = await page
+            .locator('#tvUpNextList .tv-queue-title')
+            .allTextContents()
+        expect(upNextDiscoveryTitles.length).toBeGreaterThanOrEqual(1)
+        upNextDiscoveryTitles.forEach((t) => expect(ownedTitles).not.toContain(t.trim()))
+
+        // Adiciona descoberta atual aos Desejados (POST games status='Desejado' + plataforma)
+        const selectedPlatform = await page.locator('#tvDiscoveryPlatformSelect').inputValue()
+        await page.click('#btnTvAddWishlist')
+        await expect(page.locator('#btnTvAddWishlist')).toBeDisabled({ timeout: 10000 })
+        await expect(page.locator('#btnTvAddWishlist')).toContainText('Nos Desejados')
+        const wishlistPost = tracker.mutations.find(
+            (m) => m.method === 'POST' && m.table === 'games' && m.body?.[0]?.title === discoveredTitle
+        )
+        expect(wishlistPost).toBeTruthy()
+        expect(wishlistPost.body[0].status).toBe('Desejado')
+        expect(wishlistPost.body[0].platform).toBe(selectedPlatform)
+        await expect
+            .poll(async () => Number(await page.locator('[data-count-tab="wishlist"]').textContent()))
+            .toBe(wishlistBefore + 1)
+
+        // Avança para outra descoberta e testa 'Não Tenho Interesse' (persiste em recommender_ignored e avança)
+        await page.click('.tv-transport-bar [data-tv-action="next"]')
+        await expect(page.locator('#tvContextTitle')).not.toHaveText(discoveredTitle, { timeout: 10000 })
+        const dismissedTitle = (await page.locator('#tvContextTitle').textContent()).trim()
+        expect(ownedTitles).not.toContain(dismissedTitle)
+        await page.click('#btnTvDismissDiscovery')
+        await expect(page.locator('#tvContextTitle')).not.toHaveText(dismissedTitle, { timeout: 10000 })
+        const ignoredStored = await page.evaluate(() => JSON.parse(localStorage.getItem('recommender_ignored') || '[]'))
+        expect(ignoredStored.length).toBeGreaterThanOrEqual(1)
+
+        // Volta ao Meu Cofre (CH 101) e valida Micro-Patch 12.3b:
+        // (a) CH 202 ESTREIAS cascata Nível 1 vazio -> Nível 2 relaxado sem shovelware
+        await page.click('#tvRailTabs [data-tv-tab="channels"]')
+        await page.click('#tvEPGDiscoveryList .epg-channel-row[data-tv-channel="DISCOVER_NEW"]')
+        await expect(page.locator('#tvDiscoveryPill')).toBeVisible({ timeout: 10000 })
+        await expect(page.locator('#tvChannelPillText')).toContainText('CH 202')
+        const ch202Title = (await page.locator('#tvContextTitle').textContent()).trim()
+        expect(ownedTitles).not.toContain(ch202Title)
+        expect(ch202Title).not.toBe('Broken Shovelware Simulator')
+
+        // (b) Canal vazio (renderDiscoveryEmpty) limpa 100% o stale state (#tvDiscoverySlot, rodapé e progresso)
+        const emptyDiscoverHandler = (route) =>
+            route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify({ results: [], count: 0 }),
+            })
+        await page.route('**/proxy/rawg/discover', emptyDiscoverHandler)
+        await page.click('#tvEPGDiscoveryList .epg-channel-row[data-tv-channel="DISCOVER_INDIE"]')
+        await expect(page.locator('#tvStageOverlay')).toContainText('Nenhuma descoberta inédita', { timeout: 10000 })
+        await expect(page.locator('#tvDiscoverySlot')).toBeEmpty()
+        await expect(page.locator('#btnTvAddWishlist')).toHaveCount(0)
+        await expect(page.locator('#tvContextTitle')).toContainText('CH 204')
+        await expect(page.locator('#tvContextTitle')).not.toContainText(ch202Title)
+        await expect(page.locator('#tvProgressTime')).toHaveText('0:00 / 0:00')
+        await page.unroute('**/proxy/rawg/discover', emptyDiscoverHandler)
+
+        // (c) Galeria HD (+Vídeos -> Galeria HD): multi-slide, setas ‹/› sem trocar jogo, Pause/Play e estabilidade >2s
+        await page.click('#tvEPGChannelList .epg-channel-row[data-tv-channel="MIX"]')
+        await expect(page.locator('#tvDiscoveryPill')).toBeHidden({ timeout: 10000 })
+        await page.click('#tvRailTabs [data-tv-tab="videos"]')
+        await page.click('#tvRailBody [data-tv-format="ARTWORK"]')
+        await expect(page.locator('#tvGalleryStage')).toBeVisible({ timeout: 10000 })
+        const galleryGameTitle = (await page.locator('#tvContextTitle').textContent()).trim()
+        await expect(page.locator('#tvGalleryCounter')).toContainText('Foto 1 /')
+        await expect(page.locator('#tvGalleryAudioBadge')).toBeVisible()
+        await page.click('#btnGalleryNext')
+        await expect(page.locator('#tvGalleryCounter')).toContainText('Foto 2 /')
+        await expect(page.locator('#tvContextTitle')).toHaveText(galleryGameTitle)
+        await page.click('.tv-transport-bar [data-tv-action="play-pause"]')
+        await expect(page.locator('#tvGalleryStage')).toHaveClass(/is-paused/)
+        await page.click('.tv-transport-bar [data-tv-action="play-pause"]')
+        await expect(page.locator('#tvGalleryStage')).not.toHaveClass(/is-paused/)
+        await page.waitForTimeout(2100)
+        await expect(page.locator('#tvGalleryStage')).toBeVisible()
+        await expect(page.locator('#tvContextTitle')).toHaveText(galleryGameTitle)
+
+        await page.evaluate(() => {
+            const mount = document.getElementById('tvMediaMount')
+            if (mount) mount.dataset.pipSentinel = 'preserved'
+        })
 
         // Ativa Mini-Player PiP: preserva #tvMediaMount sem recarregar e permite clicar na coleção atrás
         await page.click('#btnTransportPiP')
@@ -635,6 +747,14 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await expect(page.locator('#tvContextMeta')).not.toContainText('123,45')
         await expect(page.locator('#btnTvQuickPlay')).toBeHidden()
         await expect(page.locator('#tvTickerBar')).not.toContainText('COTAÇÃO DO COFRE')
+
+        // Fase 12.3: Modo Visitante em canal de descoberta mantém + Desejados e Não Tenho Interesse 100% ocultos
+        await page.click('#tvEPGDiscoveryList .epg-channel-row[data-tv-channel="DISCOVER_ELITE"]')
+        await expect(page.locator('#tvDiscoveryPill')).toBeVisible({ timeout: 10000 })
+        await expect(page.locator('#btnTvAddWishlist')).toHaveCount(0)
+        await expect(page.locator('#btnTvDismissDiscovery')).toHaveCount(0)
+        await expect(page.locator('#tvDiscoverySlot')).toBeEmpty()
+
         await page.keyboard.press('Escape')
         await expect(page.locator('#gameTVModal')).toHaveCount(0)
 
@@ -998,6 +1118,29 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             await page.click('#tvEPGChannelList .epg-channel-row[data-tv-channel="OST"]')
             await expect(page.locator('#tvChannelPillText')).toContainText('CH 106 • VAULT OST', { timeout: 10000 })
             await expect(page.locator('#tvHubTitle')).toContainText('CH 106')
+
+            // Fase 12.3 Mobile: 4 canais de descoberta + #tvDiscoverySlot com alvos touch >= 44px e 0px overflow
+            await expect(page.locator('#tvEPGDiscoveryList .epg-channel-row')).toHaveCount(4)
+            await page.click('#tvEPGDiscoveryList .epg-channel-row[data-tv-channel="DISCOVER_ELITE"]')
+            await expect(page.locator('#tvDiscoveryPill')).toBeVisible({ timeout: 10000 })
+            await expect(page.locator('#btnTvAddWishlist')).toBeVisible()
+            const mobileDiscMetrics = await page.evaluate(() => {
+                const modal = document.getElementById('gameTVModal')
+                const addBtn = document.getElementById('btnTvAddWishlist')
+                const disBtn = document.getElementById('btnTvDismissDiscovery')
+                const sel = document.getElementById('tvDiscoveryPlatformSelect')
+                return {
+                    scrollW: modal.scrollWidth,
+                    clientW: modal.clientWidth,
+                    addH: Math.round(addBtn.getBoundingClientRect().height),
+                    disH: Math.round(disBtn.getBoundingClientRect().height),
+                    selH: Math.round(sel.getBoundingClientRect().height),
+                }
+            })
+            expect(mobileDiscMetrics.scrollW).toBeLessThanOrEqual(mobileDiscMetrics.clientW + 1)
+            expect(mobileDiscMetrics.addH).toBeGreaterThanOrEqual(44)
+            expect(mobileDiscMetrics.disH).toBeGreaterThanOrEqual(44)
+            expect(mobileDiscMetrics.selH).toBeGreaterThanOrEqual(44)
 
             await page.click('#btnCloseGameTV')
             await expect(page.locator('#gameTVModal')).toHaveCount(0)

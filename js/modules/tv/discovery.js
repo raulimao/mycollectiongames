@@ -10,7 +10,12 @@ import { GameService } from '../../services/api.js'
 import { postProxyJson } from '../../services/proxy.js'
 import { HLTBService } from '../../services/hltbService.js'
 import { sanitizeUrl } from '../../utils/sanitize.js'
-import { filterUndiscoveredGames, normalizeGameTitleKey } from '../../utils/tvHelpers.js'
+import {
+    filterUndiscoveredGames,
+    normalizeGameTitleKey,
+    buildRecentReleasesCascadeParams,
+    filterQualityRecentCandidates,
+} from '../../utils/tvHelpers.js'
 import {
     buildDNA,
     resolveCollectionPlatforms,
@@ -129,8 +134,49 @@ const normalizeRawgCandidate = (raw, userGames, channelKey) => {
     }
 }
 
-export const clearTVDiscoveryCache = () => {
-    discoveryMemoryCache.clear()
+export const clearTVDiscoveryCache = (channelKey = null) => {
+    if (channelKey) discoveryMemoryCache.delete(channelKey)
+    else discoveryMemoryCache.clear()
+}
+
+const fetchRecentReleasesWithCascade = async (userGames, ignoredIds) => {
+    const { rawgPlatformsParam } = resolveCollectionPlatforms(userGames)
+    const levels = buildRecentReleasesCascadeParams(new Date())
+    const mergedNormalized = []
+    const seenIds = new Set()
+
+    for (const stage of levels) {
+        const payload = {
+            ...stage.params,
+            ...(rawgPlatformsParam && stage.level < 3 ? { platforms: rawgPlatformsParam } : {}),
+        }
+        try {
+            const data = await postProxyJson('/proxy/rawg/discover', payload, 7000)
+            const rawResults = Array.isArray(data?.results) ? data.results : []
+            const qualityFiltered =
+                stage.level >= 2 ? filterQualityRecentCandidates(rawResults) : rawResults
+
+            qualityFiltered
+                .filter((item) => item && item.id && item.name)
+                .forEach((item) => {
+                    if (seenIds.has(item.id)) return
+                    seenIds.add(item.id)
+                    mergedNormalized.push(normalizeRawgCandidate(item, userGames, 'DISCOVER_NEW'))
+                })
+
+            const undiscovered = filterUndiscoveredGames(mergedNormalized, userGames, ignoredIds)
+            if (undiscovered.length >= 6) {
+                return { normalized: mergedNormalized, undiscovered }
+            }
+        } catch (err) {
+            console.warn(`[GameTV Discovery] CH 202 nível ${stage.level} falhou:`, err?.message || err)
+        }
+    }
+
+    return {
+        normalized: mergedNormalized,
+        undiscovered: filterUndiscoveredGames(mergedNormalized, userGames, ignoredIds),
+    }
 }
 
 export const fetchDiscoveryPool = async (channelKey = 'DISCOVER_DNA') => {
@@ -148,6 +194,17 @@ export const fetchDiscoveryPool = async (channelKey = 'DISCOVER_DNA') => {
         return filterUndiscoveredGames(cached.items, userGames, ignoredIds)
     }
 
+    if (channelKey === 'DISCOVER_NEW') {
+        const { normalized, undiscovered } = await fetchRecentReleasesWithCascade(userGames, ignoredIds)
+        if (normalized.length > 0) {
+            discoveryMemoryCache.set(channelKey, {
+                items: normalized,
+                expiry: Date.now() + DISCOVERY_CACHE_TTL_MS,
+            })
+        }
+        return undiscovered
+    }
+
     const payload = buildDiscoverPayloadForChannel(channelKey, userGames)
     try {
         const data = await postProxyJson('/proxy/rawg/discover', payload, 7000)
@@ -156,10 +213,12 @@ export const fetchDiscoveryPool = async (channelKey = 'DISCOVER_DNA') => {
             .filter((item) => item && item.id && item.name)
             .map((item) => normalizeRawgCandidate(item, userGames, channelKey))
 
-        discoveryMemoryCache.set(channelKey, {
-            items: normalized,
-            expiry: Date.now() + DISCOVERY_CACHE_TTL_MS,
-        })
+        if (normalized.length > 0) {
+            discoveryMemoryCache.set(channelKey, {
+                items: normalized,
+                expiry: Date.now() + DISCOVERY_CACHE_TTL_MS,
+            })
+        }
 
         return filterUndiscoveredGames(normalized, userGames, ignoredIds)
     } catch (err) {
@@ -239,9 +298,11 @@ export const addDiscoveryGameToWishlist = async (discoveryGame, selectedPlatform
             tags: newTags,
         }
 
-        const saved = await GameService.addGame(payload)
+        const savedRaw = await GameService.addGame(payload)
+        const saved = Array.isArray(savedRaw) ? savedRaw[0] : savedRaw || { ...payload, id: `local_${Date.now()}` }
         const updatedStats = [...userGames, saved]
-        appStore.setState({ allGamesStats: updatedStats })
+        const updatedGames = Array.isArray(state.games) ? [...state.games, saved] : updatedStats
+        appStore.setState({ allGamesStats: updatedStats, games: updatedGames })
         clearRecommendationCache()
         clearTVDiscoveryCache()
         showToast(`${title} adicionado aos Desejados (${targetPlatform})!`, 'success')

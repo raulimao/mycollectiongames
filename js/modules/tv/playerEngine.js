@@ -10,10 +10,20 @@ import { appStore } from '../store.js'
 import { Config } from '../../config.js'
 import { GameService, CacheService } from '../../services/api.js'
 import { postProxyJson } from '../../services/proxy.js'
-import { TV_CHANNELS, buildDiverseEPGSchedule } from '../../utils/tvHelpers.js'
+import {
+    TV_CHANNELS,
+    DISCOVERY_CHANNELS,
+    ALL_TV_CHANNELS,
+    buildDiverseEPGSchedule,
+    detectPlaybackLoopWrap,
+    normalizeGameTitleKey,
+    buildGallerySlides,
+    resolveGallerySlideAtTime,
+} from '../../utils/tvHelpers.js'
 import { loadScriptOnce } from '../../utils/lazyLoader.js'
 import { tvState, MAX_RECENT_GAMES_MEMORY, registerTimeout, registerInterval, clearNamedTimer, clearAllTimers, recordHistoryEntry } from './state.js'
 import { pickNextLofiTrack, playAmbientLofiFallbackChord, playStaticNoise, playBumperChord } from './audio.js'
+import { fetchDiscoveryPool } from './discovery.js'
 
 const YT_IFRAME_API_URL = 'https://www.youtube.com/iframe_api'
 const MAX_LOFI_ERROR_RETRIES = 3
@@ -89,18 +99,73 @@ export const getFilteredPool = () => {
     return scoped.length > 0 ? scoped : basePool
 }
 
-export const refreshEPGSchedule = (activeGame = null) => {
-    const pool = getFilteredPool()
-    if (pool.length === 0) return
+export const isDiscoveryChannel = (channelKey = tvState.currentTVChannel) =>
+    Boolean(DISCOVERY_CHANNELS[channelKey])
 
-    const schedule = buildDiverseEPGSchedule(TV_CHANNELS, pool, {
-        currentChannel: tvState.currentTVChannel,
-        activeGame,
-        recentTitles: tvState.recentGameTitles,
+export const getActiveChannelPool = (channelKey = tvState.currentTVChannel) => {
+    if (isDiscoveryChannel(channelKey)) {
+        return Array.isArray(tvState.discoveryPools[channelKey]) ? tvState.discoveryPools[channelKey] : []
+    }
+    return getFilteredPool()
+}
+
+export const ensureDiscoveryPool = async (channelKey = tvState.currentTVChannel) => {
+    if (!isDiscoveryChannel(channelKey)) return getFilteredPool()
+    const pool = await fetchDiscoveryPool(channelKey)
+    tvState.discoveryPools[channelKey] = Array.isArray(pool) ? pool : []
+    return tvState.discoveryPools[channelKey]
+}
+
+export const removeGameFromDiscoveryPools = (game) => {
+    const targetKey = normalizeGameTitleKey(game?.title || game?.name || '')
+    if (!targetKey) return
+    Object.keys(DISCOVERY_CHANNELS).forEach((chKey) => {
+        const list = tvState.discoveryPools[chKey]
+        if (Array.isArray(list)) {
+            tvState.discoveryPools[chKey] = list.filter(
+                (item) => normalizeGameTitleKey(item?.title || item?.name || '') !== targetKey,
+            )
+        }
+        const sched = tvState.epgSchedule[chKey]
+        if (
+            sched &&
+            (normalizeGameTitleKey(sched.nowGame?.title) === targetKey ||
+                normalizeGameTitleKey(sched.nextGame?.title) === targetKey)
+        ) {
+            tvState.epgSchedule[chKey] = null
+        }
     })
+}
 
-    Object.keys(TV_CHANNELS).forEach((chKey) => {
-        tvState.epgSchedule[chKey] = schedule[chKey] || tvState.epgSchedule[chKey]
+export const refreshEPGSchedule = (activeGame = null) => {
+    const vaultPool = getFilteredPool()
+    if (vaultPool.length > 0) {
+        const schedule = buildDiverseEPGSchedule(TV_CHANNELS, vaultPool, {
+            activeChannel: !isDiscoveryChannel(tvState.currentTVChannel) ? tvState.currentTVChannel : null,
+            activeGame: !isDiscoveryChannel(tvState.currentTVChannel) ? activeGame : null,
+            recentTitles: tvState.recentGameTitles,
+            existingSchedule: tvState.epgSchedule,
+        })
+        Object.keys(TV_CHANNELS).forEach((chKey) => {
+            tvState.epgSchedule[chKey] = schedule[chKey] || tvState.epgSchedule[chKey]
+        })
+    }
+
+    Object.keys(DISCOVERY_CHANNELS).forEach((chKey) => {
+        const discPool = tvState.discoveryPools[chKey]
+        if (Array.isArray(discPool) && discPool.length > 0) {
+            const discSched = buildDiverseEPGSchedule(
+                { [chKey]: DISCOVERY_CHANNELS[chKey] },
+                discPool,
+                {
+                    activeChannel: chKey === tvState.currentTVChannel ? chKey : null,
+                    activeGame: chKey === tvState.currentTVChannel ? activeGame : null,
+                    recentTitles: tvState.recentGameTitles,
+                    existingSchedule: tvState.epgSchedule,
+                },
+            )
+            if (discSched[chKey]) tvState.epgSchedule[chKey] = discSched[chKey]
+        }
     })
 }
 
@@ -210,27 +275,38 @@ export const resolveMediaForGameAndFormat = async (game, format, options = {}) =
     const { sameGameMode = false } = options
 
     if (format === 'ARTWORK') {
-        const details = await GameService.getGameDetails(game.title)
+        const details = await GameService.getGameDetails(game.title).catch(() => null)
+        const rawUrls = []
         if (details) {
-            let urls = []
-            if (details.short_screenshots && details.short_screenshots.length > 0) {
-                urls = details.short_screenshots
-                    .map((s) => s.image)
-                    .filter((img) => img && img !== details.background_image)
-                if (urls.length === 0) {
-                    urls = details.short_screenshots.map((s) => s.image).filter(Boolean)
-                }
-            } else if (details.background_image_additional) {
-                urls = [details.background_image_additional]
-            } else if (details.background_image) {
-                urls = [details.background_image]
-            }
-
-            if (urls.length > 0) {
-                return { game, format, type: 'artwork', urls }
-            }
+            const shotLists = [details.screenshots, details.short_screenshots]
+            shotLists.forEach((list) => {
+                if (!Array.isArray(list)) return
+                list.forEach((s) => {
+                    const u = typeof s === 'string' ? s : s?.image
+                    if (u) rawUrls.push(u)
+                })
+            })
+            if (details.background_image_additional) rawUrls.push(details.background_image_additional)
+            if (details.background_image) rawUrls.push(details.background_image)
         }
-        return null
+        if (game.image_url) rawUrls.push(game.image_url)
+
+        const gallery = buildGallerySlides(rawUrls, game.title)
+        if (gallery.slides.length === 0) return null
+
+        const cleanName = sanitizeQueryTitle(game.title)
+        const ostTrackIds = cleanName ? await fetchYoutubeVideoIds(`${cleanName} ost original soundtrack`) : []
+        return {
+            game,
+            format,
+            type: 'artwork',
+            urls: gallery.slides.map((s) => s.url),
+            slides: gallery.slides,
+            slideDurationSec: gallery.slideDurationSec,
+            totalDurationSec: gallery.totalDurationSec,
+            ostTrackIds: Array.isArray(ostTrackIds) ? ostTrackIds.slice(0, 6) : [],
+            audioLabel: ostTrackIds.length > 0 ? 'OST do Jogo' : 'Ambient Lo-Fi',
+        }
     }
 
     if (format === 'TRAILER') {
@@ -294,16 +370,29 @@ export const pickRandomGameWithVideo = async (
     options = {},
 ) => {
     const { sameGameMode = false, forcedFormat = null } = options
-    const pool = getFilteredPool()
+    const isDiscChannel = isDiscoveryChannel(tvState.currentTVChannel)
+    const pool = isDiscChannel ? await ensureDiscoveryPool(tvState.currentTVChannel) : getFilteredPool()
     if (pool.length === 0) return null
+
+    const tagDiscoveryIfNeeded = (resolved) => {
+        if (!resolved) return null
+        if (isDiscChannel || resolved.game?.isDiscovery) {
+            return {
+                ...resolved,
+                isDiscovery: true,
+                discoveryChannel: tvState.currentTVChannel,
+            }
+        }
+        return resolved
+    }
 
     if (sameGameMode && preferredGame) {
         let formatOrder
         if (forcedFormat) {
             const otherFormats = ['GAMEPLAY', 'TRAILER', 'ANÁLISE', 'OST', 'ARTWORK'].filter((f) => f !== forcedFormat)
             formatOrder = [forcedFormat, ...otherFormats]
-        } else if (tvState.currentTVChannel === 'MIX') {
-            const allVideoFormats = ['GAMEPLAY', 'TRAILER', 'ANÁLISE', 'OST']
+        } else if (isDiscChannel || tvState.currentTVChannel === 'MIX') {
+            const allVideoFormats = isDiscChannel ? ['GAMEPLAY', 'ANÁLISE', 'TRAILER'] : ['GAMEPLAY', 'TRAILER', 'ANÁLISE', 'OST']
             const currentFmt = tvState.currentActiveResult?.format
             const diffFormats = allVideoFormats.filter((f) => f !== currentFmt)
             for (let i = diffFormats.length - 1; i > 0; i--) {
@@ -323,7 +412,7 @@ export const pickRandomGameWithVideo = async (
         for (const fmt of formatOrder) {
             if (!isBackgroundPrefetch && (sessionId !== tvState.currentZapSessionId || !tvState.tvBox)) return null
             const resolved = await resolveMediaForGameAndFormat(preferredGame, fmt, { sameGameMode: true })
-            if (resolved) return resolved
+            if (resolved) return tagDiscoveryIfNeeded(resolved)
         }
         return null
     }
@@ -357,8 +446,10 @@ export const pickRandomGameWithVideo = async (
         }
     }
 
-    let allowedFormats = ['TRAILER', 'GAMEPLAY', 'ANÁLISE', 'ARTWORK', 'OST']
-    if (tvState.currentTVChannel !== 'MIX') {
+    let allowedFormats = isDiscChannel
+        ? ['GAMEPLAY', 'ANÁLISE', 'TRAILER']
+        : ['TRAILER', 'GAMEPLAY', 'ANÁLISE', 'ARTWORK', 'OST']
+    if (!isDiscChannel && tvState.currentTVChannel !== 'MIX') {
         allowedFormats = [tvState.currentTVChannel]
     } else if (tvState.currentActiveResult?.format) {
         const nonRepeating = allowedFormats.filter((f) => f !== tvState.currentActiveResult.format)
@@ -373,7 +464,7 @@ export const pickRandomGameWithVideo = async (
         const game = shuffled[i]
         const format = allowedFormats[Math.floor(Math.random() * allowedFormats.length)]
         const resolved = await resolveMediaForGameAndFormat(game, format, { sameGameMode: false })
-        if (resolved) return resolved
+        if (resolved) return tagDiscoveryIfNeeded(resolved)
     }
     return null
 }
@@ -472,6 +563,11 @@ export const setPausedState = (shouldPause) => {
     tvState.isTVPaused = Boolean(shouldPause)
     syncPlayPauseIcons()
 
+    const galleryStage = tvState.tvBox.body.querySelector('#tvGalleryStage')
+    if (galleryStage) {
+        galleryStage.classList.toggle('is-paused', tvState.isTVPaused)
+    }
+
     if (window.tvPlayer && typeof window.tvPlayer.pauseVideo === 'function') {
         try {
             if (tvState.isTVPaused) window.tvPlayer.pauseVideo()
@@ -492,15 +588,33 @@ export const setPausedState = (shouldPause) => {
     }
 }
 
-export const mountArtworkYouTubeAudio = (initialTrackId, onEnded) => {
+/**
+ * Player de áudio 100% isolado para a Galeria HD:
+ * - Prioriza a OST original do jogo; cai para Lo-Fi e depois Web Audio Ambient Synth.
+ * - NUNCA dispara playNext() em onError ou ENDED (preservando o slideshow até o fim do tempo).
+ */
+export const mountArtworkYouTubeAudio = (ostTrackIds = [], onAudioLabelChange = null) => {
+    const queue = Array.isArray(ostTrackIds) ? ostTrackIds.filter(Boolean) : []
     const failedTracks = new Set()
     let retries = 0
-    let activeTrackId = initialTrackId || pickNextLofiTrack()
+    let queueIdx = 0
+    let activeTrackId = queue.length > 0 ? queue[0] : pickNextLofiTrack()
+    let usingOst = queue.length > 0
+
+    const pickNextTrack = () => {
+        if (usingOst && queueIdx + 1 < queue.length) {
+            queueIdx += 1
+            return queue[queueIdx]
+        }
+        usingOst = false
+        onAudioLabelChange?.('Ambient Lo-Fi')
+        return pickNextLofiTrack(failedTracks)
+    }
 
     const playerVarsCommon = {
         autoplay: 1,
         controls: 0,
-        fs: 1,
+        fs: 0,
         modestbranding: 1,
         enablejsapi: 1,
         disablekb: 1,
@@ -529,15 +643,22 @@ export const mountArtworkYouTubeAudio = (initialTrackId, onEnded) => {
                         }
                     },
                     onStateChange: (event) => {
+                        // Isolamento absoluto: se a música acabar antes da galeria, apenas carrega outra faixa
                         if (event.data === window.YT.PlayerState.ENDED && tvState.tvBox) {
-                            onEnded()
+                            activeTrackId = pickNextTrack()
+                            try {
+                                event.target.loadVideoById(activeTrackId)
+                            } catch {
+                                playAmbientLofiFallbackChord()
+                                onAudioLabelChange?.('Ambient Synth')
+                            }
                         }
                     },
                     onError: (event) => {
                         failedTracks.add(activeTrackId)
-                        if (retries < MAX_LOFI_ERROR_RETRIES) {
+                        if (retries < Math.min(2, MAX_LOFI_ERROR_RETRIES)) {
                             retries += 1
-                            activeTrackId = pickNextLofiTrack(failedTracks)
+                            activeTrackId = pickNextTrack()
                             try {
                                 event.target.loadVideoById(activeTrackId)
                                 return
@@ -546,6 +667,7 @@ export const mountArtworkYouTubeAudio = (initialTrackId, onEnded) => {
                             }
                         }
                         playAmbientLofiFallbackChord()
+                        onAudioLabelChange?.('Ambient Synth')
                     },
                 },
             })
@@ -561,6 +683,7 @@ export const mountNormalYouTubePlayer = (result, onEnded) => {
         autoplay: 1,
         controls: 0,
         fs: 1,
+        loop: 0,
         modestbranding: 1,
         enablejsapi: 1,
         disablekb: 1,
@@ -644,53 +767,118 @@ const formatDurationClock = (seconds) => {
     return `${mins}:${secs < 10 ? '0' : ''}${secs}`
 }
 
+const preloadGalleryImages = (slides, fallbackUrl) => {
+    if (typeof window === 'undefined' || typeof window.Image !== 'function') return
+    slides.forEach((slide, idx) => {
+        if (idx === 0 || !slide?.url) return
+        const img = new window.Image()
+        img.onerror = () => {
+            if (fallbackUrl && slide.url !== fallbackUrl) {
+                slide.url = fallbackUrl
+            }
+        }
+        img.src = slide.url
+    })
+}
+
+export const syncGalleryProgressUI = () => {
+    const gs = tvState.galleryState
+    const root = tvState.tvBox?.body
+    if (!gs || !root) return
+    const fill = root.querySelector('#tvProgressFill')
+    const timeEl = root.querySelector('#tvProgressTime')
+    const pct = gs.totalDurationSec > 0 ? (gs.elapsedSec / gs.totalDurationSec) * 100 : 0
+    if (fill) fill.style.width = `${Math.min(100, Math.max(0, pct))}%`
+    if (timeEl) {
+        timeEl.textContent = `${formatDurationClock(gs.elapsedSec)} / ${formatDurationClock(gs.totalDurationSec)}`
+    }
+}
+
+export const jumpGallerySlide = (targetIndex) => {
+    const gs = tvState.galleryState
+    if (!gs || !Array.isArray(gs.slides) || gs.slides.length === 0) return
+    const total = gs.slides.length
+    const normalizedIdx = ((Number(targetIndex) % total) + total) % total
+    gs.activeIndex = normalizedIdx
+    gs.elapsedSec = Math.min(gs.totalDurationSec - 1, normalizedIdx * gs.slideDurationSec)
+    tvState.tvBox?.setGallerySlide?.(normalizedIdx, gs.slides[normalizedIdx])
+    syncGalleryProgressUI()
+}
+
+export const stepGallerySlide = (delta) => {
+    const gs = tvState.galleryState
+    if (!gs || !Array.isArray(gs.slides) || gs.slides.length === 0) return
+    jumpGallerySlide(gs.activeIndex + delta)
+}
+
 export const attachMediaRuntime = (result, onEnded) => {
     const root = tvState.tvBox?.body
     if (!root || !result) return
 
+    let endedDispatched = false
+    const triggerEndedOnce = () => {
+        if (endedDispatched || !tvState.tvBox) return
+        endedDispatched = true
+        onEnded()
+    }
+
     if (result.type === 'artwork') {
-        mountArtworkYouTubeAudio(pickNextLofiTrack(), onEnded)
-        let imgIdx = 0
+        const slides =
+            Array.isArray(result.slides) && result.slides.length > 0
+                ? result.slides
+                : buildGallerySlides(result.urls || [result.game?.image_url], result.game?.title).slides
+        const slideDurationSec = Number(result.slideDurationSec) || 8
+        const totalDurationSec = Math.max(48, Number(result.totalDurationSec) || slides.length * slideDurationSec)
+
+        tvState.galleryState = {
+            slides,
+            activeIndex: 0,
+            elapsedSec: 0,
+            slideDurationSec,
+            totalDurationSec,
+            audioLabel: result.audioLabel || 'Ambient Lo-Fi',
+        }
+
+        preloadGalleryImages(slides, result.game?.image_url || slides[0]?.url || '')
+        syncGalleryProgressUI()
+
+        mountArtworkYouTubeAudio(result.ostTrackIds || [], (newLabel) => {
+            if (tvState.galleryState) tvState.galleryState.audioLabel = newLabel
+            tvState.tvBox?.setGalleryAudioLabel?.(newLabel)
+        })
+
         registerInterval(
             () => {
-                if (tvState.isTVPaused || !tvState.tvBox?.body) return
-                imgIdx += 1
-                if (imgIdx >= (result.urls?.length || 0)) {
-                    onEnded()
+                const gs = tvState.galleryState
+                if (!gs || !tvState.tvBox?.body || tvState.isTVPaused) return
+                gs.elapsedSec += 0.5
+                syncGalleryProgressUI()
+
+                if (gs.elapsedSec >= gs.totalDurationSec) {
+                    triggerEndedOnce()
                     return
                 }
-                const container = tvState.tvBox.body.querySelector('#tvArtworkContainer')
-                if (!container) return
-                const safeNextUrl = encodeURI(result.urls[imgIdx]).replace(/'/g, '%27')
-                const slide = document.createElement('div')
-                slide.className = 'tv-artwork-slide'
-                slide.style.backgroundImage = `url('${safeNextUrl}')`
-                slide.style.opacity = '0'
-                container.appendChild(slide)
-                window.requestAnimationFrame(() => {
-                    slide.style.opacity = '1'
-                })
-                registerTimeout(
-                    () => {
-                        if (container.children.length > 2) container.removeChild(container.children[0])
-                    },
-                    1500,
-                    'artworkCleanupTimeout',
-                )
+
+                const nextIdx = resolveGallerySlideAtTime(gs.elapsedSec, gs.slides.length, gs.slideDurationSec)
+                if (nextIdx !== gs.activeIndex) {
+                    gs.activeIndex = nextIdx
+                    tvState.tvBox.setGallerySlide?.(nextIdx, gs.slides[nextIdx])
+                }
             },
-            7000,
+            500,
             'artworkInterval',
         )
-    } else if (result.type === 'rawg') {
+        return
+    }
+
+    tvState.galleryState = null
+
+    if (result.type === 'rawg') {
         const videoEl = root.querySelector('#tvVideoPlayer')
         if (videoEl) {
             videoEl.muted = tvState.isTVMuted
-            videoEl.addEventListener('ended', () => {
-                if (tvState.tvBox) onEnded()
-            })
-            videoEl.addEventListener('error', () => {
-                if (tvState.tvBox) onEnded()
-            })
+            videoEl.addEventListener('ended', triggerEndedOnce)
+            videoEl.addEventListener('error', triggerEndedOnce)
             videoEl.addEventListener('pause', () => {
                 tvState.isTVPaused = true
                 syncPlayPauseIcons()
@@ -701,9 +889,10 @@ export const attachMediaRuntime = (result, onEnded) => {
             })
         }
     } else if (result.type === 'youtube') {
-        mountNormalYouTubePlayer(result, onEnded)
+        mountNormalYouTubePlayer(result, triggerEndedOnce)
     }
 
+    let prevObservedTime = 0
     registerInterval(
         () => {
             if (!tvState.tvBox?.body) return
@@ -716,7 +905,7 @@ export const attachMediaRuntime = (result, onEnded) => {
             let durationTime = 0
 
             if (
-                (result.type === 'youtube' || result.type === 'artwork') &&
+                result.type === 'youtube' &&
                 window.tvPlayer &&
                 typeof window.tvPlayer.getCurrentTime === 'function' &&
                 typeof window.tvPlayer.getDuration === 'function'
@@ -737,6 +926,22 @@ export const attachMediaRuntime = (result, onEnded) => {
                 }
             }
 
+            // Quebra qualquer loop silencioso de YouTube Shorts ou embed que não dispara ENDED
+            if (
+                !tvState.isTVPaused &&
+                detectPlaybackLoopWrap({
+                    prevTime: prevObservedTime,
+                    currentTime,
+                    duration: durationTime,
+                    manualSeekAt: tvState.lastManualSeekAt,
+                    now: Date.now(),
+                })
+            ) {
+                triggerEndedOnce()
+                return
+            }
+            if (currentTime > 0) prevObservedTime = currentTime
+
             fill.style.width = `${Math.min(100, Math.max(0, percentage))}%`
             if (timeEl && durationTime > 0) {
                 timeEl.textContent = `${formatDurationClock(currentTime)} / ${formatDurationClock(durationTime)}`
@@ -749,6 +954,16 @@ export const attachMediaRuntime = (result, onEnded) => {
 
 export const seekActivePlayer = (pct) => {
     const clamped = Math.max(0, Math.min(1, Number(pct) || 0))
+    tvState.lastManualSeekAt = Date.now()
+    if (tvState.currentActiveResult?.type === 'artwork' && tvState.galleryState) {
+        const gs = tvState.galleryState
+        gs.elapsedSec = gs.totalDurationSec * clamped
+        const nextIdx = resolveGallerySlideAtTime(gs.elapsedSec, gs.slides.length, gs.slideDurationSec)
+        gs.activeIndex = nextIdx
+        tvState.tvBox?.setGallerySlide?.(nextIdx, gs.slides[nextIdx])
+        syncGalleryProgressUI()
+        return
+    }
     if (window.tvPlayer && window.tvPlayer.getDuration && window.tvPlayer.seekTo) {
         const duration = window.tvPlayer.getDuration()
         if (duration > 0) window.tvPlayer.seekTo(duration * clamped, true)
@@ -759,6 +974,9 @@ export const seekActivePlayer = (pct) => {
 }
 
 export const readIsCurrentlyPaused = () => {
+    if (tvState.currentActiveResult?.type === 'artwork') {
+        return Boolean(tvState.isTVPaused)
+    }
     let paused = tvState.isTVPaused
     if (window.tvPlayer && typeof window.tvPlayer.getPlayerState === 'function' && window.YT?.PlayerState) {
         try {
@@ -789,6 +1007,11 @@ export const renderTVResult = (result) => {
 
     if (!result) {
         if (!Config.isProxyAvailable()) return shell.renderStaticProxyNotice()
+        if (isDiscoveryChannel(tvState.currentTVChannel)) {
+            const meta = ALL_TV_CHANNELS[tvState.currentTVChannel] || DISCOVERY_CHANNELS.DISCOVER_DNA
+            shell.renderDiscoveryEmpty(meta)
+            return
+        }
         shell.renderNoSignal()
         if (getFilteredPool().length > 0) {
             registerTimeout(() => tvState.tvBox && playNext(), 5000, 'retrySignalTimeout')
@@ -822,7 +1045,7 @@ export const playNext = async (preferredGame = null, forceBumper = false, option
     if (!Config.isProxyAvailable()) return shell.renderStaticProxyNotice()
 
     tvState.zapCounter += 1
-    const channelMeta = TV_CHANNELS[tvState.currentTVChannel] || TV_CHANNELS.MIX
+    const channelMeta = ALL_TV_CHANNELS[tvState.currentTVChannel] || TV_CHANNELS.MIX
     shell.setTitle(
         sameGameMode && preferredGame ? `Buscando +Vídeos de ${preferredGame.title}...` : `Sintonizando ${channelMeta.num}...`,
     )

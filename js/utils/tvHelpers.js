@@ -341,3 +341,159 @@ export const buildDiverseEPGSchedule = (
 
     return schedule
 }
+
+/**
+ * Detecta reinício silencioso de reprodução (comum em YouTube Shorts embeds que
+ * entram em loop sem disparar YT.PlayerState.ENDED), ignorando seeks manuais recentes.
+ */
+export const detectPlaybackLoopWrap = ({
+    prevTime = 0,
+    currentTime = 0,
+    duration = 0,
+    manualSeekAt = 0,
+    now = Date.now(),
+} = {}) => {
+    const dur = Number(duration)
+    const prev = Number(prevTime)
+    const curr = Number(currentTime)
+    if (!Number.isFinite(dur) || dur < 5 || !Number.isFinite(prev) || !Number.isFinite(curr)) {
+        return false
+    }
+
+    if (Number(manualSeekAt) > 0 && Number(now) - Number(manualSeekAt) <= 2500) {
+        return false
+    }
+
+    const nearEndThreshold = Math.max(dur - 3.0, dur * 0.85)
+    return prev >= nearEndThreshold && curr <= 2.0 && curr < prev - 1.0
+}
+
+const formatIsoYmd = (dateObj) => dateObj.toISOString().slice(0, 10)
+
+const shiftDateDays = (dateObj, days) => new Date(dateObj.getTime() - days * 24 * 60 * 60 * 1000)
+
+/**
+ * Monta os 3 níveis progressivos de busca para CH 202 · ESTREIAS:
+ * 1) 12m + metacritic>=75, 2) 18m sem trava de metacritic, 3) 24m por rating sem trava.
+ */
+export const buildRecentReleasesCascadeParams = (referenceDate = new Date()) => {
+    const ref = referenceDate instanceof Date && !Number.isNaN(referenceDate.getTime()) ? referenceDate : new Date()
+    const endStr = formatIsoYmd(ref)
+    return [
+        {
+            level: 1,
+            label: 'strict',
+            params: {
+                dates: `${formatIsoYmd(shiftDateDays(ref, 365))},${endStr}`,
+                ordering: '-added',
+                metacritic: '75,100',
+                page_size: 40,
+                page: 1,
+            },
+        },
+        {
+            level: 2,
+            label: 'relaxed',
+            params: {
+                dates: `${formatIsoYmd(shiftDateDays(ref, 545))},${endStr}`,
+                ordering: '-added',
+                page_size: 40,
+                page: 1,
+            },
+        },
+        {
+            level: 3,
+            label: 'guarantee',
+            params: {
+                dates: `${formatIsoYmd(shiftDateDays(ref, 730))},${endStr}`,
+                ordering: '-rating',
+                page_size: 40,
+                page: 1,
+            },
+        },
+    ]
+}
+
+/**
+ * Filtro client-side de qualidade para níveis relaxados de CH 202 (evita shovelware sem capa/avaliação).
+ */
+export const filterQualityRecentCandidates = (candidates = []) => {
+    if (!Array.isArray(candidates)) return []
+    return candidates.filter((item) => {
+        if (!item) return false
+        const img = String(item.background_image || item.image_url || '').trim()
+        if (!img) return false
+        const added = Number(item.added) || 0
+        const rating = Number(item.rating) || 0
+        const metacritic = Number(item.metacritic) || 0
+        return added >= 20 || rating >= 3.0 || metacritic >= 65
+    })
+}
+
+export const GALLERY_KEN_BURNS_PRESETS = ['ken-zoom-in', 'ken-pan-right', 'ken-pan-left', 'ken-zoom-out']
+const MAX_GALLERY_SLIDES = 8
+const DEFAULT_GALLERY_SLIDE_SEC = 8
+const MIN_GALLERY_TOTAL_SEC = 48
+
+const isAllowedGalleryImageUrl = (raw) => {
+    const clean = String(raw || '').trim()
+    if (!clean) return false
+    return /^https?:\/\//i.test(clean) || /^data:image\//i.test(clean)
+}
+
+/**
+ * Constrói lista cinematográfica de slides da Galeria HD:
+ * deduplica, limita a 8 imagens, aplica presets Ken Burns distintos (3 enquadramentos
+ * se houver só 1 imagem) e garante duração total mínima de 48s.
+ */
+export const buildGallerySlides = (rawUrls = [], gameTitle = '') => {
+    const uniqueUrls = []
+    const seen = new Set()
+    if (Array.isArray(rawUrls)) {
+        for (const item of rawUrls) {
+            const url = typeof item === 'string' ? item.trim() : String(item?.image || item?.url || '').trim()
+            if (!isAllowedGalleryImageUrl(url) || seen.has(url)) continue
+            seen.add(url)
+            uniqueUrls.push(url)
+            if (uniqueUrls.length >= MAX_GALLERY_SLIDES) break
+        }
+    }
+
+    let slides
+    if (uniqueUrls.length === 1) {
+        const onlyUrl = uniqueUrls[0]
+        slides = ['ken-zoom-in', 'ken-pan-right', 'ken-zoom-out'].map((preset, idx) => ({
+            url: onlyUrl,
+            preset,
+            index: idx,
+            alt: `${gameTitle || 'Jogo'} — Enquadramento ${idx + 1}`,
+        }))
+    } else {
+        slides = uniqueUrls.map((url, idx) => ({
+            url,
+            preset: GALLERY_KEN_BURNS_PRESETS[idx % GALLERY_KEN_BURNS_PRESETS.length],
+            index: idx,
+            alt: `${gameTitle || 'Jogo'} — Foto ${idx + 1}`,
+        }))
+    }
+
+    const slideDurationSec = DEFAULT_GALLERY_SLIDE_SEC
+    const totalDurationSec = Math.max(MIN_GALLERY_TOTAL_SEC, slides.length * slideDurationSec)
+    return {
+        slides,
+        slideDurationSec,
+        totalDurationSec,
+        gameTitle: String(gameTitle || ''),
+    }
+}
+
+/**
+ * Calcula o índice do slide ativo da Galeria HD para qualquer segundo decorrido.
+ */
+export const resolveGallerySlideAtTime = (elapsedSec = 0, slideCount = 1, slideDurationSec = DEFAULT_GALLERY_SLIDE_SEC) => {
+    const count = Math.max(0, Number(slideCount) || 0)
+    const step = Number(slideDurationSec) || DEFAULT_GALLERY_SLIDE_SEC
+    if (count <= 1 || step <= 0) return 0
+    const safeElapsed = Math.max(0, Number(elapsedSec) || 0)
+    return Math.floor(safeElapsed / step) % count
+}

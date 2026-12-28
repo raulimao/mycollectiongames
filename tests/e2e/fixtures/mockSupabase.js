@@ -572,6 +572,22 @@ async function setupMockSupabase(page, options = {}) {
     // 4. Intercepta Smart Proxy de Recommender e HLTB com payloads determinísticos
     if (options.mockProxy !== false) {
         await page.route('**/proxy/rawg/discover', async (route) => {
+            let body = {}
+            try {
+                body = route.request().postDataJSON() || {}
+            } catch {
+                body = {}
+            }
+            // Simula o comportamento real da RAWG no CH 202 Nível 1 (dates + metacritic=75,100 -> 0 resultados)
+            if (body.dates && body.metacritic === '75,100') {
+                await route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({ results: [], count: 0 }),
+                })
+                return
+            }
+
             await route.fulfill({
                 status: 200,
                 contentType: 'application/json',
@@ -581,6 +597,7 @@ async function setupMockSupabase(page, options = {}) {
                             id: 7001,
                             name: 'Hollow Knight: Silksong',
                             background_image: 'https://img.local/silksong.png',
+                            added: 1200,
                             rating: 4.9,
                             metacritic: 95,
                             released: '2026-03-01',
@@ -598,6 +615,7 @@ async function setupMockSupabase(page, options = {}) {
                             id: 7002,
                             name: 'Astral Chain 2',
                             background_image: 'https://img.local/astral.png',
+                            added: 450,
                             rating: 4.5,
                             metacritic: 88,
                             released: '2026-04-15',
@@ -607,8 +625,95 @@ async function setupMockSupabase(page, options = {}) {
                             short_screenshots: [],
                             slug: 'astral-chain-2',
                         },
+                        // Shovelware proposital sem qualidade para provar filtro client-side no CH 202 Nível 2
+                        {
+                            id: 79999,
+                            name: 'Broken Shovelware Simulator',
+                            background_image: 'https://img.local/shovel.png',
+                            added: 2,
+                            rating: 1.2,
+                            metacritic: null,
+                            released: '2026-02-01',
+                            genres: [{ name: 'Simulation' }],
+                            tags: [],
+                            platforms: [{ platform: { id: 4, name: 'PC' } }],
+                            short_screenshots: [],
+                            slug: 'broken-shovelware',
+                        },
+                        // Jogos já possuídos pelo dono (provam deduplicação 0% vazamento nos canais CH 201-204)
+                        {
+                            id: 70001,
+                            name: 'The Legend of Zelda: Tears of the Kingdom',
+                            background_image: 'https://img.local/zelda.png',
+                            added: 4000,
+                            rating: 4.7,
+                            metacritic: 96,
+                            released: '2023-05-12',
+                            genres: [{ name: 'Adventure' }],
+                            tags: [{ name: 'Open World' }],
+                            platforms: [{ platform: { id: 7, name: 'Nintendo Switch' } }],
+                            short_screenshots: [],
+                            slug: 'zelda-totk',
+                        },
+                        {
+                            id: 70002,
+                            name: 'Elden Ring',
+                            background_image: 'https://img.local/elden.png',
+                            added: 5000,
+                            rating: 4.6,
+                            metacritic: 96,
+                            released: '2022-02-25',
+                            genres: [{ name: 'RPG' }],
+                            tags: [{ name: 'Souls-like' }],
+                            platforms: [{ platform: { id: 187, name: 'PlayStation 5' } }, { platform: { id: 4, name: 'PC' } }],
+                            short_screenshots: [],
+                            slug: 'elden-ring',
+                        },
+                        {
+                            id: 70003,
+                            name: 'Metroid Prime 4: Beyond',
+                            background_image: 'https://img.local/metroid.png',
+                            added: 800,
+                            rating: 4.5,
+                            metacritic: 92,
+                            released: '2025-12-01',
+                            genres: [{ name: 'Action' }],
+                            tags: [{ name: 'Sci-fi' }],
+                            platforms: [{ platform: { id: 7, name: 'Nintendo Switch 2' } }],
+                            short_screenshots: [],
+                            slug: 'metroid-prime-4',
+                        },
+                        // Jogos inéditos adicionais para canais de descoberta (CH 201-204)
+                        {
+                            id: 91001,
+                            name: 'Clair Obscur: Expedition 33',
+                            background_image: 'https://img.local/expedition33.png',
+                            added: 920,
+                            rating: 4.8,
+                            metacritic: 92,
+                            released: '2025-04-24',
+                            genres: [{ name: 'RPG' }, { name: 'Adventure' }],
+                            tags: [{ name: 'Turn-Based' }],
+                            platforms: [{ platform: { id: 187, name: 'PlayStation 5' } }, { platform: { id: 4, name: 'PC' } }],
+                            short_screenshots: [],
+                            slug: 'clair-obscur-expedition-33',
+                        },
+                        {
+                            id: 91002,
+                            name: 'Blue Prince',
+                            background_image: 'https://img.local/blueprince.png',
+                            added: 640,
+                            rating: 4.7,
+                            metacritic: 91,
+                            released: '2025-04-10',
+                            genres: [{ name: 'Indie' }, { name: 'Puzzle' }],
+                            tags: [{ name: 'Mystery' }],
+                            platforms: [{ platform: { id: 4, name: 'PC' } }, { platform: { id: 187, name: 'PlayStation 5' } }],
+                            short_screenshots: [],
+                            slug: 'blue-prince',
+                        },
                     ],
-                    count: 2,
+                    count: 8,
                 }),
             })
         })

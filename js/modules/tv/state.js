@@ -31,6 +31,10 @@ export const tvState = {
     isRailCollapsed: false,
     activeRailTab: 'channels',
     upNextGames: [],
+    discoveryPools: {},
+    addedDiscoveryKeys: new Set(),
+    lastManualSeekAt: 0,
+    galleryState: null,
     enteredNativeFullscreen: false,
     wasAutoPausedByMinimize: false,
     isTickerVisible: true,
@@ -127,6 +131,10 @@ export const resetSessionOnClose = () => {
     tvState.isRailCollapsed = false
     tvState.activeRailTab = 'channels'
     tvState.upNextGames = []
+    tvState.discoveryPools = {}
+    tvState.addedDiscoveryKeys = new Set()
+    tvState.lastManualSeekAt = 0
+    tvState.galleryState = null
     tvState.enteredNativeFullscreen = false
     tvState.wasAutoPausedByMinimize = false
     tvState.tvBox = null

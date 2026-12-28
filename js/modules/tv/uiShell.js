@@ -9,8 +9,11 @@ import { appStore } from '../store.js'
 import { escapeHtml, sanitizeUrl } from '../../utils/sanitize.js'
 import {
     TV_CHANNELS,
+    DISCOVERY_CHANNELS,
+    ALL_TV_CHANNELS,
     computeTickerDurationSeconds,
     buildUpNextQueue,
+    normalizeGameTitleKey,
 } from '../../utils/tvHelpers.js'
 import { parseCardHLTBAndVisibleTags } from '../../utils/hltbStats.js'
 import { DEFAULT_GAME_COVER_DATA_URI, createModalFocusManager } from '../../utils/uiHelpers.js'
@@ -79,11 +82,59 @@ export const handleNativeFullscreenChange = () => {
     }
 }
 import {
-    getFilteredPool,
+    getActiveChannelPool,
+    isDiscoveryChannel,
     buildLiveTickerMessages,
     syncMuteIcons,
     syncPlayPauseIcons,
 } from './playerEngine.js'
+
+const CANONICAL_PLATFORMS = [
+    'PC',
+    'PlayStation 5',
+    'PlayStation 4',
+    'PlayStation 3',
+    'Xbox Series X/S',
+    'Xbox One',
+    'Xbox 360',
+    'Nintendo Switch',
+    'Nintendo Switch 2',
+    'Steam Deck',
+    'Mobile',
+    'Outros',
+]
+
+const mapRawgPlatformToCanonical = (rawName = '') => {
+    const low = String(rawName || '').toLowerCase()
+    if (low.includes('playstation 5') || low === 'ps5') return 'PlayStation 5'
+    if (low.includes('playstation 4') || low === 'ps4') return 'PlayStation 4'
+    if (low.includes('playstation 3') || low === 'ps3') return 'PlayStation 3'
+    if (low.includes('xbox series')) return 'Xbox Series X/S'
+    if (low.includes('xbox one')) return 'Xbox One'
+    if (low.includes('xbox 360')) return 'Xbox 360'
+    if (low.includes('switch 2')) return 'Nintendo Switch 2'
+    if (low.includes('switch')) return 'Nintendo Switch'
+    if (low.includes('steam deck')) return 'Steam Deck'
+    if (low.includes('pc') || low.includes('windows') || low.includes('linux') || low.includes('macos')) return 'PC'
+    if (low.includes('ios') || low.includes('android')) return 'Mobile'
+    return ''
+}
+
+const getDiscoveryPlatformOptions = (game) => {
+    const preferred = game?.targetPlatform || game?.platform || 'PC'
+    const opts = [preferred]
+    const rawPlats = Array.isArray(game?.platforms) ? game.platforms : []
+    rawPlats.forEach((p) => {
+        const mapped = mapRawgPlatformToCanonical(p)
+        if (mapped && !opts.includes(mapped)) opts.push(mapped)
+    })
+    if (opts.length < 3) {
+        CANONICAL_PLATFORMS.forEach((p) => {
+            if (!opts.includes(p)) opts.push(p)
+        })
+    }
+    return opts
+}
 
 const RAIL_TABS = [
     { key: 'channels', label: 'Canais', icon: 'fa-tower-broadcast' },
@@ -160,11 +211,16 @@ const buildShellTemplate = () => `
                             <span class="tv-live-dot" aria-hidden="true"></span>
                             <span id="tvChannelPillText">CH 101 • VAULT MIX</span>
                         </div>
+                        <span id="tvDiscoveryPill" class="tv-discovery-pill hidden">
+                            <i class="fa-solid fa-compass" aria-hidden="true"></i> DESCOBERTA
+                        </span>
                     </div>
 
                     <button type="button" id="btnStageFullscreenTV" class="tv-stage-fs-btn" data-tv-action="toggle-fullscreen" aria-label="Tela cheia" title="Tela cheia">
                         <i class="fa-solid fa-expand"></i>
                     </button>
+
+                    <div id="tvGalleryHudSlot"></div>
 
                     <div id="tvActionFeedback" class="tv-action-feedback" aria-hidden="true"></div>
 
@@ -309,6 +365,41 @@ const buildShellTemplate = () => `
     </div>
 `
 
+const renderChannelRow = ([chKey, meta]) => {
+    const isActive = tvState.currentTVChannel === chKey
+    const sched = tvState.epgSchedule[chKey] || {}
+    const isDisc = Boolean(meta.isDiscovery)
+    const nowTitle = sched.nowGame
+        ? escapeHtml(sched.nowGame.title)
+        : isDisc
+            ? escapeHtml(meta.desc)
+            : 'Sintonização Automática'
+    const nextTitle = sched.nextGame
+        ? escapeHtml(sched.nextGame.title)
+        : isDisc
+            ? 'Jogos fora da sua coleção'
+            : 'Sorteio do Cofre'
+    const badgeHtml = isActive
+        ? '<span class="epg-tag-live">● NO AR</span>'
+        : isDisc
+            ? '<span class="epg-tag-discovery">DESCOBERTA</span>'
+            : ''
+    return `
+        <button type="button" class="epg-channel-row ${isActive ? 'active' : ''} ${isDisc ? 'is-discovery' : ''}" data-tv-action="set-channel" data-tv-channel="${chKey}">
+            <div class="epg-row-top">
+                <span class="epg-ch-name">
+                    <span class="epg-ch-num">${meta.num}</span>
+                    <i class="fa-solid ${meta.icon}" aria-hidden="true"></i>
+                    ${escapeHtml(meta.label)}
+                </span>
+                ${badgeHtml}
+            </div>
+            <div class="epg-now" title="${nowTitle}">${nowTitle}</div>
+            <div class="epg-next">A seguir: ${nextTitle}</div>
+        </button>
+    `
+}
+
 const renderChannelsTabHtml = () => {
     const scopeHtml = SCOPE_CHIPS.map(
         (s) => `
@@ -318,56 +409,39 @@ const renderChannelsTabHtml = () => {
     `,
     ).join('')
 
-    const rowsHtml = Object.entries(TV_CHANNELS)
-        .map(([chKey, meta]) => {
-            const isActive = tvState.currentTVChannel === chKey
-            const sched = tvState.epgSchedule[chKey] || {}
-            const nowTitle = sched.nowGame ? escapeHtml(sched.nowGame.title) : 'Sintonização Automática'
-            const nextTitle = sched.nextGame ? escapeHtml(sched.nextGame.title) : 'Sorteio do Cofre'
-            return `
-            <button type="button" class="epg-channel-row ${isActive ? 'active' : ''}" data-tv-action="set-channel" data-tv-channel="${chKey}">
-                <div class="epg-row-top">
-                    <span class="epg-ch-name">
-                        <span class="epg-ch-num">${meta.num}</span>
-                        <i class="fa-solid ${meta.icon}" aria-hidden="true"></i>
-                        ${escapeHtml(meta.label)}
-                    </span>
-                    ${isActive ? '<span class="epg-tag-live">● NO AR</span>' : ''}
-                </div>
-                <div class="epg-now" title="${nowTitle}">${nowTitle}</div>
-                <div class="epg-next">A seguir: ${nextTitle}</div>
-            </button>
-        `
-        })
-        .join('')
+    const vaultRowsHtml = Object.entries(TV_CHANNELS).map(renderChannelRow).join('')
+    const discoveryRowsHtml = Object.entries(DISCOVERY_CHANNELS).map(renderChannelRow).join('')
 
     return `
-        <div class="tv-section-label"><span>Acervo da Programação</span></div>
+        <div class="tv-section-label"><span>MEU COFRE</span><span>6 CANAIS</span></div>
         <div class="tv-scope-row">${scopeHtml}</div>
-        <div class="tv-section-label"><span>Canais do Cofre</span><span>6 AO VIVO</span></div>
-        <div id="tvEPGChannelList" class="tv-epg-list">${rowsHtml}</div>
+        <div id="tvEPGChannelList" class="tv-epg-list">${vaultRowsHtml}</div>
+        <div class="tv-section-label tv-section-label-discovery"><span>DESCOBRIR NOVOS JOGOS</span><span>4 CANAIS</span></div>
+        <div id="tvEPGDiscoveryList" class="tv-epg-list">${discoveryRowsHtml}</div>
     `
 }
 
 const renderUpNextTabHtml = () => {
-    const pool = getFilteredPool()
-    const currentTitle = tvState.currentActiveResult?.game?.title || null
-    const queue = buildUpNextQueue(pool, {
-        currentTitle,
+    const isDisc = isDiscoveryChannel(tvState.currentTVChannel)
+    const pool = getActiveChannelPool(tvState.currentTVChannel)
+    const currentGame = tvState.currentActiveResult?.game || null
+    const queue = buildUpNextQueue(pool, currentGame, {
         recentTitles: tvState.recentGameTitles,
         limit: 6,
     })
     tvState.upNextGames = queue
 
     if (queue.length === 0) {
-        return '<div class="tv-rail-empty">Adicione mais jogos à coleção para montar a fila A Seguir.</div>'
+        return isDisc
+            ? '<div class="tv-rail-empty">Sintonizando descobertas inéditas fora das suas listas...</div>'
+            : '<div class="tv-rail-empty">Adicione mais jogos à coleção para montar a fila A Seguir.</div>'
     }
 
     const itemsHtml = queue
         .map((game, idx) => {
             const safeTitle = escapeHtml(game.title || 'Sem título')
             const safePlat = escapeHtml(game.platform || 'Vault')
-            const safeStatus = escapeHtml(game.status || 'Coleção')
+            const safeStatus = escapeHtml(isDisc ? 'Descoberta' : game.status || 'Coleção')
             const metaText = game.metacritic ? ` • META ${escapeHtml(game.metacritic)}` : ''
             const cover = escapeHtml(sanitizeUrl(game.image_url, DEFAULT_GAME_COVER_DATA_URI))
             return `
@@ -384,7 +458,7 @@ const renderUpNextTabHtml = () => {
         .join('')
 
     return `
-        <div class="tv-section-label"><span>Próximos do Acervo</span><span>${queue.length} JOGOS</span></div>
+        <div class="tv-section-label"><span>${isDisc ? 'Próximas Descobertas' : 'Próximos do Acervo'}</span><span>${queue.length} JOGOS</span></div>
         <div id="tvUpNextList" class="tv-upnext-list">${itemsHtml}</div>
     `
 }
@@ -551,6 +625,13 @@ export const mountTVShell = (callbacks) => {
         else if (action === 'play-candidate') callbacks.onPlayCandidate(btn.dataset.tvVideoId)
         else if (action === 'play-history') callbacks.onPlayHistory(Number(btn.dataset.tvHistoryIndex))
         else if (action === 'focus-channels') callbacks.onFocusChannels()
+        else if (action === 'add-wishlist') callbacks.onAddWishlist?.()
+        else if (action === 'dismiss-discovery') callbacks.onDismissDiscovery?.()
+        else if (action === 'back-to-vault') callbacks.onSetChannel('MIX')
+        else if (action === 'retry-channel') callbacks.onRetryChannel?.()
+        else if (action === 'gallery-prev') callbacks.onGalleryPrev?.()
+        else if (action === 'gallery-next') callbacks.onGalleryNext?.()
+        else if (action === 'gallery-jump') callbacks.onGalleryJump?.(Number(btn.dataset.tvSlideIndex))
     })
 
     const renderTicker = () => {
@@ -674,7 +755,46 @@ export const mountTVShell = (callbacks) => {
         `
     }
 
+    const resetContextForEmptyState = (channelMeta = null, statusTitle = '') => {
+        const mount = overlay.querySelector('#tvMediaMount')
+        if (mount) mount.innerHTML = ''
+
+        const galleryHudSlot = overlay.querySelector('#tvGalleryHudSlot')
+        if (galleryHudSlot) galleryHudSlot.innerHTML = ''
+
+        const discSlot = overlay.querySelector('#tvDiscoverySlot')
+        if (discSlot) discSlot.innerHTML = ''
+
+        overlay.querySelector('#tvDiscoveryPill')?.classList.add('hidden')
+        overlay.querySelector('#btnTvOpenDetail')?.classList.add('hidden')
+        overlay.querySelector('#btnTvQuickPlay')?.classList.add('hidden')
+        overlay.querySelector('#tvOstLowerThird')?.classList.remove('is-visible')
+
+        const pillText = overlay.querySelector('#tvChannelPillText')
+        if (pillText && channelMeta) {
+            pillText.textContent = `${channelMeta.num} • ${channelMeta.label}`
+        }
+
+        const titleEl = overlay.querySelector('#tvContextTitle')
+        if (titleEl) {
+            titleEl.textContent = statusTitle || (channelMeta ? `${channelMeta.num} • ${channelMeta.label}` : 'Game TV')
+        }
+
+        const metaEl = overlay.querySelector('#tvContextMeta')
+        if (metaEl) metaEl.innerHTML = ''
+
+        const fill = overlay.querySelector('#tvProgressFill')
+        if (fill) fill.style.width = '0%'
+
+        const timeEl = overlay.querySelector('#tvProgressTime')
+        if (timeEl) timeEl.textContent = '0:00 / 0:00'
+
+        const glow = overlay.querySelector('#tvAmbientGlow')
+        if (glow) glow.style.backgroundImage = 'none'
+    }
+
     const renderStaticProxyNotice = () => {
+        resetContextForEmptyState(null, 'Game TV — Modo Estático')
         setTitle('Game TV — Modo Estático')
         const slot = overlay.querySelector('#tvStageOverlay')
         if (slot) {
@@ -689,43 +809,223 @@ export const mountTVShell = (callbacks) => {
     }
 
     const renderNoSignal = () => {
+        const channelMeta = ALL_TV_CHANNELS[tvState.currentTVChannel] || TV_CHANNELS.MIX
+        resetContextForEmptyState(channelMeta, `${channelMeta.num} • Sem Sinal`)
         setTitle('Sem Sinal')
         const slot = overlay.querySelector('#tvStageOverlay')
         if (slot) {
             slot.innerHTML = `
                 <div class="tv-state-screen">
                     <span>Sinal Perdido (Sem vídeos encontrados)</span>
-                    <button type="button" class="tv-action-btn is-primary" data-tv-action="next">Tentar Novamente</button>
+                    <button type="button" class="tv-action-btn is-primary" data-tv-action="retry-channel">Tentar Novamente</button>
                 </div>
             `
+        }
+    }
+
+    const renderDiscoveryEmpty = (channelMeta) => {
+        resetContextForEmptyState(channelMeta, `${channelMeta?.num || 'CH 201'} • ${channelMeta?.label || 'Descoberta'}`)
+        setTitle(`${channelMeta?.num || 'CH 201'} — Sem Descobertas no Momento`)
+        const slot = overlay.querySelector('#tvStageOverlay')
+        if (slot) {
+            slot.innerHTML = `
+                <div class="tv-state-screen">
+                    <i class="fa-solid fa-compass" style="font-size:2rem; color:var(--accent-cyan);"></i>
+                    <strong>Nenhuma descoberta inédita disponível agora</strong>
+                    <p class="tv-bumper-quote">Todos os candidatos deste canal já estão no seu acervo ou o serviço de descoberta está temporariamente indisponível.</p>
+                    <div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:center;">
+                        <button type="button" class="tv-action-btn is-primary" data-tv-action="retry-channel">Tentar Novamente</button>
+                        <button type="button" class="tv-action-btn" data-tv-action="back-to-vault">Voltar ao Meu Cofre</button>
+                    </div>
+                </div>
+            `
+        }
+        renderRail()
+    }
+
+    const renderDiscoverySlot = (result) => {
+        const slot = overlay.querySelector('#tvDiscoverySlot')
+        if (!slot) return
+
+        const state = appStore.get()
+        const isDisc = Boolean(result?.isDiscovery || result?.game?.isDiscovery)
+        const canMutateWishlist = isDisc && !state.isSharedMode && Boolean(state.user)
+
+        if (!canMutateWishlist) {
+            slot.innerHTML = ''
+            return
+        }
+
+        const game = result.game
+        const titleKey = normalizeGameTitleKey(game.title)
+        const userGames = state.allGamesStats || state.games || []
+        const alreadyInWishlist =
+            tvState.addedDiscoveryKeys.has(titleKey) ||
+            userGames.some((g) => normalizeGameTitleKey(g?.title) === titleKey)
+
+        const platforms = getDiscoveryPlatformOptions(game)
+        const optionsHtml = platforms
+            .map((p) => {
+                const selected = p === (game.targetPlatform || game.platform) ? 'selected' : ''
+                return `<option value="${escapeHtml(p)}" ${selected}>${escapeHtml(p)}</option>`
+            })
+            .join('')
+
+        slot.innerHTML = `
+            <select id="tvDiscoveryPlatformSelect" class="tv-discovery-select" aria-label="Plataforma para Desejados" ${alreadyInWishlist ? 'disabled' : ''}>
+                ${optionsHtml}
+            </select>
+            <button type="button" id="btnTvAddWishlist" class="tv-action-btn ${alreadyInWishlist ? 'is-added' : 'is-primary'}" data-tv-action="add-wishlist" title="Adicionar aos Desejados (W)" ${alreadyInWishlist ? 'disabled' : ''}>
+                <i class="fa-solid ${alreadyInWishlist ? 'fa-check' : 'fa-heart-circle-plus'}"></i>
+                <span>${alreadyInWishlist ? '✓ Nos Desejados' : '+ Desejados'}</span>
+            </button>
+            <button type="button" id="btnTvDismissDiscovery" class="tv-action-btn is-ghost" data-tv-action="dismiss-discovery" title="Ocultar este jogo das descobertas">
+                <i class="fa-solid fa-eye-slash"></i>
+                <span>Não Tenho Interesse</span>
+            </button>
+        `
+    }
+
+    const setDiscoveryWishlistState = ({ loading = false, added = false } = {}) => {
+        const btn = overlay.querySelector('#btnTvAddWishlist')
+        const select = overlay.querySelector('#tvDiscoveryPlatformSelect')
+        if (!btn) return
+        if (loading) {
+            btn.disabled = true
+            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i><span>Salvando...</span>'
+            return
+        }
+        if (added) {
+            btn.disabled = true
+            btn.classList.remove('is-primary')
+            btn.classList.add('is-added')
+            btn.innerHTML = '<i class="fa-solid fa-check"></i><span>✓ Nos Desejados</span>'
+            if (select) select.disabled = true
+            return
+        }
+        btn.disabled = false
+        btn.classList.add('is-primary')
+        btn.classList.remove('is-added')
+        btn.innerHTML = '<i class="fa-solid fa-heart-circle-plus"></i><span>+ Desejados</span>'
+    }
+
+    const getSelectedDiscoveryPlatform = () => {
+        const select = overlay.querySelector('#tvDiscoveryPlatformSelect')
+        return select ? select.value : null
+    }
+
+    let galleryActiveLayer = 'A'
+
+    const setGallerySlide = (slideIndex, slide) => {
+        const stage = overlay.querySelector('#tvGalleryStage')
+        if (!stage || !slide) return
+        const layerA = stage.querySelector('#tvGalleryLayerA')
+        const layerB = stage.querySelector('#tvGalleryLayerB')
+        if (!layerA || !layerB) return
+
+        const nextLayerKey = galleryActiveLayer === 'A' ? 'B' : 'A'
+        const incoming = nextLayerKey === 'A' ? layerA : layerB
+        const outgoing = nextLayerKey === 'A' ? layerB : layerA
+
+        incoming.className = `tv-gallery-layer ${slide.preset || 'ken-zoom-in'}`
+        incoming.src = sanitizeUrl(slide.url, DEFAULT_GAME_COVER_DATA_URI)
+        incoming.alt = slide.alt || 'Screenshot do jogo'
+        void incoming.offsetWidth
+        incoming.classList.add('is-active')
+        outgoing.classList.remove('is-active')
+        galleryActiveLayer = nextLayerKey
+
+        const counterEl = overlay.querySelector('#tvGalleryCounter')
+        const total = tvState.galleryState?.slides?.length || 1
+        if (counterEl) counterEl.textContent = `Foto ${slideIndex + 1} / ${total}`
+
+        overlay.querySelectorAll('#tvGalleryDots .tv-gallery-dot').forEach((dot, idx) => {
+            dot.classList.toggle('is-active', idx === slideIndex)
+            dot.setAttribute('aria-current', idx === slideIndex ? 'true' : 'false')
+        })
+
+        const glow = overlay.querySelector('#tvAmbientGlow')
+        if (glow) {
+            const safeGlow = sanitizeUrl(slide.url, '')
+            glow.style.backgroundImage = safeGlow ? `url('${encodeURI(safeGlow).replace(/'/g, '%27')}')` : 'none'
+        }
+    }
+
+    const setGalleryAudioLabel = (labelText) => {
+        const badge = overlay.querySelector('#tvGalleryAudioBadge')
+        if (badge) {
+            badge.innerHTML = `<i class="fa-solid fa-music" aria-hidden="true"></i> <span>${escapeHtml(labelText || 'Ambient Lo-Fi')}</span>`
         }
     }
 
     const renderMediaAndContext = (result) => {
         clearStageOverlay()
         const mount = overlay.querySelector('#tvMediaMount')
-        const channelMeta = TV_CHANNELS[tvState.currentTVChannel] || TV_CHANNELS.MIX
+        const channelMeta = ALL_TV_CHANNELS[tvState.currentTVChannel] || TV_CHANNELS.MIX
+        const isDisc = Boolean(result.isDiscovery || result.game?.isDiscovery)
 
         const pillText = overlay.querySelector('#tvChannelPillText')
         if (pillText) pillText.textContent = `${channelMeta.num} • ${channelMeta.label}`
+
+        const discPill = overlay.querySelector('#tvDiscoveryPill')
+        if (discPill) discPill.classList.toggle('hidden', !isDisc)
 
         setTitle(`${channelMeta.num} • ${result.game.title} (${result.format})`)
 
         const glow = overlay.querySelector('#tvAmbientGlow')
         if (glow) {
-            const safeCover = sanitizeUrl(result.game.image_url, '')
+            const safeCover = sanitizeUrl(result.slides?.[0]?.url || result.game.image_url, '')
             glow.style.backgroundImage = safeCover ? `url('${encodeURI(safeCover).replace(/'/g, '%27')}')` : 'none'
         }
 
+        const galleryHudSlot = overlay.querySelector('#tvGalleryHudSlot')
+        if (galleryHudSlot) galleryHudSlot.innerHTML = ''
+
         if (mount) {
             if (result.type === 'artwork') {
-                const safeBg = encodeURI(result.urls[0]).replace(/'/g, '%27')
+                galleryActiveLayer = 'A'
+                const slides =
+                    Array.isArray(result.slides) && result.slides.length > 0
+                        ? result.slides
+                        : [{ url: result.urls?.[0] || result.game.image_url, preset: 'ken-zoom-in', alt: result.game.title }]
+                const firstSlide = slides[0]
+                const safeFirst = escapeHtml(sanitizeUrl(firstSlide.url, DEFAULT_GAME_COVER_DATA_URI))
+                const dotsHtml = slides
+                    .map(
+                        (_, idx) =>
+                            `<button type="button" class="tv-gallery-dot ${idx === 0 ? 'is-active' : ''}" data-tv-action="gallery-jump" data-tv-slide-index="${idx}" aria-label="Ir para foto ${idx + 1}" aria-current="${idx === 0 ? 'true' : 'false'}"></button>`,
+                    )
+                    .join('')
+
                 mount.innerHTML = `
-                    <div id="tvArtworkContainer" class="tv-artwork-stage">
-                        <div class="tv-artwork-slide" style="background-image:url('${safeBg}')"></div>
+                    <div id="tvGalleryStage" class="tv-gallery-stage">
+                        <img id="tvGalleryLayerA" class="tv-gallery-layer is-active ${escapeHtml(firstSlide.preset || 'ken-zoom-in')}" src="${safeFirst}" alt="${escapeHtml(firstSlide.alt || result.game.title)}">
+                        <img id="tvGalleryLayerB" class="tv-gallery-layer" src="${safeFirst}" alt="" aria-hidden="true">
                     </div>
                     <div class="tv-hidden-audio-host"><div id="tvIframePlayer"></div></div>
                 `
+                if (galleryHudSlot) {
+                    galleryHudSlot.innerHTML = `
+                        <div class="tv-gallery-hud">
+                            <div class="tv-gallery-badges">
+                                <span id="tvGalleryCounter" class="tv-gallery-badge">Foto 1 / ${slides.length}</span>
+                                <span id="tvGalleryAudioBadge" class="tv-gallery-badge is-audio">
+                                    <i class="fa-solid fa-music" aria-hidden="true"></i>
+                                    <span>${escapeHtml(result.audioLabel || 'Ambient Lo-Fi')}</span>
+                                </span>
+                            </div>
+                            <div class="tv-gallery-controls">
+                                <button type="button" id="btnGalleryPrev" class="tv-gallery-nav-btn" data-tv-action="gallery-prev" aria-label="Foto anterior" title="Foto anterior">
+                                    <i class="fa-solid fa-chevron-left"></i>
+                                </button>
+                                <div id="tvGalleryDots" class="tv-gallery-dots">${dotsHtml}</div>
+                                <button type="button" id="btnGalleryNext" class="tv-gallery-nav-btn" data-tv-action="gallery-next" aria-label="Próxima foto" title="Próxima foto">
+                                    <i class="fa-solid fa-chevron-right"></i>
+                                </button>
+                            </div>
+                        </div>
+                    `
+                }
             } else if (result.type === 'rawg') {
                 mount.innerHTML = `
                     <video id="tvVideoPlayer" autoplay ${tvState.isTVMuted ? 'muted' : ''} playsinline>
@@ -744,19 +1044,34 @@ export const mountTVShell = (callbacks) => {
         const isShared = Boolean(appStore.get().isSharedMode)
         if (metaEl) {
             const hltbDisplay = resolveGameHltbDisplay(result.game)
-            const chips = [
-                `<span class="tv-meta-chip"><i class="fa-solid fa-gamepad"></i> ${escapeHtml(result.game.platform || 'Vault')}</span>`,
-                `<span class="tv-meta-chip is-format">${escapeHtml(result.format)}</span>`,
-                `<span class="tv-meta-chip">${escapeHtml(result.game.status || 'Coleção')}</span>`,
-            ]
+            const chips = isDisc
+                ? [
+                      '<span class="tv-meta-chip is-discovery"><i class="fa-solid fa-compass"></i> DESCOBERTA</span>',
+                      `<span class="tv-meta-chip"><i class="fa-solid fa-gamepad"></i> ${escapeHtml(result.game.targetPlatform || result.game.platform || 'Multiplataforma')}</span>`,
+                      `<span class="tv-meta-chip is-format">${escapeHtml(result.format)}</span>`,
+                  ]
+                : [
+                      `<span class="tv-meta-chip"><i class="fa-solid fa-gamepad"></i> ${escapeHtml(result.game.platform || 'Vault')}</span>`,
+                      `<span class="tv-meta-chip is-format">${escapeHtml(result.format)}</span>`,
+                      `<span class="tv-meta-chip">${escapeHtml(result.game.status || 'Coleção')}</span>`,
+                  ]
+
+            if (isDisc && result.game.released) {
+                chips.push(`<span class="tv-meta-chip">${escapeHtml(String(result.game.released).slice(0, 4))}</span>`)
+            }
+            if (isDisc && Array.isArray(result.game.genres) && result.game.genres.length > 0) {
+                chips.push(
+                    `<span class="tv-meta-chip">${escapeHtml(result.game.genres.slice(0, 2).join(' • '))}</span>`,
+                )
+            }
             if (result.game.metacritic) {
                 chips.push(`<span class="tv-meta-chip is-meta">META ${escapeHtml(result.game.metacritic)}</span>`)
             }
-            if (hltbDisplay !== '--') {
+            if (!isDisc && hltbDisplay !== '--') {
                 chips.push(`<span class="tv-meta-chip"><i class="fa-regular fa-clock"></i> ${escapeHtml(hltbDisplay)}</span>`)
             }
-            // Privacidade: nunca exibe price_paid em Modo Visitante (?u=...)
-            if (!isShared && Number(result.game.price_paid) > 0) {
+            // Privacidade: nunca exibe price_paid em Modo Visitante (?u=...) nem em descobertas
+            if (!isDisc && !isShared && Number(result.game.price_paid) > 0) {
                 const price = Number(result.game.price_paid).toLocaleString('pt-BR', {
                     style: 'currency',
                     currency: 'BRL',
@@ -766,11 +1081,16 @@ export const mountTVShell = (callbacks) => {
             metaEl.innerHTML = chips.join('')
         }
 
+        const detailBtn = overlay.querySelector('#btnTvOpenDetail')
+        if (detailBtn) detailBtn.classList.toggle('hidden', isDisc)
+
         const quickPlayBtn = overlay.querySelector('#btnTvQuickPlay')
         if (quickPlayBtn) {
-            const canQuickPlay = !isShared && ['Backlog', 'Coleção'].includes(result.game.status)
+            const canQuickPlay = !isDisc && !isShared && ['Backlog', 'Coleção'].includes(result.game.status)
             quickPlayBtn.classList.toggle('hidden', !canQuickPlay)
         }
+
+        renderDiscoverySlot(result)
 
         const ostCard = overlay.querySelector('#tvOstLowerThird')
         if (ostCard) {
@@ -806,6 +1126,11 @@ export const mountTVShell = (callbacks) => {
         overlay.querySelector('#tvSideRail')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     }
 
+    const scrollToStage = () => {
+        const main = overlay.querySelector('.tv-hub-main')
+        if (main) main.scrollTop = 0
+    }
+
     const unmount = () => {
         overlay.remove()
         document.body.style.overflow = ''
@@ -833,8 +1158,14 @@ export const mountTVShell = (callbacks) => {
         renderBumper,
         renderStaticProxyNotice,
         renderNoSignal,
+        renderDiscoveryEmpty,
+        setDiscoveryWishlistState,
+        getSelectedDiscoveryPlatform,
+        setGallerySlide,
+        setGalleryAudioLabel,
         flashFeedback,
         scrollToRail,
+        scrollToStage,
         unmount,
     }
 }
