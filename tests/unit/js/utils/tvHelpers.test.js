@@ -17,6 +17,9 @@ import {
     filterQualityRecentCandidates,
     buildGallerySlides,
     resolveGallerySlideAtTime,
+    createVideoPlaylistSession,
+    stepVideoPlaylist,
+    markPlaylistVideoFailed,
 } from '../../../../js/utils/tvHelpers.js'
 import { tvState, recordHistoryEntry, goHistoryBack } from '../../../../js/modules/tv/state.js'
 
@@ -372,5 +375,83 @@ describe('tvHelpers — Rebranding Autoral & Velocidade Legível do Ticker', () 
         expect(resolveGallerySlideAtTime(24.0, 3, 8)).toBe(0)
         expect(resolveGallerySlideAtTime(32.5, 3, 8)).toBe(1)
         expect(resolveGallerySlideAtTime(-5, 3, 8)).toBe(0)
+    })
+
+    test('createVideoPlaylistSession deduplica videoIds, valida startIndex e retorna null se vazio', () => {
+        const game = { id: 'g1', title: 'Chrono Trigger' }
+        expect(createVideoPlaylistSession({ game, format: 'OST', videoIds: [] })).toBeNull()
+        expect(createVideoPlaylistSession({ game, format: 'OST', videoIds: ['', null] })).toBeNull()
+
+        const session = createVideoPlaylistSession({
+            game,
+            format: 'OST',
+            videoIds: ['vid1', 'vid2', 'vid1', 'vid3'],
+            startIndex: 10,
+            isDiscovery: false,
+        })
+        expect(session).not.toBeNull()
+        expect(session.videoIds).toEqual(['vid1', 'vid2', 'vid3'])
+        expect(session.index).toBe(2) // clamped ao último índice válido
+        expect(session.failedIds).toEqual([])
+        expect(session.format).toBe('OST')
+        expect(session.game).toBe(game)
+        expect(session.isDiscovery).toBe(false)
+    })
+
+    test('stepVideoPlaylist avança e retrocede com wrap suave, pula failedIds e retorna null se todos falharem', () => {
+        const base = createVideoPlaylistSession({
+            game: { title: 'Hollow Knight' },
+            format: 'OST',
+            videoIds: ['a', 'b', 'c'],
+            startIndex: 0,
+        })
+
+        // Avanço sequencial + wrap (0 -> 1 -> 2 -> 0)
+        const s1 = stepVideoPlaylist(base, 1)
+        expect(s1.index).toBe(1)
+        expect(s1.videoIds[s1.index]).toBe('b')
+
+        const s2 = stepVideoPlaylist(s1, 1)
+        expect(s2.index).toBe(2)
+
+        const sWrap = stepVideoPlaylist(s2, 1)
+        expect(sWrap.index).toBe(0)
+
+        // Retrocesso com wrap (0 -> 2)
+        const sBack = stepVideoPlaylist(sWrap, -1)
+        expect(sBack.index).toBe(2)
+
+        // Pula IDs marcados em failedIds
+        const withFailedB = { ...base, index: 0, failedIds: ['b'] }
+        const skipped = stepVideoPlaylist(withFailedB, 1)
+        expect(skipped.index).toBe(2)
+        expect(skipped.videoIds[skipped.index]).toBe('c')
+
+        // Exaustão segura quando todos falharam
+        const allFailed = { ...base, failedIds: ['a', 'b', 'c'] }
+        expect(stepVideoPlaylist(allFailed, 1)).toBeNull()
+        expect(stepVideoPlaylist(allFailed, -1)).toBeNull()
+    })
+
+    test('markPlaylistVideoFailed marca erro de forma imutável e resolve próximo vídeo válido ou null', () => {
+        const base = createVideoPlaylistSession({
+            game: { title: 'Elden Ring' },
+            format: 'GAMEPLAY',
+            videoIds: ['v1', 'v2', 'v3'],
+            startIndex: 0,
+        })
+
+        const afterFail1 = markPlaylistVideoFailed(base, 'v1')
+        expect(base.failedIds).toEqual([]) // imutável
+        expect(afterFail1.failedIds).toEqual(['v1'])
+        expect(afterFail1.index).toBe(1)
+        expect(afterFail1.videoIds[afterFail1.index]).toBe('v2')
+
+        const afterFail2 = markPlaylistVideoFailed(afterFail1, 'v2')
+        expect(afterFail2.failedIds).toEqual(['v1', 'v2'])
+        expect(afterFail2.index).toBe(2)
+
+        const exhausted = markPlaylistVideoFailed(afterFail2, 'v3')
+        expect(exhausted).toBeNull()
     })
 })

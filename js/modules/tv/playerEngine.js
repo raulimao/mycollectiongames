@@ -19,11 +19,26 @@ import {
     normalizeGameTitleKey,
     buildGallerySlides,
     resolveGallerySlideAtTime,
+    createVideoPlaylistSession,
+    stepVideoPlaylist,
+    markPlaylistVideoFailed,
 } from '../../utils/tvHelpers.js'
 import { loadScriptOnce } from '../../utils/lazyLoader.js'
-import { tvState, MAX_RECENT_GAMES_MEMORY, registerTimeout, registerInterval, clearNamedTimer, clearAllTimers, recordHistoryEntry } from './state.js'
+import {
+    tvState,
+    MAX_RECENT_GAMES_MEMORY,
+    registerTimeout,
+    registerInterval,
+    clearNamedTimer,
+    clearAllTimers,
+    recordHistoryEntry,
+    setVideoPlaylist,
+    clearVideoPlaylist,
+    isVideoPlaylistActive,
+} from './state.js'
 import { pickNextLofiTrack, playAmbientLofiFallbackChord, playStaticNoise, playBumperChord } from './audio.js'
 import { fetchDiscoveryPool } from './discovery.js'
+import { showToast } from '../ui/modals.js'
 
 const YT_IFRAME_API_URL = 'https://www.youtube.com/iframe_api'
 const MAX_LOFI_ERROR_RETRIES = 3
@@ -678,6 +693,66 @@ export const mountArtworkYouTubeAudio = (ostTrackIds = [], onAudioLabelChange = 
     registerTimeout(initYT, 100, 'ytInitTimeoutArtwork')
 }
 
+export const buildPlaylistResult = (session) => {
+    if (!session || !Array.isArray(session.videoIds) || session.videoIds.length === 0) return null
+    const videoId = session.videoIds[session.index]
+    if (!videoId) return null
+    const isDisc = Boolean(session.isDiscovery || session.game?.isDiscovery)
+    return {
+        game: session.game,
+        format: session.format,
+        type: 'youtube',
+        id: videoId,
+        url: `https://www.youtube.com/embed/${videoId}?autoplay=1&controls=0&fs=1&modestbranding=1&enablejsapi=1&disablekb=1&rel=0&iv_load_policy=3`,
+        candidateIds: [...session.videoIds],
+        currentCandidateIdx: session.index,
+        isSameGameZap: true,
+        ...(isDisc
+            ? { isDiscovery: true, discoveryChannel: session.game?.discoveryChannel || tvState.currentTVChannel }
+            : {}),
+    }
+}
+
+export const activatePlaylistFromResult = (result, startIndex = null) => {
+    if (!result || result.type !== 'youtube' || !Array.isArray(result.candidateIds) || result.candidateIds.length === 0) {
+        return null
+    }
+    const resolvedIdx =
+        typeof startIndex === 'number'
+            ? startIndex
+            : Math.max(0, result.candidateIds.indexOf(result.id))
+    const session = createVideoPlaylistSession({
+        game: result.game,
+        format: result.format,
+        videoIds: result.candidateIds,
+        startIndex: resolvedIdx,
+        isDiscovery: Boolean(result.isDiscovery || result.game?.isDiscovery),
+    })
+    return setVideoPlaylist(session)
+}
+
+export const playPlaylistStep = (direction = 1) => {
+    if (!tvState.tvBox || !isVideoPlaylistActive()) return false
+    const nextSession = stepVideoPlaylist(tvState.videoPlaylist, direction)
+    if (!nextSession) {
+        clearVideoPlaylist()
+        showToast('Todos os vídeos desta playlist falharam. Voltando ao canal.', 'warning')
+        playNext()
+        return true
+    }
+    setVideoPlaylist(nextSession)
+    const nextResult = buildPlaylistResult(nextSession)
+    if (!nextResult) {
+        clearVideoPlaylist()
+        playNext()
+        return true
+    }
+    tvState.currentZapSessionId += 1
+    recordHistoryEntry(nextResult)
+    renderTVResult(nextResult)
+    return true
+}
+
 export const mountNormalYouTubePlayer = (result, onEnded) => {
     const playerVarsCommon = {
         autoplay: 1,
@@ -735,6 +810,24 @@ export const mountNormalYouTubePlayer = (result, onEnded) => {
                         }
                     },
                     onError: (event) => {
+                        if (isVideoPlaylistActive()) {
+                            const nextSession = markPlaylistVideoFailed(tvState.videoPlaylist, result.id)
+                            if (nextSession) {
+                                setVideoPlaylist(nextSession)
+                                const nextResult = buildPlaylistResult(nextSession)
+                                if (nextResult) {
+                                    tvState.currentZapSessionId += 1
+                                    recordHistoryEntry(nextResult)
+                                    renderTVResult(nextResult)
+                                    return
+                                }
+                            }
+                            clearVideoPlaylist()
+                            showToast('Vídeos desta playlist indisponíveis para incorporação. Voltando ao canal.', 'warning')
+                            if (tvState.tvBox) playNext()
+                            return
+                        }
+
                         if (
                             Array.isArray(result.candidateIds) &&
                             typeof result.currentCandidateIdx === 'number' &&
@@ -855,6 +948,13 @@ export const attachMediaRuntime = (result, onEnded) => {
                 syncGalleryProgressUI()
 
                 if (gs.elapsedSec >= gs.totalDurationSec) {
+                    if (result.lockedInMoreVideos) {
+                        gs.elapsedSec = 0
+                        gs.activeIndex = 0
+                        tvState.tvBox.setGallerySlide?.(0, gs.slides[0])
+                        syncGalleryProgressUI()
+                        return
+                    }
                     triggerEndedOnce()
                     return
                 }
@@ -1030,14 +1130,25 @@ export const renderTVResult = (result) => {
 
     refreshEPGSchedule(result.game)
     shell.renderMediaAndContext(result)
-    attachMediaRuntime(result, () => playNext())
+    attachMediaRuntime(result, () => {
+        if (isVideoPlaylistActive()) {
+            playPlaylistStep(1)
+            return
+        }
+        playNext()
+    })
     registerTimeout(() => triggerPrefetch(), 2500, 'prefetchTimeout')
 }
 
 export const playNext = async (preferredGame = null, forceBumper = false, options = {}) => {
     const shell = tvState.tvBox
     if (!shell) return
-    const { sameGameMode = false, forcedFormat = null } = options
+    const {
+        sameGameMode = false,
+        forcedFormat = null,
+        activatePlaylist = false,
+        lockedInMoreVideos = false,
+    } = options
     const sessionId = ++tvState.currentZapSessionId
 
     destroyYouTubePlayer()
@@ -1083,6 +1194,14 @@ export const playNext = async (preferredGame = null, forceBumper = false, option
         if (sessionId !== tvState.currentZapSessionId || !tvState.tvBox) return
     }
 
-    if (result) recordHistoryEntry(result)
+    if (result) {
+        if (activatePlaylist && result.type === 'youtube') {
+            activatePlaylistFromResult(result)
+        } else if (result.type === 'artwork' && lockedInMoreVideos) {
+            clearVideoPlaylist()
+            result.lockedInMoreVideos = true
+        }
+        recordHistoryEntry(result)
+    }
     renderTVResult(result)
 }

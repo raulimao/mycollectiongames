@@ -13,6 +13,8 @@ import {
     goHistoryBack,
     jumpToHistoryIndex,
     resetSessionOnClose,
+    clearVideoPlaylist,
+    isVideoPlaylistActive,
 } from './tv/state.js'
 import { suspendAudio } from './tv/audio.js'
 import {
@@ -27,6 +29,8 @@ import {
     removeGameFromDiscoveryPools,
     stepGallerySlide,
     jumpGallerySlide,
+    activatePlaylistFromResult,
+    playPlaylistStep,
     renderTVResult,
     playNext,
 } from './tv/playerEngine.js'
@@ -160,6 +164,7 @@ window.gameTV = {
             onGalleryPrev: () => stepGallerySlide(-1),
             onGalleryNext: () => stepGallerySlide(1),
             onGalleryJump: (idx) => jumpGallerySlide(idx),
+            onExitPlaylist: () => api.exitPlaylist(),
             onSeekProgress: (e) => api.seekProgress(e),
         })
         playNext()
@@ -179,6 +184,7 @@ window.gameTV = {
     },
     next: () => {
         if (!tvState.tvBox) return
+        if (isVideoPlaylistActive()) return playPlaylistStep(1)
         const sched = tvState.epgSchedule[tvState.currentTVChannel]
         let nextGame = sched?.nextGame || null
         if (nextGame && nextGame.title === tvState.currentActiveResult?.game?.title) nextGame = null
@@ -186,7 +192,9 @@ window.gameTV = {
         playNext(nextGame)
     },
     prev: () => {
-        const previous = tvState.tvBox ? goHistoryBack() : null
+        if (!tvState.tvBox) return
+        if (isVideoPlaylistActive()) return playPlaylistStep(-1)
+        const previous = goHistoryBack()
         if (!previous) return
         tvState.currentZapSessionId += 1
         renderTVResult(previous)
@@ -252,6 +260,7 @@ window.gameTV = {
     },
     setChannel: (channelName) => {
         if (!tvState.tvBox || !ALL_TV_CHANNELS[channelName]) return
+        clearVideoPlaylist()
         const sched = tvState.epgSchedule[channelName]
         let scheduledGame = sched?.nowGame || null
         if (scheduledGame && scheduledGame.title === tvState.currentActiveResult?.game?.title) {
@@ -262,6 +271,13 @@ window.gameTV = {
         tvState.prefetchedItem = null
         if (window.innerWidth <= 767) tvState.tvBox.scrollToStage?.()
         playNext(scheduledGame, true)
+    },
+    exitPlaylist: () => {
+        if (!tvState.tvBox) return
+        clearVideoPlaylist()
+        tvState.tvBox.syncPlaylistUI?.()
+        tvState.tvBox.renderRail()
+        showToast('Modo playlist encerrado — voltando ao canal.', 'info')
     },
     addCurrentToWishlist: async () => {
         const active = tvState.currentActiveResult
@@ -290,6 +306,7 @@ window.gameTV = {
     },
     setScope: (scopeName) => {
         if (!tvState.tvBox) return
+        clearVideoPlaylist()
         tvState.currentTVScope = scopeName
         tvState.prefetchedItem = null
         tvState.epgSchedule = {}
@@ -297,21 +314,37 @@ window.gameTV = {
         tvState.tvBox.renderRail()
         playNext(null, true)
     },
-    playUpNextGame: (index) => tvState.tvBox && tvState.upNextGames?.[index] && playNext(tvState.upNextGames[index], false),
+    playUpNextGame: (index) => {
+        if (!tvState.tvBox || !tvState.upNextGames?.[index]) return
+        clearVideoPlaylist()
+        playNext(tvState.upNextGames[index], false)
+    },
     playGameInFormat: (formatName) =>
         tvState.tvBox &&
         tvState.currentActiveResult?.game &&
-        playNext(tvState.currentActiveResult.game, false, { sameGameMode: true, forcedFormat: formatName }),
+        playNext(tvState.currentActiveResult.game, false, {
+            sameGameMode: true,
+            forcedFormat: formatName,
+            activatePlaylist: formatName !== 'ARTWORK',
+            lockedInMoreVideos: formatName === 'ARTWORK',
+        }),
     playSpecificCandidate: (videoId) => {
         if (!tvState.tvBox || !tvState.currentActiveResult?.game || !videoId) return
         tvState.currentZapSessionId += 1
+        const candidates = Array.isArray(tvState.currentActiveResult.candidateIds)
+            ? tvState.currentActiveResult.candidateIds
+            : [videoId]
+        const idx = Math.max(0, candidates.indexOf(videoId))
         const updated = {
             ...tvState.currentActiveResult,
             type: 'youtube',
             id: videoId,
             url: `https://www.youtube.com/embed/${videoId}?autoplay=1&controls=0&fs=1&modestbranding=1&enablejsapi=1&disablekb=1&rel=0&iv_load_policy=3`,
+            candidateIds: candidates,
+            currentCandidateIdx: idx,
             isSameGameZap: true,
         }
+        activatePlaylistFromResult(updated, idx)
         recordHistoryEntry(updated)
         renderTVResult(updated)
     },

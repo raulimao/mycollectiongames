@@ -17,7 +17,7 @@ import {
 } from '../../utils/tvHelpers.js'
 import { parseCardHLTBAndVisibleTags } from '../../utils/hltbStats.js'
 import { DEFAULT_GAME_COVER_DATA_URI, createModalFocusManager } from '../../utils/uiHelpers.js'
-import { tvState, registerTimeout, registerInterval, clearNamedTimer, getHistoryItems } from './state.js'
+import { tvState, registerTimeout, registerInterval, clearNamedTimer, getHistoryItems, isVideoPlaylistActive } from './state.js'
 
 const tvFocusManager = createModalFocusManager()
 
@@ -158,6 +158,14 @@ const FORMAT_MODES = [
     { key: 'ARTWORK', label: 'Galeria HD', icon: 'fa-palette' },
 ]
 
+const FORMAT_LABELS = {
+    TRAILER: 'Trailer',
+    GAMEPLAY: 'Gameplay',
+    ANÁLISE: 'Análise PT-BR',
+    OST: 'Trilha OST',
+    ARTWORK: 'Galeria HD',
+}
+
 const resolveGameHltbDisplay = (game) => {
     if (!Array.isArray(game?.tags)) return '--'
     const { hltb } = parseCardHLTBAndVisibleTags(game.tags)
@@ -270,7 +278,10 @@ const buildShellTemplate = () => `
 
                 <div class="tv-context-bar">
                     <div class="tv-context-info">
-                        <h3 id="tvContextTitle" class="tv-context-title">Sintonizando acervo...</h3>
+                        <div class="tv-context-title-row">
+                            <h3 id="tvContextTitle" class="tv-context-title">Sintonizando acervo...</h3>
+                            <div id="tvPlaylistPillSlot" class="tv-playlist-pill-slot"></div>
+                        </div>
                         <div id="tvContextMeta" class="tv-context-meta"></div>
                     </div>
                     <div class="tv-context-actions">
@@ -471,6 +482,21 @@ const renderVideosTabHtml = () => {
     }
 
     const activeFmt = activeResult.format
+    const playlist = isVideoPlaylistActive() ? tvState.videoPlaylist : null
+    const playlistBannerHtml = playlist
+        ? `
+        <div id="tvPlaylistBanner" class="tv-playlist-banner">
+            <div class="tv-playlist-banner-info">
+                <span class="tv-playlist-kicker"><i class="fa-solid fa-list-ol" aria-hidden="true"></i> Tocando Playlist</span>
+                <span class="tv-playlist-sub">${escapeHtml(FORMAT_LABELS[playlist.format] || playlist.format)} (${playlist.index + 1} / ${playlist.videoIds.length})</span>
+            </div>
+            <button type="button" id="btnExitPlaylistRail" class="tv-playlist-exit-btn" data-tv-action="exit-playlist">
+                <i class="fa-solid fa-arrow-rotate-left" aria-hidden="true"></i><span>Voltar ao Canal</span>
+            </button>
+        </div>
+    `
+        : ''
+
     const formatBtns = FORMAT_MODES.map(
         (m) => `
         <button type="button" class="tv-scope-chip ${activeFmt === m.key ? 'active' : ''}" data-tv-action="play-format" data-tv-format="${m.key}">
@@ -479,18 +505,30 @@ const renderVideosTabHtml = () => {
     `,
     ).join('')
 
-    const candidateIds = Array.isArray(activeResult.candidateIds) ? activeResult.candidateIds : []
+    const candidateIds = playlist
+        ? playlist.videoIds
+        : Array.isArray(activeResult.candidateIds)
+            ? activeResult.candidateIds
+            : []
+    const failedSet = new Set(Array.isArray(playlist?.failedIds) ? playlist.failedIds : [])
     const candidatesHtml =
         candidateIds.length > 0
             ? candidateIds
                   .slice(0, 10)
                   .map((vid, idx) => {
                       const isPlaying = activeResult.id === vid
+                      const isFailed = failedSet.has(vid)
                       const isSeen = tvState.playedMediaSignatures.has(`yt:${vid}`)
-                      const stateLabel = isPlaying ? '● NO AR' : isSeen ? '✓ Visto' : 'Novo'
+                      const stateLabel = isPlaying
+                          ? '● Tocando'
+                          : isFailed
+                              ? '× Indisponível'
+                              : isSeen
+                                  ? '✓ Visto'
+                                  : 'Novo'
                       const thumbUrl = `https://i.ytimg.com/vi/${encodeURIComponent(vid)}/mqdefault.jpg`
                       return `
-                      <button type="button" class="tv-queue-item ${isPlaying ? 'is-active' : ''}" data-tv-action="play-candidate" data-tv-video-id="${escapeHtml(vid)}">
+                      <button type="button" class="tv-queue-item ${isPlaying ? 'is-active' : ''}" data-tv-action="play-candidate" data-tv-video-id="${escapeHtml(vid)}" aria-current="${isPlaying ? 'true' : 'false'}">
                           <div class="tv-queue-thumb" style="background-image:url('${thumbUrl}')"></div>
                           <div class="tv-queue-body">
                               <span class="tv-queue-title">${escapeHtml(game.title)} #${idx + 1}</span>
@@ -503,6 +541,7 @@ const renderVideosTabHtml = () => {
             : '<div class="tv-rail-empty">Escolha um formato acima para buscar vídeos deste jogo.</div>'
 
     return `
+        ${playlistBannerHtml}
         <div class="tv-section-label"><span>Formato para ${escapeHtml(game.title)}</span></div>
         <div class="tv-format-grid">${formatBtns}</div>
         <div class="tv-section-label"><span>Opções disponíveis</span><span>${candidateIds.length}</span></div>
@@ -632,6 +671,7 @@ export const mountTVShell = (callbacks) => {
         else if (action === 'gallery-prev') callbacks.onGalleryPrev?.()
         else if (action === 'gallery-next') callbacks.onGalleryNext?.()
         else if (action === 'gallery-jump') callbacks.onGalleryJump?.(Number(btn.dataset.tvSlideIndex))
+        else if (action === 'exit-playlist') callbacks.onExitPlaylist?.()
     })
 
     const renderTicker = () => {
@@ -764,6 +804,9 @@ export const mountTVShell = (callbacks) => {
 
         const discSlot = overlay.querySelector('#tvDiscoverySlot')
         if (discSlot) discSlot.innerHTML = ''
+
+        const playlistSlot = overlay.querySelector('#tvPlaylistPillSlot')
+        if (playlistSlot) playlistSlot.innerHTML = ''
 
         overlay.querySelector('#tvDiscoveryPill')?.classList.add('hidden')
         overlay.querySelector('#btnTvOpenDetail')?.classList.add('hidden')
@@ -958,6 +1001,22 @@ export const mountTVShell = (callbacks) => {
         }
     }
 
+    const syncPlaylistUI = () => {
+        const slot = overlay.querySelector('#tvPlaylistPillSlot')
+        if (!slot) return
+        if (!isVideoPlaylistActive()) {
+            slot.innerHTML = ''
+            return
+        }
+        const pl = tvState.videoPlaylist
+        slot.innerHTML = `
+            <span id="tvPlaylistPill" class="tv-playlist-pill">PLAYLIST ${pl.index + 1}/${pl.videoIds.length}</span>
+            <button type="button" id="btnExitPlaylistContext" class="tv-playlist-pill-exit" data-tv-action="exit-playlist" title="Voltar à programação do canal">
+                <i class="fa-solid fa-xmark" aria-hidden="true"></i><span>Voltar ao Canal</span>
+            </button>
+        `
+    }
+
     const renderMediaAndContext = (result) => {
         clearStageOverlay()
         const mount = overlay.querySelector('#tvMediaMount')
@@ -1109,6 +1168,7 @@ export const mountTVShell = (callbacks) => {
 
         syncMuteIcons()
         syncPlayPauseIcons()
+        syncPlaylistUI()
         renderTicker()
         renderRail()
         wakeHud()
@@ -1163,6 +1223,7 @@ export const mountTVShell = (callbacks) => {
         getSelectedDiscoveryPlatform,
         setGallerySlide,
         setGalleryAudioLabel,
+        syncPlaylistUI,
         flashFeedback,
         scrollToRail,
         scrollToStage,

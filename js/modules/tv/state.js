@@ -35,6 +35,7 @@ export const tvState = {
     addedDiscoveryKeys: new Set(),
     lastManualSeekAt: 0,
     galleryState: null,
+    videoPlaylist: null,
     enteredNativeFullscreen: false,
     wasAutoPausedByMinimize: false,
     isTickerVisible: true,
@@ -122,6 +123,18 @@ export const jumpToHistoryIndex = (index) => {
 
 export const getHistoryItems = () => tvState.history.items
 
+export const setVideoPlaylist = (session) => {
+    tvState.videoPlaylist = session || null
+    return tvState.videoPlaylist
+}
+
+export const clearVideoPlaylist = () => {
+    tvState.videoPlaylist = null
+}
+
+export const isVideoPlaylistActive = () =>
+    Boolean(tvState.videoPlaylist && Array.isArray(tvState.videoPlaylist.videoIds) && tvState.videoPlaylist.videoIds.length > 0)
+
 export const resetSessionOnClose = () => {
     tvState.currentZapSessionId += 1
     tvState.prefetchedItem = null
@@ -135,6 +148,7 @@ export const resetSessionOnClose = () => {
     tvState.addedDiscoveryKeys = new Set()
     tvState.lastManualSeekAt = 0
     tvState.galleryState = null
+    tvState.videoPlaylist = null
     tvState.enteredNativeFullscreen = false
     tvState.wasAutoPausedByMinimize = false
     tvState.tvBox = null

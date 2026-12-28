@@ -497,3 +497,82 @@ export const resolveGallerySlideAtTime = (elapsedSec = 0, slideCount = 1, slideD
     const safeElapsed = Math.max(0, Number(elapsedSec) || 0)
     return Math.floor(safeElapsed / step) % count
 }
+
+/**
+ * Cria sessão imutável de playlist sequencial de vídeos para um único jogo em +Vídeos.
+ * Deduplica `videoIds` preservando ordem e retorna null caso não haja IDs válidos.
+ */
+export const createVideoPlaylistSession = ({
+    game = null,
+    format = 'TRAILER',
+    videoIds = [],
+    startIndex = 0,
+    isDiscovery = false,
+} = {}) => {
+    if (!Array.isArray(videoIds) || videoIds.length === 0) return null
+    const uniqueIds = []
+    const seen = new Set()
+    for (const raw of videoIds) {
+        const clean = typeof raw === 'string' ? raw.trim() : ''
+        if (!clean || seen.has(clean)) continue
+        seen.add(clean)
+        uniqueIds.push(clean)
+    }
+    if (uniqueIds.length === 0) return null
+
+    const rawStart = Number.isFinite(Number(startIndex)) ? Math.floor(Number(startIndex)) : 0
+    const clampedIndex = Math.max(0, Math.min(uniqueIds.length - 1, rawStart))
+    return {
+        game,
+        format: String(format || 'TRAILER'),
+        videoIds: uniqueIds,
+        index: clampedIndex,
+        failedIds: [],
+        isDiscovery: Boolean(isDiscovery),
+    }
+}
+
+/**
+ * Avança (+1) ou retrocede (-1) sequencialmente na mesma playlist sem trocar de jogo,
+ * fazendo wrap suave e pulando IDs marcados em `failedIds`. Retorna null se todos falharam.
+ */
+export const stepVideoPlaylist = (session, direction = 1) => {
+    if (!session || !Array.isArray(session.videoIds) || session.videoIds.length === 0) return null
+    const total = session.videoIds.length
+    const failedSet = new Set(Array.isArray(session.failedIds) ? session.failedIds : [])
+    if (failedSet.size >= total) return null
+
+    const step = Number(direction) < 0 ? -1 : 1
+    const baseIndex = Math.max(0, Math.min(total - 1, Number(session.index) || 0))
+
+    for (let offset = 1; offset <= total; offset++) {
+        const candidateIndex = (((baseIndex + step * offset) % total) + total) % total
+        const candidateId = session.videoIds[candidateIndex]
+        if (!failedSet.has(candidateId)) {
+            return {
+                ...session,
+                videoIds: [...session.videoIds],
+                failedIds: [...failedSet],
+                index: candidateIndex,
+            }
+        }
+    }
+    return null
+}
+
+/**
+ * Marca um `videoId` com falha de embed de forma imutável e resolve o próximo vídeo válido.
+ * Retorna null quando toda a playlist foi exaurida por erros.
+ */
+export const markPlaylistVideoFailed = (session, videoId) => {
+    if (!session || !Array.isArray(session.videoIds) || session.videoIds.length === 0) return null
+    const failedSet = new Set(Array.isArray(session.failedIds) ? session.failedIds : [])
+    if (videoId) failedSet.add(String(videoId))
+
+    const updated = {
+        ...session,
+        videoIds: [...session.videoIds],
+        failedIds: [...failedSet],
+    }
+    return stepVideoPlaylist(updated, 1)
+}

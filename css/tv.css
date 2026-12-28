@@ -736,6 +736,123 @@
         gap: 5px;
     }
 
+    .tv-context-title-row {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        min-width: 0;
+    }
+
+    .tv-playlist-pill-slot {
+        display: inline-flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+    }
+
+    .tv-playlist-pill-slot:empty {
+        display: none;
+    }
+
+    .tv-playlist-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 3px 8px;
+        border-radius: var(--radius-pill);
+        background: oklch(68% 0.19 295 / 0.2);
+        border: 1px solid oklch(68% 0.19 295 / 0.55);
+        color: var(--accent-violet);
+        font-family: var(--font-display);
+        font-size: var(--text-xs);
+        font-weight: 800;
+        letter-spacing: 0.05em;
+    }
+
+    .tv-playlist-pill-exit {
+        min-height: 26px;
+        padding: 2px 8px;
+        border-radius: var(--radius-pill);
+        border: 1px solid var(--border-default);
+        background: var(--surface-2);
+        color: var(--text-secondary);
+        font-family: var(--font-ui);
+        font-size: var(--text-xs);
+        font-weight: 700;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        cursor: pointer;
+        transition: background 0.15s ease, color 0.15s ease;
+    }
+
+    .tv-playlist-pill-exit:hover {
+        background: var(--surface-3);
+        color: var(--text-primary);
+    }
+
+    .tv-playlist-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 9px 10px;
+        border-radius: var(--radius-sm);
+        background: oklch(68% 0.19 295 / 0.14);
+        border: 1px solid oklch(68% 0.19 295 / 0.45);
+    }
+
+    .tv-playlist-banner-info {
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+    }
+
+    .tv-playlist-kicker {
+        font-family: var(--font-display);
+        font-size: var(--text-xs);
+        font-weight: 800;
+        color: var(--accent-violet);
+        letter-spacing: 0.04em;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+    }
+
+    .tv-playlist-sub {
+        font-size: 0.76rem;
+        font-weight: 600;
+        color: var(--text-primary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .tv-playlist-exit-btn {
+        min-height: 36px;
+        padding: 5px 10px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-strong);
+        background: var(--surface-2);
+        color: var(--text-primary);
+        font-family: var(--font-ui);
+        font-size: var(--text-xs);
+        font-weight: 700;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        cursor: pointer;
+        white-space: nowrap;
+        flex-shrink: 0;
+        transition: background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .tv-playlist-exit-btn:hover {
+        background: oklch(64% 0.22 14 / 0.2);
+        border-color: var(--accent-primary);
+    }
+
     .tv-context-title {
         margin: 0;
         font-size: 1rem;
@@ -1616,6 +1733,16 @@
         .tv-discovery-slot .tv-action-btn {
             width: 100%;
             justify-content: center;
+        }
+
+        .tv-playlist-exit-btn {
+            min-height: 44px;
+            padding: 8px 12px;
+        }
+
+        .tv-playlist-pill-exit {
+            min-height: 34px;
+            padding: 4px 10px;
         }
 
         .tv-side-rail {

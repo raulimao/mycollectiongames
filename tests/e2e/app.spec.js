@@ -35,13 +35,22 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         })
 
         const { tracker } = await setupMockSupabase(page)
-        await page.route('**/proxy/youtube', (route) =>
-            route.fulfill({
+        await page.route('**/proxy/youtube', (route) => {
+            let query = ''
+            try {
+                query = String(route.request().postDataJSON()?.query || '').toLowerCase()
+            } catch {
+                query = ''
+            }
+            const videoIds = query.includes('ost')
+                ? ['ostTrack001', 'ostTrack002', 'ostTrack003']
+                : ['dQw4w9WgXcQ', 'uHGShqcAHlQ', 'E3Huy2cdih0']
+            return route.fulfill({
                 status: 200,
                 contentType: 'application/json',
-                body: JSON.stringify({ videoId: 'dQw4w9WgXcQ', videoIds: ['dQw4w9WgXcQ'] }),
+                body: JSON.stringify({ videoId: videoIds[0], videoIds }),
             })
-        )
+        })
         await page.route('**/proxy/rawg/details', (route) =>
             route.fulfill({
                 status: 200,
@@ -75,6 +84,16 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         )
         await page.route('https://www.youtube.com/iframe_api', (route) =>
             route.fulfill({ status: 200, contentType: 'application/javascript', body: '' })
+        )
+        await page.route('https://i.ytimg.com/**', (route) =>
+            route.fulfill({
+                status: 200,
+                contentType: 'image/png',
+                body: Buffer.from(
+                    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+                    'base64'
+                ),
+            })
         )
 
         await page.goto('/')
@@ -243,6 +262,37 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await page.waitForTimeout(2100)
         await expect(page.locator('#tvGalleryStage')).toBeVisible()
         await expect(page.locator('#tvContextTitle')).toHaveText(galleryGameTitle)
+
+        // (d) Micro-Patch 12.4: Modo Playlist Sequencial em +Vídeos (Trilha OST -> Próximo -> Anterior -> Voltar ao Canal)
+        await page.click('#tvRailTabs [data-tv-tab="videos"]')
+        await page.click('#tvRailBody [data-tv-format="OST"]')
+        await expect(page.locator('#tvPlaylistBanner')).toBeVisible({ timeout: 10000 })
+        await expect(page.locator('#tvPlaylistBanner')).toContainText('Tocando Playlist')
+        await expect(page.locator('#tvPlaylistBanner')).toContainText('1 / 3')
+        await expect(page.locator('#tvPlaylistPill')).toHaveText('PLAYLIST 1/3')
+        const lockedGameTitle = (await page.locator('#tvContextTitle').textContent()).trim()
+        expect(lockedGameTitle).toBe(galleryGameTitle)
+        await expect(page.locator('#tvVideosCandidateList .tv-queue-item').nth(0)).toHaveClass(/is-active/)
+        await expect(page.locator('#tvVideosCandidateList .tv-queue-item').nth(0)).toHaveAttribute('aria-current', 'true')
+
+        // Próximo mantém exatamente o mesmo jogo e avança para 2 / 3
+        await page.click('.tv-transport-bar [data-tv-action="next"]')
+        await expect(page.locator('#tvPlaylistBanner')).toContainText('2 / 3')
+        await expect(page.locator('#tvPlaylistPill')).toHaveText('PLAYLIST 2/3')
+        await expect(page.locator('#tvContextTitle')).toHaveText(lockedGameTitle)
+        await expect(page.locator('#tvVideosCandidateList .tv-queue-item').nth(1)).toHaveClass(/is-active/)
+        await expect(page.locator('#tvVideosCandidateList .tv-queue-item').nth(1)).toHaveAttribute('aria-current', 'true')
+
+        // Anterior retorna para 1 / 3 ainda no mesmo jogo
+        await page.click('.tv-transport-bar [data-tv-action="prev"]')
+        await expect(page.locator('#tvPlaylistBanner')).toContainText('1 / 3')
+        await expect(page.locator('#tvPlaylistPill')).toHaveText('PLAYLIST 1/3')
+        await expect(page.locator('#tvContextTitle')).toHaveText(lockedGameTitle)
+
+        // Voltar ao Canal destrava o modo playlist limpando banner e pílula
+        await page.click('#btnExitPlaylistRail')
+        await expect(page.locator('#tvPlaylistBanner')).toHaveCount(0)
+        await expect(page.locator('#tvPlaylistPill')).toHaveCount(0)
 
         await page.evaluate(() => {
             const mount = document.getElementById('tvMediaMount')
@@ -738,6 +788,16 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         })
         await page.route('https://www.youtube.com/iframe_api', (route) =>
             route.fulfill({ status: 200, contentType: 'application/javascript', body: '' })
+        )
+        await page.route('https://i.ytimg.com/**', (route) =>
+            route.fulfill({
+                status: 200,
+                contentType: 'image/png',
+                body: Buffer.from(
+                    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+                    'base64'
+                ),
+            })
         )
         await page.evaluate(() => window.gameTV.toggle())
         await expect(page.locator('#gameTVModal')).toBeVisible({ timeout: 10000 })
