@@ -35,6 +35,7 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         })
 
         const { tracker } = await setupMockSupabase(page)
+        const youtubeQueries = []
         await page.route('**/proxy/youtube', (route) => {
             let query = ''
             try {
@@ -42,6 +43,7 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             } catch {
                 query = ''
             }
+            if (query) youtubeQueries.push(query)
             const videoIds = query.includes('ost')
                 ? ['ostTrack001', 'ostTrack002', 'ostTrack003']
                 : ['dQw4w9WgXcQ', 'uHGShqcAHlQ', 'E3Huy2cdih0']
@@ -293,6 +295,37 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await page.click('#btnExitPlaylistRail')
         await expect(page.locator('#tvPlaylistBanner')).toHaveCount(0)
         await expect(page.locator('#tvPlaylistPill')).toHaveCount(0)
+
+        // (e) Micro-Patch 12.5: Chips de formato da seção DESCOBRIR (Mix · Análises PT-BR · Gameplay · Trailers)
+        await page.click('#tvRailTabs [data-tv-tab="channels"]')
+        const discChips = page.locator('#tvDiscoveryFormatChips .tv-discovery-format-chip')
+        await expect(discChips).toHaveCount(4)
+        await expect(page.locator('#tvDiscoveryFormatChips [data-discovery-format="mix"]')).toHaveAttribute('aria-pressed', 'true')
+
+        // Clique 1-step em 'Análises PT-BR' estando no MEU COFRE sintoniza canal de descoberta já em ANÁLISE
+        youtubeQueries.length = 0
+        await page.click('#tvDiscoveryFormatChips [data-discovery-format="review"]')
+        await expect(page.locator('#tvDiscoveryFormatChips [data-discovery-format="review"]')).toHaveClass(/is-active/)
+        await expect(page.locator('#tvDiscoveryFormatChips [data-discovery-format="review"]')).toHaveAttribute('aria-pressed', 'true')
+        await expect(page.locator('#tvDiscoveryPill')).toBeVisible({ timeout: 10000 })
+        await expect(page.locator('#tvContextMeta')).toContainText('ANÁLISE', { timeout: 10000 })
+        expect(youtubeQueries.some((q) => q.includes('review') || q.includes('analise'))).toBe(true)
+        expect(await page.evaluate(() => localStorage.getItem('gv_tv_discovery_format'))).toBe('review')
+
+        // Próximo avança para outro jogo inédito mantendo estritamente o formato ANÁLISE
+        const firstReviewGame = (await page.locator('#tvContextTitle').textContent()).trim()
+        expect(ownedTitles).not.toContain(firstReviewGame)
+        await page.click('.tv-transport-bar [data-tv-action="next"]')
+        await expect(page.locator('#tvContextTitle')).not.toHaveText(firstReviewGame, { timeout: 10000 })
+        const secondReviewGame = (await page.locator('#tvContextTitle').textContent()).trim()
+        expect(ownedTitles).not.toContain(secondReviewGame)
+        await expect(page.locator('#tvContextMeta')).toContainText('ANÁLISE')
+
+        // Restaura Mix e volta ao CH 101 (MEU COFRE intacto)
+        await page.click('#tvDiscoveryFormatChips [data-discovery-format="mix"]')
+        expect(await page.evaluate(() => localStorage.getItem('gv_tv_discovery_format'))).toBe('mix')
+        await page.click('#tvEPGChannelList .epg-channel-row[data-tv-channel="MIX"]')
+        await expect(page.locator('#tvDiscoveryPill')).toBeHidden({ timeout: 10000 })
 
         await page.evaluate(() => {
             const mount = document.getElementById('tvMediaMount')
@@ -1073,7 +1106,7 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
                     new RegExp(`\\b${b}\\b`, 'i').test(allTvText)
                 )
                 const visibleControlBtns = [...modal.querySelectorAll('button')].filter((b) => {
-                    if (b.classList.contains('epg-channel-row')) return false
+                    if (b.classList.contains('epg-channel-row') || b.closest('#tvDiscoveryFormatChips')) return false
                     const st = getComputedStyle(b)
                     const r = b.getBoundingClientRect()
                     return st.display !== 'none' && st.visibility !== 'hidden' && r.width > 0 && r.height > 0
@@ -1094,6 +1127,7 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
                     hasProgress: Boolean(document.getElementById('tvProgressBarContainer')),
                     epgCount: document.querySelectorAll('#tvEPGChannelList .epg-channel-row').length,
                     scopeCount: document.querySelectorAll('#tvRailBody .tv-scope-chip').length,
+                    discoveryFormatChipCount: document.querySelectorAll('#tvDiscoveryFormatChips .tv-discovery-format-chip').length,
                     stageFsW: Math.round(sfsr.width),
                     stageFsH: Math.round(sfsr.height),
                     visibleControlBtns,
@@ -1112,6 +1146,7 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             expect(tvMobileMetrics.hasProgress).toBe(true)
             expect(tvMobileMetrics.epgCount).toBe(6)
             expect(tvMobileMetrics.scopeCount).toBe(4)
+            expect(tvMobileMetrics.discoveryFormatChipCount).toBe(4)
             expect(tvMobileMetrics.stageFsW).toBeGreaterThanOrEqual(44)
             expect(tvMobileMetrics.stageFsH).toBeGreaterThanOrEqual(44)
             expect(tvMobileMetrics.visibleControlBtns).toBeLessThanOrEqual(18)

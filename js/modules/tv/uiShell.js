@@ -11,6 +11,7 @@ import {
     TV_CHANNELS,
     DISCOVERY_CHANNELS,
     ALL_TV_CHANNELS,
+    DISCOVERY_FORMAT_FILTERS,
     computeTickerDurationSeconds,
     buildUpNextQueue,
     normalizeGameTitleKey,
@@ -421,6 +422,14 @@ const renderChannelsTabHtml = () => {
     ).join('')
 
     const vaultRowsHtml = Object.entries(TV_CHANNELS).map(renderChannelRow).join('')
+    const discoveryFormatHtml = DISCOVERY_FORMAT_FILTERS.map((f) => {
+        const isActive = (tvState.discoveryFormat || 'mix') === f.key
+        return `
+        <button type="button" class="tv-discovery-format-chip ${isActive ? 'is-active' : ''}" data-tv-action="set-discovery-format" data-discovery-format="${f.key}" aria-pressed="${isActive ? 'true' : 'false'}">
+            ${escapeHtml(f.label)}
+        </button>
+    `
+    }).join('')
     const discoveryRowsHtml = Object.entries(DISCOVERY_CHANNELS).map(renderChannelRow).join('')
 
     return `
@@ -428,6 +437,7 @@ const renderChannelsTabHtml = () => {
         <div class="tv-scope-row">${scopeHtml}</div>
         <div id="tvEPGChannelList" class="tv-epg-list">${vaultRowsHtml}</div>
         <div class="tv-section-label tv-section-label-discovery"><span>DESCOBRIR NOVOS JOGOS</span><span>4 CANAIS</span></div>
+        <div id="tvDiscoveryFormatChips" class="tv-discovery-format-row" role="group" aria-label="Formato dos canais de descoberta">${discoveryFormatHtml}</div>
         <div id="tvEPGDiscoveryList" class="tv-epg-list">${discoveryRowsHtml}</div>
     `
 }
@@ -672,6 +682,7 @@ export const mountTVShell = (callbacks) => {
         else if (action === 'gallery-next') callbacks.onGalleryNext?.()
         else if (action === 'gallery-jump') callbacks.onGalleryJump?.(Number(btn.dataset.tvSlideIndex))
         else if (action === 'exit-playlist') callbacks.onExitPlaylist?.()
+        else if (action === 'set-discovery-format') callbacks.onSetDiscoveryFormat?.(btn.dataset.discoveryFormat)
     })
 
     const renderTicker = () => {

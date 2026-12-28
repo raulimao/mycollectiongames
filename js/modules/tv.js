@@ -15,6 +15,7 @@ import {
     resetSessionOnClose,
     clearVideoPlaylist,
     isVideoPlaylistActive,
+    setDiscoveryFormat as persistDiscoveryFormat,
 } from './tv/state.js'
 import { suspendAudio } from './tv/audio.js'
 import {
@@ -27,6 +28,7 @@ import {
     readIsCurrentlyPaused,
     promoteGameToPlaying,
     removeGameFromDiscoveryPools,
+    isDiscoveryChannel,
     stepGallerySlide,
     jumpGallerySlide,
     activatePlaylistFromResult,
@@ -165,6 +167,7 @@ window.gameTV = {
             onGalleryNext: () => stepGallerySlide(1),
             onGalleryJump: (idx) => jumpGallerySlide(idx),
             onExitPlaylist: () => api.exitPlaylist(),
+            onSetDiscoveryFormat: (fmtKey) => api.setDiscoveryFormat(fmtKey),
             onSeekProgress: (e) => api.seekProgress(e),
         })
         playNext()
@@ -268,9 +271,25 @@ window.gameTV = {
         }
         tvState.epgSchedule[channelName] = null
         tvState.currentTVChannel = channelName
+        if (isDiscoveryChannel(channelName)) {
+            tvState.lastDiscoveryChannel = channelName
+        }
         tvState.prefetchedItem = null
         if (window.innerWidth <= 767) tvState.tvBox.scrollToStage?.()
         playNext(scheduledGame, true)
+    },
+    setDiscoveryFormat: (filterKey) => {
+        if (!tvState.tvBox) return
+        persistDiscoveryFormat(filterKey)
+        clearVideoPlaylist()
+        tvState.tvBox.syncPlaylistUI?.()
+        tvState.tvBox.renderRail()
+        if (isDiscoveryChannel(tvState.currentTVChannel)) {
+            playNext(null, false)
+        } else {
+            const targetChannel = tvState.lastDiscoveryChannel || 'DISCOVER_DNA'
+            window.gameTV.setChannel(targetChannel)
+        }
     },
     exitPlaylist: () => {
         if (!tvState.tvBox) return

@@ -97,7 +97,10 @@ O **MyCollection (GameVault — Cyberpunk Edition)** é uma aplicação Web Full
        - Helpers puros `createVideoPlaylistSession`, `stepVideoPlaylist` e `markPlaylistVideoFailed` gerenciam playlists imutáveis deduplicadas com wrap suave (`N-1 → 0` / `0 → N-1`), salto automático de IDs com erro de embed (`onError`) e exaustão segura.
        - Selecionar um formato de vídeo (`Trilha OST`, `Gameplay`, `Trailer`, `Análise`) ou clicar em qualquer opção na aba `+Vídeos` ativa `tvState.videoPlaylist`, fazendo `ENDED` / `detectPlaybackLoopWrap`, `Próximo` (`ArrowRight`) e `Anterior` (`ArrowLeft`) navegarem na sequência do mesmo jogo sem bumper nem troca de jogo; exibe banner `#tvPlaylistBanner` (`Tocando Playlist · Formato (X / N)` + `Voltar ao Canal`), pílula `#tvPlaylistPill` (`PLAYLIST X/N`) na faixa de contexto e destaque `.is-active` / `aria-current="true"` na faixa atual.
        - Destravamento automático ao clicar em `Voltar ao Canal` (`exit-playlist`), trocar de canal (`setChannel` / `↑`/`↓`), alterar escopo (`setScope`), escolher jogo em `A Seguir` ou fechar a Game TV.
-   - **Estado de cruzeiro de qualidade:** **62 testes Python (Pytest)** + **88 testes JS (Jest)** + **8 fluxos E2E reais (Playwright)**, **Ruff `0` erros**, **Bandit `0` achados Medium/High** e **ESLint `0` erros / `0` warnings** em `.\check.ps1 -E2E`.
+     - **Micro-Patch 12.5 — Chips Persistentes de Formato na Seção `DESCOBRIR NOVOS JOGOS` (`tvHelpers.js` + `state.js` + `playerEngine.js` + `uiShell.js` + `tv.js`):**
+       - `DISCOVERY_FORMAT_FILTERS` (`Mix`, `Análises PT-BR`, `Gameplay`, `Trailers`), `normalizeDiscoveryFormatFilter` e `resolveDiscoveryForcedFormat` (`null | 'ANÁLISE' | 'GAMEPLAY' | 'TRAILER'`), persistidos em `localStorage['gv_tv_discovery_format']`.
+       - Aplicados exclusivamente aos canais de descoberta `CH 201–204` (em `playNext`, `triggerPrefetch`, `playUpNextGame` e avanço automático; nunca afetam `CH 101–106`), com faixa simétrica `#tvDiscoveryFormatChips` na seção `DESCOBRIR` e comportamento 1-clique (sintoniza `lastDiscoveryChannel` / `CH 201` se clicado a partir de `MEU COFRE`).
+   - **Estado de cruzeiro de qualidade:** **62 testes Python (Pytest)** + **90 testes JS (Jest)** + **8 fluxos E2E reais (Playwright)**, **Ruff `0` erros**, **Bandit `0` achados Medium/High** e **ESLint `0` erros / `0` warnings** em `.\check.ps1 -E2E`.
 
 ---
 

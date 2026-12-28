@@ -576,3 +576,22 @@ export const markPlaylistVideoFailed = (session, videoId) => {
     }
     return stepVideoPlaylist(updated, 1)
 }
+
+export const DISCOVERY_FORMAT_FILTERS = [
+    { key: 'mix', label: 'Mix', canonicalFormat: null },
+    { key: 'review', label: 'Análises PT-BR', canonicalFormat: 'ANÁLISE' },
+    { key: 'gameplay', label: 'Gameplay', canonicalFormat: 'GAMEPLAY' },
+    { key: 'trailer', label: 'Trailers', canonicalFormat: 'TRAILER' },
+]
+
+const DISCOVERY_FORMAT_MAP = new Map(DISCOVERY_FORMAT_FILTERS.map((f) => [f.key, f]))
+
+export const normalizeDiscoveryFormatFilter = (key) => {
+    const clean = String(key || '').trim().toLowerCase()
+    return DISCOVERY_FORMAT_MAP.has(clean) ? clean : 'mix'
+}
+
+export const resolveDiscoveryForcedFormat = (filterKey) => {
+    const normalized = normalizeDiscoveryFormatFilter(filterKey)
+    return DISCOVERY_FORMAT_MAP.get(normalized)?.canonicalFormat ?? null
+}

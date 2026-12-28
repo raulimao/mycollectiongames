@@ -8,7 +8,21 @@ import {
     pushHistoryEntry,
     stepHistoryBack,
     stepHistoryForward,
+    normalizeDiscoveryFormatFilter,
 } from '../../utils/tvHelpers.js'
+
+const DISCOVERY_FORMAT_STORAGE_KEY = 'gv_tv_discovery_format'
+
+const loadSavedDiscoveryFormat = () => {
+    try {
+        if (typeof localStorage !== 'undefined') {
+            return normalizeDiscoveryFormatFilter(localStorage.getItem(DISCOVERY_FORMAT_STORAGE_KEY))
+        }
+    } catch {
+        // Ignora ambientes sem localStorage acessível
+    }
+    return 'mix'
+}
 
 export const MAX_RECENT_GAMES_MEMORY = 8
 
@@ -23,6 +37,8 @@ export const tvState = {
     tvBox: null,
     currentTVChannel: 'MIX',
     currentTVScope: 'ALL',
+    discoveryFormat: loadSavedDiscoveryFormat(),
+    lastDiscoveryChannel: 'DISCOVER_DNA',
     currentZapSessionId: 0,
     isTVMuted: false,
     isTVPaused: false,
@@ -134,6 +150,20 @@ export const clearVideoPlaylist = () => {
 
 export const isVideoPlaylistActive = () =>
     Boolean(tvState.videoPlaylist && Array.isArray(tvState.videoPlaylist.videoIds) && tvState.videoPlaylist.videoIds.length > 0)
+
+export const setDiscoveryFormat = (filterKey) => {
+    const normalized = normalizeDiscoveryFormatFilter(filterKey)
+    tvState.discoveryFormat = normalized
+    tvState.prefetchedItem = null
+    try {
+        if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(DISCOVERY_FORMAT_STORAGE_KEY, normalized)
+        }
+    } catch {
+        // Ignora erro de quota/privacidade do localStorage
+    }
+    return normalized
+}
 
 export const resetSessionOnClose = () => {
     tvState.currentZapSessionId += 1

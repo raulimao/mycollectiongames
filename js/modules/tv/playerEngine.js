@@ -22,6 +22,7 @@ import {
     createVideoPlaylistSession,
     stepVideoPlaylist,
     markPlaylistVideoFailed,
+    resolveDiscoveryForcedFormat,
 } from '../../utils/tvHelpers.js'
 import { loadScriptOnce } from '../../utils/lazyLoader.js'
 import {
@@ -461,12 +462,18 @@ export const pickRandomGameWithVideo = async (
         }
     }
 
+    const effectiveDiscoveryFormat = isDiscChannel
+        ? forcedFormat || resolveDiscoveryForcedFormat(tvState.discoveryFormat)
+        : null
+
     let allowedFormats = isDiscChannel
-        ? ['GAMEPLAY', 'ANÁLISE', 'TRAILER']
+        ? effectiveDiscoveryFormat
+            ? [effectiveDiscoveryFormat]
+            : ['GAMEPLAY', 'ANÁLISE', 'TRAILER']
         : ['TRAILER', 'GAMEPLAY', 'ANÁLISE', 'ARTWORK', 'OST']
     if (!isDiscChannel && tvState.currentTVChannel !== 'MIX') {
         allowedFormats = [tvState.currentTVChannel]
-    } else if (tvState.currentActiveResult?.format) {
+    } else if (!effectiveDiscoveryFormat && tvState.currentActiveResult?.format) {
         const nonRepeating = allowedFormats.filter((f) => f !== tvState.currentActiveResult.format)
         if (nonRepeating.length > 0) allowedFormats = nonRepeating
     }
@@ -488,11 +495,13 @@ export const triggerPrefetch = () => {
     if (!tvState.tvBox || tvState.isPrefetching) return
     const targetChannel = tvState.currentTVChannel
     const targetScope = tvState.currentTVScope
+    const targetDiscFmt = isDiscoveryChannel(targetChannel) ? tvState.discoveryFormat : null
 
     if (
         tvState.prefetchedItem &&
         tvState.prefetchedItem.channel === targetChannel &&
         tvState.prefetchedItem.scope === targetScope &&
+        tvState.prefetchedItem.discoveryFormat === targetDiscFmt &&
         tvState.prefetchedItem.result
     ) {
         return
@@ -506,11 +515,13 @@ export const triggerPrefetch = () => {
                 res &&
                 tvState.tvBox &&
                 tvState.currentTVChannel === targetChannel &&
-                tvState.currentTVScope === targetScope
+                tvState.currentTVScope === targetScope &&
+                (!isDiscoveryChannel(targetChannel) || tvState.discoveryFormat === targetDiscFmt)
             ) {
                 tvState.prefetchedItem = {
                     channel: targetChannel,
                     scope: targetScope,
+                    discoveryFormat: targetDiscFmt,
                     result: res,
                 }
             }
@@ -1164,12 +1175,14 @@ export const playNext = async (preferredGame = null, forceBumper = false, option
     playStaticNoise()
 
     const startTime = Date.now()
+    const currentDiscFmt = isDiscoveryChannel(tvState.currentTVChannel) ? tvState.discoveryFormat : null
     const canUsePrefetch =
         !preferredGame &&
         !sameGameMode &&
         !forcedFormat &&
         tvState.prefetchedItem?.channel === tvState.currentTVChannel &&
         tvState.prefetchedItem?.scope === tvState.currentTVScope &&
+        tvState.prefetchedItem?.discoveryFormat === currentDiscFmt &&
         tvState.prefetchedItem?.result
     const result = canUsePrefetch
         ? tvState.prefetchedItem.result

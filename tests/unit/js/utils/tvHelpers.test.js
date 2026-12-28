@@ -20,6 +20,9 @@ import {
     createVideoPlaylistSession,
     stepVideoPlaylist,
     markPlaylistVideoFailed,
+    DISCOVERY_FORMAT_FILTERS,
+    normalizeDiscoveryFormatFilter,
+    resolveDiscoveryForcedFormat,
 } from '../../../../js/utils/tvHelpers.js'
 import { tvState, recordHistoryEntry, goHistoryBack } from '../../../../js/modules/tv/state.js'
 
@@ -453,5 +456,38 @@ describe('tvHelpers — Rebranding Autoral & Velocidade Legível do Ticker', () 
 
         const exhausted = markPlaylistVideoFailed(afterFail2, 'v3')
         expect(exhausted).toBeNull()
+    })
+
+    test('DISCOVERY_FORMAT_FILTERS lista 4 opções ordenadas e livres de marcas proibidas', () => {
+        expect(DISCOVERY_FORMAT_FILTERS).toHaveLength(4)
+        expect(DISCOVERY_FORMAT_FILTERS.map((f) => [f.key, f.label])).toEqual([
+            ['mix', 'Mix'],
+            ['review', 'Análises PT-BR'],
+            ['gameplay', 'Gameplay'],
+            ['trailer', 'Trailers'],
+        ])
+
+        const combined = DISCOVERY_FORMAT_FILTERS.map((f) => `${f.key} ${f.label}`)
+            .join(' ')
+            .toLowerCase()
+        FORBIDDEN_TV_BRANDS.forEach((brand) => {
+            expect(combined).not.toMatch(new RegExp(`\\b${brand}\\b`, 'i'))
+        })
+    })
+
+    test('normalizeDiscoveryFormatFilter e resolveDiscoveryForcedFormat validam chaves e retornam formato canônico', () => {
+        expect(normalizeDiscoveryFormatFilter('mix')).toBe('mix')
+        expect(normalizeDiscoveryFormatFilter('review')).toBe('review')
+        expect(normalizeDiscoveryFormatFilter('GAMEPLAY')).toBe('gameplay')
+        expect(normalizeDiscoveryFormatFilter(' trailer ')).toBe('trailer')
+        expect(normalizeDiscoveryFormatFilter('invalido')).toBe('mix')
+        expect(normalizeDiscoveryFormatFilter(null)).toBe('mix')
+        expect(normalizeDiscoveryFormatFilter(undefined)).toBe('mix')
+
+        expect(resolveDiscoveryForcedFormat('mix')).toBeNull()
+        expect(resolveDiscoveryForcedFormat('review')).toBe('ANÁLISE')
+        expect(resolveDiscoveryForcedFormat('gameplay')).toBe('GAMEPLAY')
+        expect(resolveDiscoveryForcedFormat('trailer')).toBe('TRAILER')
+        expect(resolveDiscoveryForcedFormat('desconhecido')).toBeNull()
     })
 })
