@@ -218,3 +218,126 @@ export const stepHistoryForward = (historyState = { items: [], cursor: -1 }) => 
         state: { items: [...items], cursor: nextCursor },
     }
 }
+
+/**
+ * Monta a fila "A Seguir" (Up Next) com 4 a 6 jogos distintos do pool atual,
+ * excluindo o jogo em reprodução (quando há variedade) e depriorizando títulos recentes.
+ */
+export const buildUpNextQueue = (
+    pool = [],
+    currentGame = null,
+    { recentTitles = [], limit = 5 } = {},
+) => {
+    if (!Array.isArray(pool) || pool.length === 0) return []
+    const safeLimit = Math.max(1, Math.min(8, Number(limit) || 5))
+    const currentKey = currentGame?.title ? normalizeGameTitleKey(currentGame.title) : ''
+    const recentSet = new Set(
+        Array.isArray(recentTitles) ? recentTitles.map((t) => normalizeGameTitleKey(t)).filter(Boolean) : [],
+    )
+
+    const deduped = []
+    const seen = new Set()
+    for (const game of pool) {
+        if (!game?.title) continue
+        const key = normalizeGameTitleKey(game.title)
+        if (!key || seen.has(key)) continue
+        seen.add(key)
+        deduped.push({ game, key })
+    }
+
+    const withoutCurrent =
+        deduped.length > 1 && currentKey ? deduped.filter((item) => item.key !== currentKey) : deduped
+
+    const fresh = withoutCurrent.filter((item) => !recentSet.has(item.key))
+    const recent = withoutCurrent.filter((item) => recentSet.has(item.key))
+
+    return [...fresh, ...recent].slice(0, safeLimit).map((item) => item.game)
+}
+
+/**
+ * Distribui jogos distintos entre todos os canais do EPG evitando repetir o mesmo jogo
+ * em vários canais simultaneamente quando o pool possui variedade suficiente.
+ */
+export const buildDiverseEPGSchedule = (
+    channels = TV_CHANNELS,
+    pool = [],
+    { activeChannel = 'MIX', activeGame = null, recentTitles = [], existingSchedule = {} } = {},
+) => {
+    const channelKeys = Object.keys(channels || {})
+    if (channelKeys.length === 0 || !Array.isArray(pool) || pool.length === 0) return {}
+
+    const dedupedPool = []
+    const seenKeys = new Set()
+    for (const g of pool) {
+        if (!g?.title) continue
+        const key = normalizeGameTitleKey(g.title)
+        if (!key || seenKeys.has(key)) continue
+        seenKeys.add(key)
+        dedupedPool.push(g)
+    }
+    if (dedupedPool.length === 0) return {}
+
+    const recentSet = new Set(
+        Array.isArray(recentTitles) ? recentTitles.map((t) => normalizeGameTitleKey(t)).filter(Boolean) : [],
+    )
+    const orderedPool = [
+        ...dedupedPool.filter((g) => !recentSet.has(normalizeGameTitleKey(g.title))),
+        ...dedupedPool.filter((g) => recentSet.has(normalizeGameTitleKey(g.title))),
+    ]
+
+    const usedNowKeys = new Set()
+    const schedule = {}
+
+    if (activeChannel && channelKeys.includes(activeChannel) && activeGame?.title) {
+        usedNowKeys.add(normalizeGameTitleKey(activeGame.title))
+    }
+
+    const pickDistinct = (excludeKeys) => {
+        const candidate = orderedPool.find((g) => !excludeKeys.has(normalizeGameTitleKey(g.title)))
+        return candidate || orderedPool[0]
+    }
+
+    // 1. Atribui nowGame distinto para cada canal
+    for (const chKey of channelKeys) {
+        if (chKey === activeChannel && activeGame?.title) {
+            schedule[chKey] = { nowGame: activeGame, nextGame: null }
+            continue
+        }
+
+        const prevNow = existingSchedule?.[chKey]?.nowGame
+        const prevNowKey = prevNow?.title ? normalizeGameTitleKey(prevNow.title) : ''
+        const canReusePrev =
+            prevNow &&
+            prevNowKey &&
+            seenKeys.has(prevNowKey) &&
+            !usedNowKeys.has(prevNowKey)
+
+        const chosenNow = canReusePrev ? prevNow : pickDistinct(usedNowKeys)
+        usedNowKeys.add(normalizeGameTitleKey(chosenNow.title))
+        schedule[chKey] = { nowGame: chosenNow, nextGame: null }
+    }
+
+    // 2. Atribui nextGame distinto do nowGame de cada canal
+    const usedNextKeys = new Set()
+    for (const chKey of channelKeys) {
+        const nowKey = normalizeGameTitleKey(schedule[chKey].nowGame.title)
+        const prevNext = existingSchedule?.[chKey]?.nextGame
+        const prevNextKey = prevNext?.title ? normalizeGameTitleKey(prevNext.title) : ''
+
+        if (prevNext && prevNextKey && seenKeys.has(prevNextKey) && prevNextKey !== nowKey) {
+            schedule[chKey].nextGame = prevNext
+            usedNextKeys.add(prevNextKey)
+            continue
+        }
+
+        const excludeBoth = new Set([nowKey, ...usedNextKeys])
+        let chosenNext = orderedPool.find((g) => !excludeBoth.has(normalizeGameTitleKey(g.title)))
+        if (!chosenNext) {
+            chosenNext = orderedPool.find((g) => normalizeGameTitleKey(g.title) !== nowKey) || schedule[chKey].nowGame
+        }
+        usedNextKeys.add(normalizeGameTitleKey(chosenNext.title))
+        schedule[chKey].nextGame = chosenNext
+    }
+
+    return schedule
+}

@@ -10,6 +10,8 @@ import {
     pushHistoryEntry,
     stepHistoryBack,
     stepHistoryForward,
+    buildUpNextQueue,
+    buildDiverseEPGSchedule,
 } from '../../../../js/utils/tvHelpers.js'
 import { tvState, recordHistoryEntry, goHistoryBack } from '../../../../js/modules/tv/state.js'
 
@@ -175,5 +177,53 @@ describe('tvHelpers — Rebranding Autoral & Velocidade Legível do Ticker', () 
         recordHistoryEntry({ id: 'esm-2', game: { title: 'Elden Ring' }, format: 'GAMEPLAY' })
         const prev = goHistoryBack()
         expect(prev?.id).toBe('esm-1')
+    })
+
+    test('buildUpNextQueue monta fila de 4-6 jogos distintos excluindo o jogo atual e priorizando não-recentes', () => {
+        const pool = [
+            { id: '1', title: 'Zelda', platform: 'Nintendo Switch' },
+            { id: '2', title: 'Elden Ring', platform: 'PlayStation 5' },
+            { id: '3', title: 'Hollow Knight', platform: 'PC' },
+            { id: '4', title: 'Celeste', platform: 'PC' },
+            { id: '5', title: 'Astro Bot', platform: 'PlayStation 5' },
+            { id: '6', title: 'Persona 5 Royal', platform: 'Xbox Series X/S' },
+            { id: '7', title: 'Metroid Prime 4', platform: 'Nintendo Switch 2' },
+        ]
+        const queue = buildUpNextQueue(pool, pool[0], { recentTitles: ['Elden Ring'], limit: 5 })
+        expect(queue).toHaveLength(5)
+        expect(queue.some((g) => g.title === 'Zelda')).toBe(false)
+        const uniqueTitles = new Set(queue.map((g) => g.title))
+        expect(uniqueTitles.size).toBe(5)
+        // 'Elden Ring' (recente) não deve ocupar a 1ª posição quando há 5 não-recentes
+        expect(queue[0].title).not.toBe('Elden Ring')
+
+        // Pool vazio retorna []
+        expect(buildUpNextQueue([], null)).toEqual([])
+    })
+
+    test('buildDiverseEPGSchedule distribui jogos distintos entre os 6 canais quando o pool tem variedade', () => {
+        const pool = [
+            { id: '1', title: 'Zelda' },
+            { id: '2', title: 'Elden Ring' },
+            { id: '3', title: 'Hollow Knight' },
+            { id: '4', title: 'Celeste' },
+            { id: '5', title: 'Astro Bot' },
+            { id: '6', title: 'Persona 5 Royal' },
+            { id: '7', title: 'Super Mario Odyssey' },
+        ]
+        const schedule = buildDiverseEPGSchedule(TV_CHANNELS, pool, {
+            activeChannel: 'MIX',
+            activeGame: pool[0],
+        })
+        const channelKeys = Object.keys(TV_CHANNELS)
+        expect(Object.keys(schedule)).toEqual(channelKeys)
+        expect(schedule.MIX.nowGame.title).toBe('Zelda')
+
+        const nowTitles = channelKeys.map((k) => schedule[k].nowGame.title)
+        expect(new Set(nowTitles).size).toBe(6)
+
+        for (const k of channelKeys) {
+            expect(schedule[k].nextGame.title).not.toBe(schedule[k].nowGame.title)
+        }
     })
 })

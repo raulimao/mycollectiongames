@@ -10,10 +10,10 @@ import { appStore } from '../store.js'
 import { Config } from '../../config.js'
 import { GameService, CacheService } from '../../services/api.js'
 import { postProxyJson } from '../../services/proxy.js'
-import { TV_CHANNELS } from '../../utils/tvHelpers.js'
+import { TV_CHANNELS, buildDiverseEPGSchedule } from '../../utils/tvHelpers.js'
 import { loadScriptOnce } from '../../utils/lazyLoader.js'
-import { tvState, registerTimeout } from './state.js'
-import { pickNextLofiTrack, playAmbientLofiFallbackChord } from './audio.js'
+import { tvState, MAX_RECENT_GAMES_MEMORY, registerTimeout, registerInterval, clearNamedTimer, clearAllTimers, recordHistoryEntry } from './state.js'
+import { pickNextLofiTrack, playAmbientLofiFallbackChord, playStaticNoise, playBumperChord } from './audio.js'
 
 const YT_IFRAME_API_URL = 'https://www.youtube.com/iframe_api'
 const MAX_LOFI_ERROR_RETRIES = 3
@@ -93,29 +93,14 @@ export const refreshEPGSchedule = (activeGame = null) => {
     const pool = getFilteredPool()
     if (pool.length === 0) return
 
-    const pickRandom = (excludeTitles = []) => {
-        const excludeSet = new Set(excludeTitles.filter(Boolean))
-        const candidates = pool.length > excludeSet.size ? pool.filter((g) => !excludeSet.has(g.title)) : pool
-        return candidates[Math.floor(Math.random() * candidates.length)] || pool[0]
-    }
-
-    const usedNowTitles = []
-    if (activeGame?.title) usedNowTitles.push(activeGame.title)
+    const schedule = buildDiverseEPGSchedule(TV_CHANNELS, pool, {
+        currentChannel: tvState.currentTVChannel,
+        activeGame,
+        recentTitles: tvState.recentGameTitles,
+    })
 
     Object.keys(TV_CHANNELS).forEach((chKey) => {
-        const existing = tvState.epgSchedule[chKey]
-        if (chKey === tvState.currentTVChannel && activeGame) {
-            const nextG =
-                existing && existing.nextGame && existing.nextGame.title !== activeGame.title
-                    ? existing.nextGame
-                    : pickRandom([activeGame.title, ...tvState.recentGameTitles])
-            tvState.epgSchedule[chKey] = { nowGame: activeGame, nextGame: nextG }
-        } else if (!existing || !existing.nowGame || !existing.nextGame) {
-            const nowG = pickRandom([...usedNowTitles, ...tvState.recentGameTitles.slice(-3)])
-            if (nowG?.title) usedNowTitles.push(nowG.title)
-            const nextG = pickRandom([nowG?.title, ...usedNowTitles])
-            tvState.epgSchedule[chKey] = { nowGame: nowG, nextGame: nextG }
-        }
+        tvState.epgSchedule[chKey] = schedule[chKey] || tvState.epgSchedule[chKey]
     })
 }
 
@@ -440,33 +425,29 @@ export const applyIframeFullscreenAttrs = () => {
 }
 
 export const syncMuteIcons = () => {
-    if (!tvState.tvBox || !tvState.tvBox.body) return
-    tvState.tvBox.body.querySelectorAll('#tvMuteIcon, .tv-mute-icon').forEach((icon) => {
+    const root = tvState.tvBox?.body
+    if (!root) return
+    root.querySelectorAll('#tvMuteIcon, .tv-mute-icon').forEach((icon) => {
         icon.className = tvState.isTVMuted
             ? 'fa-solid fa-volume-xmark tv-mute-icon'
             : 'fa-solid fa-volume-high tv-mute-icon'
     })
-    const muteLabel = tvState.tvBox.body.querySelector('#tvMuteLabel')
-    if (muteLabel) {
-        muteLabel.textContent = tvState.isTVMuted ? 'Mudo' : 'Som'
-    }
+    root.querySelectorAll('#tvMuteLabel, .tv-mute-label').forEach((label) => {
+        label.textContent = tvState.isTVMuted ? 'Mudo' : 'Som'
+    })
 }
 
 export const syncPlayPauseIcons = () => {
-    if (!tvState.tvBox || !tvState.tvBox.body) return
-    tvState.tvBox.body.querySelectorAll('#tvPlayPauseIcon, .tv-playpause-icon').forEach((icon) => {
+    const root = tvState.tvBox?.body
+    if (!root) return
+    root.querySelectorAll('#tvPlayPauseIcon, .tv-playpause-icon').forEach((icon) => {
         icon.className = tvState.isTVPaused
             ? 'fa-solid fa-play tv-playpause-icon'
             : 'fa-solid fa-pause tv-playpause-icon'
     })
-    const playLabel = tvState.tvBox.body.querySelector('#tvPlayPauseLabel')
-    if (playLabel) {
-        playLabel.textContent = tvState.isTVPaused ? 'Play' : 'Pausar'
-    }
-    const maxCtrlBtn = tvState.tvBox.body.querySelector('.mobile-tv-max-controls .is-primary span')
-    if (maxCtrlBtn) {
-        maxCtrlBtn.textContent = tvState.isTVPaused ? 'Play' : 'Pausar'
-    }
+    root.querySelectorAll('#tvPlayPauseLabel, .tv-playpause-label').forEach((label) => {
+        label.textContent = tvState.isTVPaused ? 'Play' : 'Pausar'
+    })
 }
 
 export const applyMuteStateToActivePlayer = () => {
@@ -654,4 +635,231 @@ export const mountNormalYouTubePlayer = (result, onEnded) => {
         }
     }
     registerTimeout(initYT, 100, 'ytInitTimeoutNormal')
+}
+
+const formatDurationClock = (seconds) => {
+    if (!seconds || Number.isNaN(seconds)) return '0:00'
+    const mins = Math.floor(seconds / 60)
+    const secs = Math.floor(seconds % 60)
+    return `${mins}:${secs < 10 ? '0' : ''}${secs}`
+}
+
+export const attachMediaRuntime = (result, onEnded) => {
+    const root = tvState.tvBox?.body
+    if (!root || !result) return
+
+    if (result.type === 'artwork') {
+        mountArtworkYouTubeAudio(pickNextLofiTrack(), onEnded)
+        let imgIdx = 0
+        registerInterval(
+            () => {
+                if (tvState.isTVPaused || !tvState.tvBox?.body) return
+                imgIdx += 1
+                if (imgIdx >= (result.urls?.length || 0)) {
+                    onEnded()
+                    return
+                }
+                const container = tvState.tvBox.body.querySelector('#tvArtworkContainer')
+                if (!container) return
+                const safeNextUrl = encodeURI(result.urls[imgIdx]).replace(/'/g, '%27')
+                const slide = document.createElement('div')
+                slide.className = 'tv-artwork-slide'
+                slide.style.backgroundImage = `url('${safeNextUrl}')`
+                slide.style.opacity = '0'
+                container.appendChild(slide)
+                window.requestAnimationFrame(() => {
+                    slide.style.opacity = '1'
+                })
+                registerTimeout(
+                    () => {
+                        if (container.children.length > 2) container.removeChild(container.children[0])
+                    },
+                    1500,
+                    'artworkCleanupTimeout',
+                )
+            },
+            7000,
+            'artworkInterval',
+        )
+    } else if (result.type === 'rawg') {
+        const videoEl = root.querySelector('#tvVideoPlayer')
+        if (videoEl) {
+            videoEl.muted = tvState.isTVMuted
+            videoEl.addEventListener('ended', () => {
+                if (tvState.tvBox) onEnded()
+            })
+            videoEl.addEventListener('error', () => {
+                if (tvState.tvBox) onEnded()
+            })
+            videoEl.addEventListener('pause', () => {
+                tvState.isTVPaused = true
+                syncPlayPauseIcons()
+            })
+            videoEl.addEventListener('play', () => {
+                tvState.isTVPaused = false
+                syncPlayPauseIcons()
+            })
+        }
+    } else if (result.type === 'youtube') {
+        mountNormalYouTubePlayer(result, onEnded)
+    }
+
+    registerInterval(
+        () => {
+            if (!tvState.tvBox?.body) return
+            const fill = tvState.tvBox.body.querySelector('#tvProgressFill')
+            const timeEl = tvState.tvBox.body.querySelector('#tvProgressTime')
+            if (!fill) return
+
+            let percentage = 0
+            let currentTime = 0
+            let durationTime = 0
+
+            if (
+                (result.type === 'youtube' || result.type === 'artwork') &&
+                window.tvPlayer &&
+                typeof window.tvPlayer.getCurrentTime === 'function' &&
+                typeof window.tvPlayer.getDuration === 'function'
+            ) {
+                try {
+                    currentTime = window.tvPlayer.getCurrentTime() || 0
+                    durationTime = window.tvPlayer.getDuration() || 0
+                    if (durationTime > 0) percentage = (currentTime / durationTime) * 100
+                } catch {
+                    // Player ainda não pronto
+                }
+            } else if (result.type === 'rawg') {
+                const videoEl = tvState.tvBox.body.querySelector('#tvVideoPlayer')
+                if (videoEl && videoEl.duration > 0) {
+                    currentTime = videoEl.currentTime
+                    durationTime = videoEl.duration
+                    percentage = (currentTime / videoEl.duration) * 100
+                }
+            }
+
+            fill.style.width = `${Math.min(100, Math.max(0, percentage))}%`
+            if (timeEl && durationTime > 0) {
+                timeEl.textContent = `${formatDurationClock(currentTime)} / ${formatDurationClock(durationTime)}`
+            }
+        },
+        500,
+        'progressInterval',
+    )
+}
+
+export const seekActivePlayer = (pct) => {
+    const clamped = Math.max(0, Math.min(1, Number(pct) || 0))
+    if (window.tvPlayer && window.tvPlayer.getDuration && window.tvPlayer.seekTo) {
+        const duration = window.tvPlayer.getDuration()
+        if (duration > 0) window.tvPlayer.seekTo(duration * clamped, true)
+    } else {
+        const videoEl = tvState.tvBox?.body?.querySelector('#tvVideoPlayer')
+        if (videoEl && videoEl.duration > 0) videoEl.currentTime = videoEl.duration * clamped
+    }
+}
+
+export const readIsCurrentlyPaused = () => {
+    let paused = tvState.isTVPaused
+    if (window.tvPlayer && typeof window.tvPlayer.getPlayerState === 'function' && window.YT?.PlayerState) {
+        try {
+            const st = window.tvPlayer.getPlayerState()
+            if (st === window.YT.PlayerState.PLAYING) paused = false
+            else if (st === window.YT.PlayerState.PAUSED) paused = true
+        } catch {
+            // Fallback para flag booleana
+        }
+    }
+    return paused
+}
+
+export const promoteGameToPlaying = async (game) => {
+    if (!game || appStore.get().isSharedMode) return false
+    await GameService.updateGame(game.id, { status: 'Jogando' })
+    game.status = 'Jogando'
+    return true
+}
+
+export const renderTVResult = (result) => {
+    const shell = tvState.tvBox
+    if (!shell) return
+    destroyYouTubePlayer()
+    clearAllTimers()
+    tvState.isTVPaused = false
+    tvState.currentActiveResult = result
+
+    if (!result) {
+        if (!Config.isProxyAvailable()) return shell.renderStaticProxyNotice()
+        shell.renderNoSignal()
+        if (getFilteredPool().length > 0) {
+            registerTimeout(() => tvState.tvBox && playNext(), 5000, 'retrySignalTimeout')
+        }
+        return
+    }
+
+    if (result.type === 'youtube' && result.id) tvState.playedMediaSignatures.add(`yt:${result.id}`)
+    else if (result.type === 'rawg' && result.url) tvState.playedMediaSignatures.add(`rawg:${result.url}`)
+    if (result.game?.title) {
+        const idx = tvState.recentGameTitles.indexOf(result.game.title)
+        if (idx !== -1) tvState.recentGameTitles.splice(idx, 1)
+        tvState.recentGameTitles.push(result.game.title)
+        if (tvState.recentGameTitles.length > MAX_RECENT_GAMES_MEMORY) tvState.recentGameTitles.shift()
+    }
+
+    refreshEPGSchedule(result.game)
+    shell.renderMediaAndContext(result)
+    attachMediaRuntime(result, () => playNext())
+    registerTimeout(() => triggerPrefetch(), 2500, 'prefetchTimeout')
+}
+
+export const playNext = async (preferredGame = null, forceBumper = false, options = {}) => {
+    const shell = tvState.tvBox
+    if (!shell) return
+    const { sameGameMode = false, forcedFormat = null } = options
+    const sessionId = ++tvState.currentZapSessionId
+
+    destroyYouTubePlayer()
+    clearAllTimers()
+    if (!Config.isProxyAvailable()) return shell.renderStaticProxyNotice()
+
+    tvState.zapCounter += 1
+    const channelMeta = TV_CHANNELS[tvState.currentTVChannel] || TV_CHANNELS.MIX
+    shell.setTitle(
+        sameGameMode && preferredGame ? `Buscando +Vídeos de ${preferredGame.title}...` : `Sintonizando ${channelMeta.num}...`,
+    )
+    shell.renderStaticCanvas()
+    playStaticNoise()
+
+    const startTime = Date.now()
+    const canUsePrefetch =
+        !preferredGame &&
+        !sameGameMode &&
+        !forcedFormat &&
+        tvState.prefetchedItem?.channel === tvState.currentTVChannel &&
+        tvState.prefetchedItem?.scope === tvState.currentTVScope &&
+        tvState.prefetchedItem?.result
+    const result = canUsePrefetch
+        ? tvState.prefetchedItem.result
+        : await pickRandomGameWithVideo(sessionId, false, preferredGame, { sameGameMode, forcedFormat })
+    tvState.prefetchedItem = null
+
+    if (sessionId !== tvState.currentZapSessionId || !tvState.tvBox) return
+    const elapsed = Date.now() - startTime
+    if (elapsed < 320) await new Promise((r) => registerTimeout(r, 320 - elapsed, 'staticMinWaitTimeout'))
+    if (sessionId !== tvState.currentZapSessionId || !tvState.tvBox) return
+    clearNamedTimer('staticInterval')
+
+    if (result && !sameGameMode && (forceBumper || tvState.zapCounter % 4 === 0)) {
+        playBumperChord()
+        const backlogCount = getFilteredPool().filter((g) => g.status === 'Backlog').length
+        const quote =
+            backlogCount > 0
+                ? `Você possui ${backlogCount} jogos no Backlog esperando por você.`
+                : 'Transmissão exclusiva do seu Cofre.'
+        shell.renderBumper(channelMeta, result.game?.title || 'sua coleção', quote)
+        await new Promise((r) => registerTimeout(r, 1200, 'bumperWaitTimeout'))
+        if (sessionId !== tvState.currentZapSessionId || !tvState.tvBox) return
+    }
+
+    if (result) recordHistoryEntry(result)
+    renderTVResult(result)
 }

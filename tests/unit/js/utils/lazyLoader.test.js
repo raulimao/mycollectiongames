@@ -15,14 +15,14 @@ describe('lazyLoader — Carregamento sob demanda de CDNs', () => {
     })
 
     test('injeta script uma única vez mesmo em chamadas concorrentes e resolve no onload', async () => {
-        const p1 = loadScriptOnce('https://cdn.example/winbox.js', () => Boolean(window.__TEST_LIB__))
-        const p2 = loadScriptOnce('https://cdn.example/winbox.js', () => Boolean(window.__TEST_LIB__))
+        const p1 = loadScriptOnce('https://cdn.example/vendor-lib.js', () => Boolean(window.__TEST_LIB__))
+        const p2 = loadScriptOnce('https://cdn.example/vendor-lib.js', () => Boolean(window.__TEST_LIB__))
 
         const scripts = document.head.querySelectorAll('script')
         expect(scripts).toHaveLength(1)
-        expect(scripts[0].src).toBe('https://cdn.example/winbox.js')
+        expect(scripts[0].src).toBe('https://cdn.example/vendor-lib.js')
 
-        window.__TEST_LIB__ = function MockWinBox() {}
+        window.__TEST_LIB__ = function MockVendorLib() {}
         scripts[0].dispatchEvent(new Event('load'))
 
         const [r1, r2] = await Promise.all([p1, p2])

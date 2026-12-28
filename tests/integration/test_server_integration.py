@@ -163,12 +163,20 @@ def test_tv_submodules_served_via_whitelist():
         "/js/modules/tv/audio.js",
         "/js/modules/tv/playerEngine.js",
         "/js/modules/tv/discovery.js",
+        "/js/modules/tv/uiShell.js",
     ):
         req = urllib.request.Request(f"http://localhost:{TEST_PORT}{path}", method="GET")
         res = urllib.request.urlopen(req, timeout=5)
         assert res.status == 200
         assert "javascript" in (res.headers.get("Content-Type") or "").lower()
         assert len(res.read()) > 50
+
+    css_req = urllib.request.Request(f"http://localhost:{TEST_PORT}/css/tv.css", method="GET")
+    css_res = urllib.request.urlopen(css_req, timeout=5)
+    assert css_res.status == 200
+    assert "text/css" in (css_res.headers.get("Content-Type") or "").lower()
+    assert "no-cache" in (css_res.headers.get("Cache-Control") or "").lower()
+    assert len(css_res.read()) > 100
 
 
 def test_static_revalidation_cache_control_etag_and_304():

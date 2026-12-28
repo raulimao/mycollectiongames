@@ -758,6 +758,10 @@ const setupGlobalEvents = () => {
                 return // INTERROMPE! Fecha apenas 1 modal por aperto de ESC
             }
 
+            if (document.getElementById('gameTVModal') && window.gameTV?.handleEscape) {
+                if (window.gameTV.handleEscape()) return
+            }
+
             // Se nenhum modal estiver aberto, tenta fechar notificações
             const { isNotificationsOpen } = appStore.get()
             if (isNotificationsOpen) {

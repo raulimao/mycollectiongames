@@ -1,10 +1,9 @@
 /**
- * Carregador sob demanda de bibliotecas externas (ex.: SheetJS e WinBox) com deduplicação.
+ * Carregador sob demanda de bibliotecas externas (ex.: SheetJS e YouTube IFrame API) com deduplicação.
  */
 
 export const PINNED_CDN_URLS = {
     SHEETJS: 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js',
-    WINBOX: 'https://unpkg.com/winbox@0.2.82/dist/winbox.bundle.min.js',
 }
 
 const inflightLoads = new Map()

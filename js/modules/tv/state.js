@@ -27,6 +27,10 @@ export const tvState = {
     isTVMuted: false,
     isTVPaused: false,
     isPlayerMaximized: false,
+    isPiPMode: false,
+    isRailCollapsed: false,
+    activeRailTab: 'channels',
+    upNextGames: [],
     enteredNativeFullscreen: false,
     wasAutoPausedByMinimize: false,
     isTickerVisible: true,
@@ -119,6 +123,10 @@ export const resetSessionOnClose = () => {
     tvState.prefetchedItem = null
     tvState.currentActiveResult = null
     tvState.isPlayerMaximized = false
+    tvState.isPiPMode = false
+    tvState.isRailCollapsed = false
+    tvState.activeRailTab = 'channels'
+    tvState.upNextGames = []
     tvState.enteredNativeFullscreen = false
     tvState.wasAutoPausedByMinimize = false
     tvState.tvBox = null

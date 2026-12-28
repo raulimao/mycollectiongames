@@ -1,0 +1,1451 @@
+/* ==========================================================================
+   GAME TV — STREAMING HUB 2026 (Desktop Theater + Mini-Player PiP + Mobile)
+   100% Design Tokens oklch(), zero WinBox, zero inline <style>, zero onclick=.
+   ========================================================================== */
+
+@layer components {
+    /* --- BACKDROP & THEATER MODAL SHELL --- */
+    .tv-hub-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 3600;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+        background: oklch(6% 0.014 265 / 0.84);
+        backdrop-filter: blur(20px);
+        -webkit-backdrop-filter: blur(20px);
+        transition: opacity 0.22s ease;
+    }
+
+    @starting-style {
+        .tv-hub-overlay {
+            opacity: 0;
+        }
+    }
+
+    .tv-hub-shell {
+        position: relative;
+        width: 100%;
+        max-width: min(1440px, 95vw);
+        height: min(88dvh, 860px);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        border-radius: var(--radius-lg);
+        background: var(--surface-1);
+        border: 1px solid var(--border-strong);
+        box-shadow: 0 32px 80px oklch(0% 0 0 / 0.78);
+        color: var(--text-primary);
+        user-select: none;
+    }
+
+    /* Ambient Glow atrás do palco 16:9 usando a capa do jogo atual */
+    .tv-ambient-glow {
+        position: absolute;
+        inset: -12% -8% auto -8%;
+        height: 62%;
+        background-size: cover;
+        background-position: center;
+        filter: blur(48px) saturate(1.35);
+        opacity: 0.28;
+        pointer-events: none;
+        z-index: 0;
+        transition: background-image 0.6s ease, opacity 0.4s ease;
+    }
+
+    /* Header compacto do Theater */
+    .tv-hub-header {
+        position: relative;
+        z-index: 4;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 10px 18px;
+        min-height: 52px;
+        background: oklch(10% 0.016 265 / 0.76);
+        border-bottom: 1px solid var(--border-subtle);
+        flex-shrink: 0;
+    }
+
+    .tv-hub-brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+        flex: 1;
+    }
+
+    .tv-hub-brand-icon {
+        width: 30px;
+        height: 30px;
+        border-radius: 9px;
+        background: oklch(64% 0.22 14 / 0.16);
+        border: 1px solid oklch(64% 0.22 14 / 0.45);
+        color: var(--accent-primary);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 0.88rem;
+        flex-shrink: 0;
+    }
+
+    .tv-hub-title {
+        font-family: var(--font-display);
+        font-size: 0.88rem;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        color: var(--text-primary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .tv-hub-header-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-shrink: 0;
+    }
+
+    .tv-icon-btn {
+        min-width: 36px;
+        height: 36px;
+        padding: 0 10px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-default);
+        background: var(--surface-2);
+        color: var(--text-secondary);
+        font-family: var(--font-ui);
+        font-size: 0.78rem;
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        cursor: pointer;
+        transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+    }
+
+    .tv-icon-btn:hover {
+        background: var(--surface-3);
+        color: var(--text-primary);
+        border-color: var(--border-strong);
+    }
+
+    .tv-icon-btn.is-active {
+        background: oklch(74% 0.15 220 / 0.16);
+        border-color: oklch(74% 0.15 220 / 0.5);
+        color: var(--accent-cyan);
+    }
+
+    .tv-close-btn {
+        width: 36px;
+        height: 36px;
+        padding: 0;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-default);
+        background: var(--surface-2);
+        color: var(--text-primary);
+        font-size: 1.05rem;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: background 0.16s ease, border-color 0.16s ease;
+    }
+
+    .tv-close-btn:hover {
+        background: oklch(64% 0.22 14 / 0.24);
+        border-color: var(--accent-primary);
+    }
+
+    /* --- LAYOUT 2 COLUNAS (PALCO + SIDE RAIL RECOLHÍVEL) --- */
+    .tv-hub-main {
+        position: relative;
+        z-index: 2;
+        flex: 1;
+        min-height: 0;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 360px;
+        overflow: hidden;
+    }
+
+    .tv-hub-overlay.is-rail-collapsed .tv-hub-main {
+        grid-template-columns: minmax(0, 1fr) 0px;
+    }
+
+    .tv-hub-overlay.is-rail-collapsed .tv-side-rail {
+        opacity: 0;
+        pointer-events: none;
+        border-left-color: transparent;
+    }
+
+    /* --- COLUNA PRINCIPAL (PALCO + TRANSPORTE + CONTEXTO) --- */
+    .tv-stage-column {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        min-height: 0;
+        overflow-y: auto;
+        background: oklch(7% 0.012 265 / 0.72);
+    }
+
+    .tv-video-stage {
+        position: relative;
+        width: 100%;
+        flex: 1 1 auto;
+        min-height: 280px;
+        background: #000;
+        overflow: hidden;
+    }
+
+    .tv-media-mount {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        z-index: 1;
+    }
+
+    .tv-media-mount iframe,
+    .tv-media-mount video,
+    .tv-media-mount #tvIframePlayer {
+        width: 100%;
+        height: 100%;
+        border: none;
+        background: #000;
+        display: block;
+    }
+
+    .tv-media-mount video {
+        object-fit: contain;
+    }
+
+    .tv-artwork-stage {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        z-index: 1;
+    }
+
+    .tv-artwork-slide {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        background-size: cover;
+        background-position: center;
+        transition: opacity 1.4s ease-in-out;
+    }
+
+    .tv-hidden-audio-host {
+        position: absolute;
+        width: 200px;
+        height: 200px;
+        top: -9999px;
+        left: -9999px;
+        opacity: 0.01;
+        pointer-events: none;
+        overflow: hidden;
+    }
+
+    .tv-click-shield {
+        position: absolute;
+        inset: 0;
+        z-index: 3;
+        cursor: pointer;
+    }
+
+    .tv-static-canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        z-index: 10;
+    }
+
+    /* HUD discreto no canto superior esquerdo (1 único pill, auto-hide) */
+    .tv-stage-hud {
+        position: absolute;
+        top: 14px;
+        left: 16px;
+        right: 16px;
+        z-index: 5;
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+        pointer-events: none;
+        transition: opacity 0.35s ease;
+    }
+
+    .tv-video-stage.is-hud-idle .tv-stage-hud,
+    .tv-video-stage.is-hud-idle .tv-stage-fs-btn {
+        opacity: 0;
+    }
+
+    .tv-channel-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 12px;
+        border-radius: var(--radius-pill);
+        background: oklch(9% 0.016 265 / 0.82);
+        backdrop-filter: blur(12px);
+        border: 1px solid oklch(100% 0 0 / 0.14);
+        font-family: var(--font-display);
+        font-size: var(--text-xs);
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        color: var(--text-primary);
+    }
+
+    .tv-live-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--accent-primary);
+        box-shadow: 0 0 8px var(--accent-primary);
+    }
+
+    .tv-stage-fs-btn {
+        position: absolute;
+        right: 14px;
+        bottom: 14px;
+        z-index: 6;
+        width: 44px;
+        height: 44px;
+        border-radius: 12px;
+        border: 1px solid oklch(100% 0 0 / 0.18);
+        background: oklch(9% 0.016 265 / 0.78);
+        backdrop-filter: blur(10px);
+        color: #fff;
+        font-size: 1rem;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: opacity 0.25s ease, background 0.16s ease;
+    }
+
+    .tv-stage-fs-btn:hover {
+        background: oklch(64% 0.22 14 / 0.85);
+    }
+
+    /* Feedback central Play/Pause/Mute */
+    .tv-action-feedback {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%) scale(0.85);
+        width: 64px;
+        height: 64px;
+        border-radius: 50%;
+        background: oklch(10% 0.016 265 / 0.82);
+        backdrop-filter: blur(10px);
+        border: 1px solid var(--border-strong);
+        color: #fff;
+        font-size: 1.45rem;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 7;
+        pointer-events: none;
+        opacity: 0;
+        transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+
+    .tv-action-feedback.is-visible {
+        opacity: 1;
+        transform: translate(-50%, -50%) scale(1.06);
+    }
+
+    /* Tarja OST Lower Third */
+    .tv-ost-lower-third {
+        position: absolute;
+        left: 16px;
+        bottom: 16px;
+        z-index: 6;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        max-width: min(360px, 82%);
+        padding: 9px 14px 9px 10px;
+        border-radius: var(--radius-md);
+        border-left: 3px solid var(--accent-violet);
+        background: oklch(10% 0.018 265 / 0.88);
+        backdrop-filter: blur(12px);
+        pointer-events: none;
+        opacity: 0;
+        transform: translateX(-24px);
+        transition: opacity 0.45s ease, transform 0.45s ease;
+    }
+
+    .tv-ost-lower-third.is-visible {
+        opacity: 1;
+        transform: translateX(0);
+    }
+
+    .tv-ost-cover {
+        width: 38px;
+        height: 38px;
+        border-radius: 6px;
+        background-size: cover;
+        background-position: center;
+        background-color: var(--surface-2);
+        flex-shrink: 0;
+    }
+
+    .tv-ost-meta {
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+    }
+
+    .tv-ost-kicker {
+        font-family: var(--font-display);
+        font-size: var(--text-xs);
+        font-weight: 700;
+        color: var(--accent-violet);
+        letter-spacing: 0.06em;
+    }
+
+    .tv-ost-title {
+        font-size: 0.84rem;
+        font-weight: 700;
+        color: var(--text-primary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    /* Bumper / Sinal Perdido / Modo Estático */
+    .tv-state-screen {
+        position: absolute;
+        inset: 0;
+        z-index: 9;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        padding: 28px;
+        text-align: center;
+        background: oklch(7% 0.012 265);
+        color: var(--text-primary);
+    }
+
+    .tv-bumper-logo {
+        font-family: var(--font-display);
+        font-size: 1.2rem;
+        font-weight: 800;
+        letter-spacing: 0.22em;
+        padding: 6px 16px;
+        border: 2px solid var(--text-primary);
+        border-radius: 6px;
+    }
+
+    .tv-bumper-quote {
+        font-size: 0.86rem;
+        color: var(--text-secondary);
+        max-width: 440px;
+        line-height: 1.5;
+    }
+
+    .tv-bumper-next {
+        font-family: var(--font-display);
+        font-size: var(--text-xs);
+        letter-spacing: 0.1em;
+        color: var(--accent-emerald);
+        text-transform: uppercase;
+    }
+
+    /* Barra de Progresso Clicável */
+    .tv-progress-bar {
+        position: relative;
+        width: 100%;
+        height: 6px;
+        background: oklch(100% 0 0 / 0.12);
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: height 0.15s ease;
+    }
+
+    .tv-progress-bar:hover {
+        height: 9px;
+    }
+
+    .tv-progress-fill {
+        height: 100%;
+        width: 0%;
+        background: var(--accent-primary);
+        transition: width 0.3s linear;
+    }
+
+    .tv-progress-time {
+        position: absolute;
+        right: 12px;
+        top: -24px;
+        font-family: var(--font-display);
+        font-size: var(--text-xs);
+        color: var(--text-primary);
+        background: oklch(8% 0.014 265 / 0.85);
+        padding: 2px 7px;
+        border-radius: 4px;
+        pointer-events: none;
+    }
+
+    /* Barra de Transporte Limpa (Flex — ZERO colisão!) */
+    .tv-transport-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 10px 18px;
+        background: var(--surface-1);
+        border-top: 1px solid var(--border-subtle);
+        border-bottom: 1px solid var(--border-subtle);
+        flex-shrink: 0;
+    }
+
+    .tv-transport-group {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .tv-ctrl-btn {
+        min-width: 38px;
+        height: 38px;
+        padding: 0 10px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-default);
+        background: var(--surface-2);
+        color: var(--text-primary);
+        font-family: var(--font-ui);
+        font-size: 0.82rem;
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        cursor: pointer;
+        transition: background 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+    }
+
+    .tv-ctrl-btn:hover {
+        background: var(--surface-3);
+        border-color: var(--border-strong);
+    }
+
+    .tv-ctrl-btn.is-primary {
+        background: var(--accent-primary);
+        border-color: var(--accent-primary);
+        color: #fff;
+        padding: 0 14px;
+    }
+
+    .tv-ctrl-btn.is-primary:hover {
+        filter: brightness(1.08);
+    }
+
+    .tv-ctrl-btn.is-active {
+        background: oklch(74% 0.15 220 / 0.16);
+        border-color: oklch(74% 0.15 220 / 0.5);
+        color: var(--accent-cyan);
+    }
+
+    /* Faixa de Contexto do Jogo Atual (abaixo do transporte) */
+    .tv-context-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        padding: 12px 18px;
+        background: var(--surface-0);
+        flex-shrink: 0;
+    }
+
+    .tv-context-info {
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+    }
+
+    .tv-context-title {
+        margin: 0;
+        font-size: 1rem;
+        font-weight: 800;
+        color: var(--text-primary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .tv-context-meta {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        font-size: 0.78rem;
+        color: var(--text-secondary);
+    }
+
+    .tv-meta-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 3px 8px;
+        border-radius: var(--radius-pill);
+        background: var(--surface-2);
+        border: 1px solid var(--border-subtle);
+        font-size: var(--text-xs);
+        font-weight: 600;
+        color: var(--text-secondary);
+        white-space: nowrap;
+    }
+
+    .tv-meta-chip.is-meta {
+        color: var(--accent-emerald);
+        border-color: oklch(76% 0.17 160 / 0.35);
+        background: oklch(76% 0.17 160 / 0.12);
+    }
+
+    .tv-meta-chip.is-format {
+        color: var(--accent-cyan);
+        border-color: oklch(74% 0.15 220 / 0.35);
+        background: oklch(74% 0.15 220 / 0.12);
+    }
+
+    .tv-context-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-shrink: 0;
+    }
+
+    .tv-action-btn {
+        min-height: 36px;
+        padding: 6px 12px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-default);
+        background: var(--surface-2);
+        color: var(--text-primary);
+        font-family: var(--font-ui);
+        font-size: 0.78rem;
+        font-weight: 700;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background 0.16s ease, border-color 0.16s ease;
+    }
+
+    .tv-action-btn:hover {
+        background: var(--surface-3);
+        border-color: var(--border-strong);
+    }
+
+    .tv-action-btn.is-primary {
+        background: var(--accent-primary);
+        border-color: var(--accent-primary);
+        color: #fff;
+    }
+
+    .tv-action-btn.is-success {
+        background: oklch(76% 0.17 160 / 0.16);
+        border-color: oklch(76% 0.17 160 / 0.45);
+        color: var(--accent-emerald);
+    }
+
+    /* Slot pronto para Fase 12.3 (+ Desejados / Não Tenho Interesse) */
+    .tv-discovery-slot:empty {
+        display: none;
+    }
+
+    /* Ticker VAULT NEWS opcional na base */
+    @keyframes tvHubTickerScroll {
+        0% { transform: translateX(0); }
+        100% { transform: translateX(-50%); }
+    }
+
+    .tv-ticker-bar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 6px 14px;
+        background: oklch(7% 0.012 265);
+        border-top: 1px solid var(--border-subtle);
+        flex-shrink: 0;
+        overflow: hidden;
+    }
+
+    .tv-ticker-bar.is-hidden {
+        display: none;
+    }
+
+    .tv-ticker-badge {
+        background: var(--accent-primary);
+        color: #fff;
+        font-family: var(--font-display);
+        font-size: var(--text-xs);
+        font-weight: 800;
+        letter-spacing: 0.06em;
+        padding: 2px 7px;
+        border-radius: 4px;
+        flex-shrink: 0;
+    }
+
+    .tv-ticker-viewport {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+    }
+
+    .tv-ticker-track {
+        display: inline-block;
+        font-family: var(--font-display);
+        font-size: var(--text-xs);
+        color: var(--text-secondary);
+        letter-spacing: 0.04em;
+        animation: tvHubTickerScroll 45s linear infinite;
+    }
+
+    .tv-ticker-item {
+        margin-right: 55px;
+    }
+
+    .tv-ticker-bar:hover .tv-ticker-track,
+    .tv-ticker-bar:active .tv-ticker-track {
+        animation-play-state: paused;
+    }
+
+    .tv-ticker-close {
+        width: 28px;
+        height: 28px;
+        border: none;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--text-muted);
+        cursor: pointer;
+        flex-shrink: 0;
+    }
+
+    .tv-ticker-close:hover {
+        color: var(--text-primary);
+        background: var(--surface-2);
+    }
+
+    /* --- COLUNA LATERAL RECOLHÍVEL (4 ABAS ÚNICAS — ZERO DUPLICAÇÃO) --- */
+    .tv-side-rail {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        background: var(--surface-1);
+        border-left: 1px solid var(--border-subtle);
+        overflow: hidden;
+        transition: opacity 0.2s ease;
+    }
+
+    .tv-rail-tabs {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 4px;
+        padding: 8px;
+        background: var(--surface-0);
+        border-bottom: 1px solid var(--border-subtle);
+        flex-shrink: 0;
+    }
+
+    .tv-rail-tab {
+        min-height: 36px;
+        padding: 6px 4px;
+        border-radius: var(--radius-sm);
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--text-muted);
+        font-family: var(--font-ui);
+        font-size: var(--text-xs);
+        font-weight: 700;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .tv-rail-tab:hover {
+        color: var(--text-primary);
+        background: var(--surface-2);
+    }
+
+    .tv-rail-tab.is-active {
+        color: var(--text-primary);
+        background: oklch(74% 0.15 220 / 0.14);
+        border-color: oklch(74% 0.15 220 / 0.42);
+    }
+
+    .tv-rail-body {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+    }
+
+    .tv-scope-row {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 6px;
+    }
+
+    .tv-scope-chip {
+        min-height: 32px;
+        padding: 5px 6px;
+        border-radius: 8px;
+        border: 1px solid var(--border-default);
+        background: var(--surface-2);
+        color: var(--text-secondary);
+        font-family: var(--font-ui);
+        font-size: var(--text-xs);
+        font-weight: 700;
+        cursor: pointer;
+        text-align: center;
+        transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .tv-scope-chip:hover {
+        background: var(--surface-3);
+        color: var(--text-primary);
+    }
+
+    .tv-scope-chip.active {
+        background: oklch(74% 0.15 220 / 0.18);
+        border-color: var(--accent-cyan);
+        color: var(--accent-cyan);
+    }
+
+    .tv-section-label {
+        font-family: var(--font-display);
+        font-size: var(--text-xs);
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--text-muted);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+    }
+
+    .tv-epg-list,
+    .tv-upnext-list,
+    .tv-videos-list,
+    .tv-history-list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+    }
+
+    .epg-channel-row {
+        width: 100%;
+        text-align: left;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 9px 11px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-subtle);
+        background: var(--surface-2);
+        color: var(--text-primary);
+        cursor: pointer;
+        font-family: var(--font-ui);
+        transition: background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .epg-channel-row:hover {
+        background: var(--surface-3);
+        border-color: oklch(64% 0.22 14 / 0.5);
+    }
+
+    .epg-channel-row.active {
+        background: oklch(64% 0.22 14 / 0.18);
+        border-color: var(--accent-primary);
+        box-shadow: inset 3px 0 0 var(--accent-primary);
+    }
+
+    .epg-row-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+    }
+
+    .epg-ch-num {
+        font-family: var(--font-display);
+        font-size: var(--text-xs);
+        font-weight: 800;
+        color: var(--accent-emerald);
+        letter-spacing: 0.05em;
+    }
+
+    .epg-ch-name {
+        font-size: 0.8rem;
+        font-weight: 700;
+        color: var(--text-primary);
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .epg-tag-live {
+        font-family: var(--font-display);
+        font-size: var(--text-xs);
+        font-weight: 800;
+        padding: 1px 6px;
+        border-radius: 4px;
+        background: oklch(64% 0.22 14 / 0.25);
+        color: #fda4af;
+    }
+
+    .epg-now {
+        font-size: 0.78rem;
+        font-weight: 600;
+        color: var(--text-primary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .epg-next {
+        font-size: var(--text-xs);
+        color: var(--text-muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    /* Itens "A Seguir", "+Vídeos" e "Histórico" */
+    .tv-queue-item {
+        width: 100%;
+        text-align: left;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 7px 9px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-subtle);
+        background: var(--surface-2);
+        color: var(--text-primary);
+        cursor: pointer;
+        font-family: var(--font-ui);
+        transition: background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .tv-queue-item:hover {
+        background: var(--surface-3);
+        border-color: var(--border-strong);
+    }
+
+    .tv-queue-item.is-active {
+        border-color: var(--accent-primary);
+        background: oklch(64% 0.22 14 / 0.15);
+    }
+
+    .tv-queue-thumb {
+        width: 58px;
+        height: 36px;
+        border-radius: 6px;
+        background-size: cover;
+        background-position: center;
+        background-color: var(--surface-0);
+        border: 1px solid var(--border-subtle);
+        flex-shrink: 0;
+    }
+
+    .tv-queue-body {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+    }
+
+    .tv-queue-title {
+        font-size: 0.8rem;
+        font-weight: 700;
+        color: var(--text-primary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .tv-queue-sub {
+        font-size: var(--text-xs);
+        color: var(--text-muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .tv-format-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+    }
+
+    .tv-rail-empty {
+        padding: 20px 12px;
+        text-align: center;
+        font-size: 0.8rem;
+        color: var(--text-muted);
+        border: 1px dashed var(--border-subtle);
+        border-radius: var(--radius-sm);
+    }
+
+    /* --- MINI-PLAYER PiP (Canto Inferior Direito — Coleção Navegável!) --- */
+    .tv-hub-overlay.is-pip-mode {
+        inset: auto 20px 20px auto;
+        width: 380px;
+        height: auto;
+        padding: 0;
+        background: transparent;
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+        pointer-events: none;
+        z-index: 1200;
+    }
+
+    .tv-hub-overlay.is-pip-mode .tv-hub-shell {
+        width: 380px;
+        max-width: 380px;
+        height: auto;
+        pointer-events: auto;
+        border-radius: var(--radius-md);
+        border: 1px solid var(--border-strong);
+        box-shadow: 0 20px 56px oklch(0% 0 0 / 0.78);
+    }
+
+    .tv-hub-overlay.is-pip-mode .tv-hub-header,
+    .tv-hub-overlay.is-pip-mode .tv-side-rail,
+    .tv-hub-overlay.is-pip-mode .tv-context-bar,
+    .tv-hub-overlay.is-pip-mode .tv-ticker-bar,
+    .tv-hub-overlay.is-pip-mode .tv-transport-bar,
+    .tv-hub-overlay.is-pip-mode .tv-ambient-glow,
+    .tv-hub-overlay.is-pip-mode .tv-stage-hud,
+    .tv-hub-overlay.is-pip-mode .tv-ost-lower-third {
+        display: none;
+    }
+
+    .tv-hub-overlay.is-pip-mode .tv-hub-main {
+        display: block;
+    }
+
+    .tv-hub-overlay.is-pip-mode .tv-video-stage {
+        width: 380px;
+        height: 214px;
+        min-height: 214px;
+    }
+
+    .tv-pip-bar {
+        display: none;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        height: 44px;
+        padding: 0 10px;
+        background: var(--surface-1);
+        border-top: 1px solid var(--border-subtle);
+    }
+
+    .tv-hub-overlay.is-pip-mode .tv-pip-bar {
+        display: flex;
+    }
+
+    .tv-pip-title {
+        flex: 1;
+        min-width: 0;
+        font-size: 0.78rem;
+        font-weight: 700;
+        color: var(--text-primary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .tv-pip-controls {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        flex-shrink: 0;
+    }
+
+    .tv-pip-btn {
+        width: 32px;
+        height: 32px;
+        border-radius: 8px;
+        border: 1px solid var(--border-subtle);
+        background: var(--surface-2);
+        color: var(--text-primary);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+    }
+
+    .tv-pip-btn:hover {
+        background: var(--surface-3);
+    }
+
+    .tv-pip-btn.is-primary {
+        background: var(--accent-primary);
+        border-color: var(--accent-primary);
+        color: #fff;
+    }
+
+    /* --- MODO TELA CHEIA UNIVERSAL (.is-player-maximized — Desktop & Mobile) --- */
+    .tv-max-topbar,
+    .tv-max-controls {
+        display: none;
+    }
+
+    .tv-hub-overlay.is-player-maximized {
+        padding: 0;
+        z-index: 4500;
+        background: #000;
+    }
+
+    .tv-hub-overlay.is-player-maximized .tv-hub-shell {
+        max-width: 100vw;
+        width: 100vw;
+        height: 100dvh;
+        border-radius: 0;
+        border: none;
+        background: #000;
+    }
+
+    .tv-hub-overlay.is-player-maximized .tv-hub-header,
+    .tv-hub-overlay.is-player-maximized .tv-side-rail,
+    .tv-hub-overlay.is-player-maximized .tv-context-bar,
+    .tv-hub-overlay.is-player-maximized .tv-ticker-bar,
+    .tv-hub-overlay.is-player-maximized .tv-transport-bar,
+    .tv-hub-overlay.is-player-maximized .tv-stage-fs-btn,
+    .tv-hub-overlay.is-player-maximized .tv-pip-bar,
+    .tv-hub-overlay.is-player-maximized .tv-mobile-bottom-bar {
+        display: none;
+    }
+
+    .tv-hub-overlay.is-player-maximized .tv-hub-main {
+        display: flex;
+        flex-direction: column;
+        flex: 1;
+        min-height: 0;
+    }
+
+    .tv-hub-overlay.is-player-maximized .tv-stage-column {
+        flex: 1;
+        min-height: 0;
+        overflow: hidden;
+        background: #000;
+    }
+
+    .tv-hub-overlay.is-player-maximized .tv-max-topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: max(8px, env(safe-area-inset-top, 8px)) 14px 8px;
+        background: oklch(6% 0.012 265 / 0.9);
+        border-bottom: 1px solid oklch(100% 0 0 / 0.1);
+        flex-shrink: 0;
+    }
+
+    .tv-max-title {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        flex: 1;
+    }
+
+    .tv-max-game {
+        font-size: 0.85rem;
+        font-weight: 700;
+        color: #fff;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .tv-max-exit-btn {
+        min-width: 44px;
+        min-height: 44px;
+        padding: 0 14px;
+        border-radius: 10px;
+        border: 1px solid oklch(64% 0.22 14 / 0.6);
+        background: oklch(64% 0.22 14 / 0.25);
+        color: #fff;
+        font-family: var(--font-ui);
+        font-size: 0.8rem;
+        font-weight: 700;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        cursor: pointer;
+        flex-shrink: 0;
+    }
+
+    .tv-hub-overlay.is-player-maximized .tv-video-stage {
+        flex: 1;
+        min-height: 0;
+        aspect-ratio: auto;
+    }
+
+    .tv-hub-overlay.is-player-maximized .tv-max-controls {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 6px;
+        padding: 8px max(10px, env(safe-area-inset-right, 10px)) max(10px, env(safe-area-inset-bottom, 10px)) max(10px, env(safe-area-inset-left, 10px));
+        background: oklch(6% 0.012 265 / 0.94);
+        border-top: 1px solid oklch(100% 0 0 / 0.1);
+        flex-shrink: 0;
+    }
+
+    .tv-max-ctrl-btn {
+        min-height: 44px;
+        min-width: 44px;
+        padding: 6px 4px;
+        border-radius: 10px;
+        border: 1px solid oklch(100% 0 0 / 0.14);
+        background: oklch(100% 0 0 / 0.08);
+        color: var(--text-primary);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 3px;
+        font-size: var(--text-xs);
+        font-weight: 600;
+        font-family: var(--font-ui);
+        cursor: pointer;
+    }
+
+    .tv-max-ctrl-btn.is-primary {
+        background: var(--accent-primary);
+        border-color: var(--accent-primary);
+        color: #fff;
+    }
+
+    /* Barra inferior mobile oculta no Desktop */
+    .tv-mobile-bottom-bar {
+        display: none;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .tv-ambient-glow {
+            display: none;
+        }
+        .tv-ticker-track {
+            animation: none;
+        }
+    }
+}
+
+/* ==========================================================================
+   MOBILE APP-LIKE UNIFIED GAME TV (<= 767px)
+   ========================================================================== */
+@layer mobile {
+    @media (max-width: 767px) {
+        .tv-hub-overlay {
+            padding: 0;
+            z-index: 2000;
+            background: var(--surface-0);
+            backdrop-filter: none;
+            -webkit-backdrop-filter: none;
+        }
+
+        .tv-hub-shell {
+            max-width: 100vw;
+            width: 100vw;
+            height: 100dvh;
+            border-radius: 0;
+            border: none;
+            box-shadow: none;
+        }
+
+        .tv-hub-header {
+            min-height: 52px;
+            padding: max(6px, env(safe-area-inset-top, 6px)) 10px 6px;
+        }
+
+        .tv-desktop-only-btn {
+            display: none;
+        }
+
+        .tv-close-btn {
+            width: 44px;
+            height: 44px;
+            min-width: 44px;
+            min-height: 44px;
+        }
+
+        .tv-hub-main {
+            display: flex;
+            flex-direction: column;
+            flex: 1;
+            min-height: 0;
+            overflow-y: auto;
+            overflow-x: hidden;
+        }
+
+        .tv-stage-column {
+            flex: 0 0 auto;
+            overflow: visible;
+        }
+
+        .tv-video-stage {
+            flex: none;
+            min-height: 0;
+            aspect-ratio: 16 / 9;
+            width: 100%;
+        }
+
+        .tv-stage-fs-btn {
+            display: inline-flex;
+        }
+
+        /* Transporte desktop substituído pela barra inferior fixa mobile */
+        .tv-transport-bar {
+            display: none;
+        }
+
+        .tv-context-bar {
+            flex-direction: column;
+            align-items: stretch;
+            gap: 8px;
+            padding: 10px 12px;
+        }
+
+        .tv-context-title {
+            font-size: 0.94rem;
+            white-space: normal;
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+        }
+
+        .tv-context-actions {
+            flex-wrap: wrap;
+        }
+
+        .tv-action-btn {
+            min-height: 40px;
+            padding: 6px 11px;
+        }
+
+        .tv-side-rail {
+            flex: 1 0 auto;
+            border-left: none;
+            border-top: 1px solid var(--border-subtle);
+            overflow: visible;
+        }
+
+        .tv-rail-body {
+            overflow: visible;
+            padding: 10px 12px 16px;
+        }
+
+        .tv-rail-tab {
+            min-height: 40px;
+        }
+
+        .tv-scope-row {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+
+        .tv-scope-chip {
+            min-height: 38px;
+        }
+
+        .tv-mobile-bottom-bar {
+            display: grid;
+            grid-template-columns: repeat(5, minmax(0, 1fr));
+            gap: 4px;
+            padding: 6px 8px max(8px, env(safe-area-inset-bottom, 8px));
+            background: oklch(9% 0.015 265 / 0.96);
+            border-top: 1px solid var(--border-default);
+            flex-shrink: 0;
+            z-index: 6;
+        }
+
+        .tv-mobile-ctrl-btn {
+            min-height: 46px;
+            min-width: 44px;
+            padding: 5px 2px;
+            border-radius: 10px;
+            border: 1px solid transparent;
+            background: var(--surface-2);
+            color: var(--text-primary);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 3px;
+            font-family: var(--font-ui);
+            font-size: var(--text-xs);
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .tv-mobile-ctrl-btn.is-primary {
+            background: var(--accent-primary);
+            color: #fff;
+        }
+
+        .tv-mobile-ctrl-btn.is-active {
+            border-color: var(--accent-cyan);
+            color: var(--accent-cyan);
+            background: oklch(74% 0.15 220 / 0.15);
+        }
+
+        /* Garante prioridade de .is-player-maximized sobre as regras mobile normais */
+        .tv-hub-overlay.is-player-maximized {
+            background: #000;
+            z-index: 4500;
+        }
+
+        .tv-hub-overlay.is-player-maximized .tv-hub-main {
+            overflow: hidden;
+        }
+
+        .tv-hub-overlay.is-player-maximized .tv-stage-column {
+            flex: 1 1 auto;
+            min-height: 0;
+            overflow: hidden;
+            background: #000;
+        }
+
+        .tv-hub-overlay.is-player-maximized .tv-video-stage {
+            flex: 1 1 auto;
+            min-height: 0;
+            aspect-ratio: auto;
+        }
+
+        .tv-hub-overlay.is-player-maximized .tv-stage-fs-btn,
+        .tv-hub-overlay.is-player-maximized .tv-mobile-bottom-bar {
+            display: none;
+        }
+    }
+}
