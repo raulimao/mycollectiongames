@@ -965,6 +965,14 @@ def _sanitize_discover_params(raw_params: dict[str, Any]) -> dict[str, str]:
             if tokens:
                 clean["tags"] = ",".join(dict.fromkeys(tokens[:8]))
 
+    raw_exclude_additions = raw_params.get("exclude_additions")
+    if isinstance(raw_exclude_additions, bool):
+        clean["exclude_additions"] = "true" if raw_exclude_additions else "false"
+    elif isinstance(raw_exclude_additions, str):
+        norm_bool = raw_exclude_additions.strip().lower()
+        if norm_bool in ("true", "false"):
+            clean["exclude_additions"] = norm_bool
+
     raw_page = raw_params.get("page")
     if raw_page is not None:
         try:

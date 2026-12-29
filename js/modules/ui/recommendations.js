@@ -7,6 +7,7 @@ import {
     formatPlatformBadge,
     clearRecommendationCache,
     getRecommendations,
+    getRecommendationTrack,
     loadMoreTrack,
     ignoreGame,
     resolveTargetPlatformForRec,
@@ -14,7 +15,17 @@ import {
 } from '../recommender.js'
 import { modalFocusManager, showToast } from './modals.js'
 
-export const renderRecommendations = async (allGames) => {
+let lastRecLibrarySignature = null
+const loadedLazyTracks = new Set()
+
+const buildLibraryRecSignature = (allGames = []) => {
+    const list = Array.isArray(allGames) ? allGames : []
+    return list
+        .map((g) => `${g?.id ?? g?.title ?? ''}:${g?.status ?? ''}:${g?.platform ?? ''}:${(g?.tags || []).length}`)
+        .join('|')
+}
+
+export const renderRecommendations = async (allGames, forceReload = false) => {
     let recSection = document.getElementById('recommendationsSection')
 
     if (!recSection) {
@@ -32,6 +43,14 @@ export const renderRecommendations = async (allGames) => {
     }
 
     recSection.style.display = 'block'
+
+    const currentSig = buildLibraryRecSignature(allGames)
+    const hasRenderedContent = Boolean(recSection.querySelector('#recsContent .recs-carousel-container'))
+    if (!forceReload && currentSig === lastRecLibrarySignature && hasRenderedContent) {
+        return
+    }
+    lastRecLibrarySignature = currentSig
+    loadedLazyTracks.clear()
     const isRecCollapsed = recSection.classList.contains('is-collapsed')
     recSection.innerHTML = `
         <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom: ${isRecCollapsed ? '0' : '15px'};">
@@ -73,14 +92,54 @@ export const renderRecommendations = async (allGames) => {
 
     document.getElementById('btnRefreshRecs').onclick = async () => {
         clearRecommendationCache()
-        await renderRecommendations(allGames)
+        lastRecLibrarySignature = null
+        await renderRecommendations(allGames, true)
     }
 
+    const TRACK_META = {
+        top: { title: 'Top Match', icon: 'fa-fire' },
+        discovery: { title: 'Novos Horizontes', icon: 'fa-compass' },
+        essentials: { title: 'Clássicos Essenciais', icon: 'fa-crown' },
+    }
+
+    let buildCarouselRef = null
+    let observeTrackLoaderRef = null
+
     document.querySelectorAll('.recs-filters .rec-pill').forEach((pill) => {
-        pill.onclick = (e) => {
+        pill.onclick = async (e) => {
+            const targetPill = e.target.closest('.rec-pill')
+            if (!targetPill) return
             document.querySelectorAll('.recs-filters .rec-pill').forEach((p) => p.classList.remove('active'))
-            e.target.classList.add('active')
-            const filter = e.target.dataset.filter
+            targetPill.classList.add('active')
+            const filter = targetPill.dataset.filter
+
+            const content = document.getElementById('recsContent')
+            if (content && !loadedLazyTracks.has(filter) && buildCarouselRef) {
+                loadedLazyTracks.add(filter)
+                let trackContainer = content.querySelector(`.recs-carousel-container[data-track="${filter}"]`)
+                if (!trackContainer) {
+                    trackContainer = document.createElement('div')
+                    trackContainer.className = 'recs-carousel-container'
+                    trackContainer.dataset.track = filter
+                    trackContainer.innerHTML =
+                        '<div style="text-align:center; padding: 20px; color: var(--text-muted);"><i class="fa-solid fa-spinner fa-spin"></i> Carregando trilha...</div>'
+                    content.appendChild(trackContainer)
+                }
+                document.querySelectorAll('.recs-carousel-container').forEach((c) => {
+                    c.style.display = c.dataset.track === filter ? 'block' : 'none'
+                })
+
+                const items = await getRecommendationTrack(filter, allGames, { count: 10 })
+                const meta = TRACK_META[filter] || TRACK_META.top
+                if (items && items.length > 0) {
+                    trackContainer.outerHTML = buildCarouselRef(meta.title, meta.icon, items, filter)
+                    const mounted = content.querySelector(`.recs-carousel-container[data-track="${filter}"]`)
+                    if (mounted && observeTrackLoaderRef) observeTrackLoaderRef(mounted)
+                } else {
+                    trackContainer.innerHTML =
+                        '<div style="text-align:center; padding: 20px; color: var(--text-muted);">Nenhuma recomendação inédita disponível nesta trilha no momento.</div>'
+                }
+            }
 
             document.querySelectorAll('.recs-carousel-container').forEach((c) => {
                 c.style.display = c.dataset.track === filter ? 'block' : 'none'
@@ -104,29 +163,21 @@ export const renderRecommendations = async (allGames) => {
                 return
             }
 
-            let activeSet = false
-            let firstActiveFilter = ''
+            const firstActiveFilter = recommendations.topMatch?.length
+                ? 'top'
+                : recommendations.discovery?.length
+                  ? 'discovery'
+                  : 'essentials'
+
+            if (recommendations.topMatch?.length) loadedLazyTracks.add('top')
+            if (recommendations.discovery?.length) loadedLazyTracks.add('discovery')
+            if (recommendations.essentials?.length) loadedLazyTracks.add('essentials')
+
             ;['top', 'discovery', 'essentials'].forEach((track) => {
                 const pill = document.querySelector(`.rec-pill[data-filter="${track}"]`)
-                const hasData =
-                    track === 'top'
-                        ? recommendations.topMatch?.length
-                        : track === 'discovery'
-                          ? recommendations.discovery?.length
-                          : recommendations.essentials?.length
-                if (!hasData) {
-                    if (pill) pill.style.display = 'none'
-                } else if (!activeSet) {
-                    if (pill) {
-                        pill.classList.add('active')
-                        pill.style.display = ''
-                    }
-                    firstActiveFilter = track
-                    activeSet = true
-                } else if (pill) {
-                    pill.classList.remove('active')
-                    pill.style.display = ''
-                }
+                if (!pill) return
+                pill.style.display = ''
+                pill.classList.toggle('active', track === firstActiveFilter)
             })
 
             window.currentRecommendations = {}
@@ -220,6 +271,8 @@ export const renderRecommendations = async (allGames) => {
                 `
             }
 
+            buildCarouselRef = buildCarousel
+
             content.innerHTML =
                 buildCarousel('Top Match', 'fa-fire', recommendations.topMatch, 'top') +
                 buildCarousel('Novos Horizontes', 'fa-compass', recommendations.discovery, 'discovery') +
@@ -231,29 +284,35 @@ export const renderRecommendations = async (allGames) => {
                 }
             })
 
-            document.querySelectorAll('.recs-carousel-wrapper').forEach((wrapper) => {
-                const track = wrapper.querySelector('.recs-carousel')
-                if (!track) return
+            const attachCarouselBehaviors = (scopeEl) => {
+                scopeEl.querySelectorAll('.recs-carousel-wrapper').forEach((wrapper) => {
+                    const track = wrapper.querySelector('.recs-carousel')
+                    if (!track) return
 
-                let scrollInterval
-                const startScroll = () => {
-                    scrollInterval = setInterval(() => {
-                        if (!track.isConnected) {
-                            clearInterval(scrollInterval)
-                            return
-                        }
-                        if (document.hidden) return
-                        track.scrollBy({ left: 1, behavior: 'auto' })
-                    }, 30)
+                    let scrollInterval
+                    const startScroll = () => {
+                        scrollInterval = setInterval(() => {
+                            if (!track.isConnected) {
+                                clearInterval(scrollInterval)
+                                return
+                            }
+                            if (document.hidden) return
+                            track.scrollBy({ left: 1, behavior: 'auto' })
+                        }, 30)
+                    }
+                    const stopScroll = () => clearInterval(scrollInterval)
+
+                    startScroll()
+                    wrapper.addEventListener('mouseenter', stopScroll)
+                    wrapper.addEventListener('mouseleave', startScroll)
+                    wrapper.addEventListener('touchstart', stopScroll, { passive: true })
+                    wrapper.addEventListener('wheel', stopScroll, { passive: true })
+                })
+
+                if (window.IntersectionObserver && window._recsLoadMoreObserver) {
+                    scopeEl.querySelectorAll('.rec-load-more').forEach((el) => window._recsLoadMoreObserver.observe(el))
                 }
-                const stopScroll = () => clearInterval(scrollInterval)
-
-                startScroll()
-                wrapper.addEventListener('mouseenter', stopScroll)
-                wrapper.addEventListener('mouseleave', startScroll)
-                wrapper.addEventListener('touchstart', stopScroll, { passive: true })
-                wrapper.addEventListener('wheel', stopScroll, { passive: true })
-            })
+            }
 
             if (window.IntersectionObserver) {
                 if (window._recsLoadMoreObserver) {
@@ -281,9 +340,10 @@ export const renderRecommendations = async (allGames) => {
                     },
                     { root: null, rootMargin: '300px', threshold: 0.1 }
                 )
-
-                document.querySelectorAll('.rec-load-more').forEach((el) => window._recsLoadMoreObserver.observe(el))
             }
+
+            observeTrackLoaderRef = attachCarouselBehaviors
+            attachCarouselBehaviors(content)
         }
     } catch (e) {
         console.error('Error rendering recommendations:', e)
@@ -316,7 +376,8 @@ window.stopRecHover = (card, originalImg) => {
 }
 
 window.ignoreRec = async (id, btn) => {
-    ignoreGame(id)
+    const rec = window.currentRecommendations?.[id]
+    ignoreGame(id, rec ? { genres: rec.genres, tags: rec.tags } : null)
     const card = btn.closest('.rec-card')
     card.style.transform = 'scale(0.8)'
     card.style.opacity = '0'
@@ -495,7 +556,7 @@ window.openRecModal = async (recId) => {
 
     const ignoreBtn = document.getElementById('recRadarIgnoreBtn')
     ignoreBtn.onclick = async () => {
-        ignoreGame(rec.id)
+        ignoreGame(rec.id, { genres: rec.genres, tags: rec.tags })
         const card = document.getElementById(`rec-card-${rec.id}`)
         if (card) {
             card.style.transform = 'scale(0.8)'

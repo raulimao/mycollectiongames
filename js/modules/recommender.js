@@ -1,305 +1,185 @@
 /**
- * Game Recommender — Hybrid DNA + Multiplatform Smart Proxy Discovery
+ * Game Recommender — Facade DNA 2.0 + Multiplatform Smart Proxy Discovery
  *
- * Constrói o perfil "DNA Gamer" a partir da coleção do usuário (gêneros, subgêneros,
- * ponderados por status) e descobre novos jogos compatíveis com as plataformas reais
- * da coleção via Smart Proxy (/proxy/rawg/discover).
+ * Orquestra o motor puro `js/utils/dnaEngine.js` com:
+ * - Cache estruturado em IndexedDB (`CacheService`, TTL 6h) com fallback em memória
+ * - Lazy Tracks (cold start = 1 request na trilha ativa; demais sob demanda)
+ * - Deduplicação de requests concorrentes (`inFlightRequests`)
+ * - Aprendizado negativo Rocchio retrocompatível (`recommender_ignored` + `recommender_ignored_meta`)
+ * - Filtro anti-DLC (`exclude_additions: true`) e cascata defensiva anti-trilha-vazia
  */
 
 import { postProxyJson } from '../services/proxy.js'
-import { escapeHtml } from '../utils/sanitize.js'
+import { CacheService } from '../services/api.js'
+import { normalizeGameTitleKey } from '../utils/tvHelpers.js'
+import {
+    PLATFORM_TO_RAWG_IDS,
+    RAWG_VALID_GENRE_SLUGS,
+    mapGenreToRawgSlug,
+    resolveCollectionPlatforms,
+    resolveHonestPlatform,
+    formatHonestPlatformBadge,
+    buildUserDNAProfile,
+    scoreAndRankCandidates,
+    computeDNASignature,
+} from '../utils/dnaEngine.js'
 
-const CACHE_KEY = 'recommender_cache_v3'
+const LEGACY_CACHE_KEY = 'recommender_cache_v3'
 const IGNORED_KEY = 'recommender_ignored'
-const CACHE_TTL = 6 * 60 * 60 * 1000 // 6 hours
+const IGNORED_META_KEY = 'recommender_ignored_meta'
+const MAX_IGNORED_META = 150
+const CACHE_TTL_MINUTES = 360 // 6 horas
+const CACHE_TTL_MS = CACHE_TTL_MINUTES * 60 * 1000
 
-// Mapeamento de plataformas do GameVault para IDs de plataforma da API RAWG
-export const PLATFORM_TO_RAWG_IDS = {
-    PC: [4],
-    'PlayStation 5': [187],
-    'PlayStation 4': [18],
-    'PlayStation 3': [16],
-    'Xbox Series X/S': [186],
-    'Xbox Series X': [186],
-    'Xbox One': [1],
-    'Xbox 360': [14],
-    'Nintendo Switch': [7],
-    'Nintendo Switch 2': [7],
-    'Steam Deck': [4],
-    Mobile: [3, 21],
+const memoryTrackCache = new Map()
+const inFlightRequests = new Map()
+const storedCacheKeys = new Set()
+
+const trackPages = {
+    top: 1,
+    discovery: 1,
+    essentials: 1,
+    indie: 1,
 }
 
-const RAWG_ID_TO_CANONICAL_PLATFORMS = {
-    4: ['PC', 'Steam Deck'],
-    187: ['PlayStation 5'],
-    18: ['PlayStation 4'],
-    16: ['PlayStation 3'],
-    186: ['Xbox Series X/S', 'Xbox Series X'],
-    1: ['Xbox One'],
-    14: ['Xbox 360'],
-    7: ['Nintendo Switch', 'Nintendo Switch 2'],
-    3: ['Mobile'],
-    21: ['Mobile'],
+const trackSeenKeys = {
+    top: new Set(),
+    discovery: new Set(),
+    essentials: new Set(),
+    indie: new Set(),
 }
 
-// --- STATUS WEIGHTS ---
-const STATUS_WEIGHT = {
-    Platinado: 4,
-    'Jogo Zerado': 3,
-    Jogando: 2.5,
-    Coleção: 1,
-    'À venda': 0.5,
-    Backlog: 0.5,
-    Desejado: 1.5,
-    Vendido: 0.2,
-}
+export { PLATFORM_TO_RAWG_IDS, resolveCollectionPlatforms }
 
-export function resolveCollectionPlatforms(allGames = []) {
-    const games = Array.isArray(allGames) ? allGames : []
-    const counts = {}
-
-    for (const game of games) {
-        const plat = String(game?.platform || '').trim()
-        if (!plat) continue
-        counts[plat] = (counts[plat] || 0) + 1
-    }
-
-    const sortedPlatforms = Object.entries(counts)
-        .sort((a, b) => b[1] - a[1])
-        .map(([plat]) => plat)
-
-    const predominantPlatform = sortedPlatforms[0] || 'PC'
-
-    const rawgIds = []
-    for (const plat of sortedPlatforms) {
-        const mapped = PLATFORM_TO_RAWG_IDS[plat]
-        if (!mapped) continue
-        for (const id of mapped) {
-            if (!rawgIds.includes(id)) rawgIds.push(id)
-        }
-    }
-
-    return {
-        predominantPlatform,
-        userPlatforms: sortedPlatforms,
-        rawgIds,
-        rawgPlatformsParam: rawgIds.join(','),
+const safeStorageGet = (key) => {
+    try {
+        return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null
+    } catch {
+        return null
     }
 }
 
-const normalizePlatformName = (name = '') => {
-    const low = String(name).toLowerCase()
-    if (low.includes('playstation 5')) return 'PlayStation 5'
-    if (low.includes('playstation 4')) return 'PlayStation 4'
-    if (low.includes('playstation 3')) return 'PlayStation 3'
-    if (low.includes('xbox series')) return 'Xbox Series X/S'
-    if (low.includes('xbox one')) return 'Xbox One'
-    if (low.includes('xbox 360')) return 'Xbox 360'
-    if (low.includes('nintendo switch 2') || low.includes('switch 2')) return 'Nintendo Switch 2'
-    if (low.includes('nintendo switch')) return 'Nintendo Switch'
-    if (low.includes('steam deck')) return 'Steam Deck'
-    if (low === 'pc') return 'PC'
-    if (low.includes('ios') || low.includes('android') || low.includes('mobile')) return 'Mobile'
-    return String(name).trim()
+const safeStorageSet = (key, val) => {
+    try {
+        if (typeof localStorage !== 'undefined') localStorage.setItem(key, val)
+    } catch {
+        /* ignore quota/privacy errors */
+    }
+}
+
+const safeStorageRemove = (key) => {
+    try {
+        if (typeof localStorage !== 'undefined') localStorage.removeItem(key)
+    } catch {
+        /* ignore */
+    }
 }
 
 export function resolveTargetPlatformForRec(rec, allGames = []) {
-    const { predominantPlatform, userPlatforms } = resolveCollectionPlatforms(allGames)
-    const recPlatforms = Array.isArray(rec?.platforms)
-        ? rec.platforms
-              .map((p) => (typeof p === 'string' ? p : p?.platform?.name || ''))
-              .map(normalizePlatformName)
-              .filter(Boolean)
-        : []
-
-    if (recPlatforms.length > 0 && userPlatforms.length > 0) {
-        // Prioriza a plataforma mais presente na coleção que também exista no jogo recomendado
-        for (const userPlat of userPlatforms) {
-            if (recPlatforms.includes(userPlat)) return userPlat
-            const userRawgIds = PLATFORM_TO_RAWG_IDS[userPlat] || []
-            for (const rid of userRawgIds) {
-                const equivalents = RAWG_ID_TO_CANONICAL_PLATFORMS[rid] || []
-                if (equivalents.some((eq) => recPlatforms.includes(eq))) return userPlat
-            }
-        }
-    }
-
-    return predominantPlatform || recPlatforms[0] || 'PC'
+    const { userPlatforms } = resolveCollectionPlatforms(allGames)
+    const resolution = resolveHonestPlatform(rec?.platforms || [], userPlatforms)
+    return resolution.targetPlatform
 }
 
 export function formatPlatformBadge(rec = {}) {
-    const rawTarget = String(rec?.targetPlatform || '').trim()
-    const rawList = Array.isArray(rec?.platforms)
-        ? rec.platforms
-              .map((p) => (typeof p === 'string' ? p : p?.platform?.name || ''))
-              .map((p) => String(p).trim())
-              .filter(Boolean)
-        : []
-
-    const deduped = []
-    const pushUnique = (plat) => {
-        if (plat && !deduped.includes(plat)) deduped.push(plat)
-    }
-
-    if (rawTarget) pushUnique(rawTarget)
-    rawList.forEach(pushUnique)
-
-    const targetPlatform = deduped[0] || 'Multiplataforma'
-    const platforms = deduped.length > 0 ? deduped : [targetPlatform]
-    const extraCount = Math.max(0, platforms.length - 1)
-    const label = extraCount > 0 ? `${targetPlatform} +${extraCount}` : targetPlatform
-    const tooltip = platforms.join(', ')
-
-    return {
-        targetPlatform,
-        platforms,
-        extraCount,
-        label,
-        tooltip,
-        safeTargetPlatform: escapeHtml(targetPlatform),
-        safeLabel: escapeHtml(label),
-        safeTooltip: escapeHtml(tooltip),
-        safePlatforms: platforms.map((p) => escapeHtml(p)),
-    }
+    const ownedMatch = rec?.ownedPlatformMatch !== false
+    return formatHonestPlatformBadge(rec?.targetPlatform || '', rec?.platforms || [], { ownedMatch })
 }
 
 export function getIgnoredGames() {
     try {
-        return JSON.parse(localStorage.getItem(IGNORED_KEY) || '[]')
+        const raw = safeStorageGet(IGNORED_KEY)
+        const parsed = JSON.parse(raw || '[]')
+        return Array.isArray(parsed) ? parsed : []
     } catch {
         return []
     }
 }
 
-export function ignoreGame(id) {
+export function getIgnoredGamesMeta() {
+    try {
+        const raw = safeStorageGet(IGNORED_META_KEY)
+        const parsed = JSON.parse(raw || '[]')
+        return Array.isArray(parsed) ? parsed : []
+    } catch {
+        return []
+    }
+}
+
+export function ignoreGame(id, gameMeta = null) {
     const ignored = getIgnoredGames()
     if (!ignored.includes(id)) {
         ignored.push(id)
-        localStorage.setItem(IGNORED_KEY, JSON.stringify(ignored))
-        clearRecommendationCache()
+        safeStorageSet(IGNORED_KEY, JSON.stringify(ignored))
     }
+
+    if (gameMeta && (Array.isArray(gameMeta.genres) || Array.isArray(gameMeta.tags))) {
+        const metas = getIgnoredGamesMeta().filter((m) => m && String(m.id) !== String(id))
+        const cleanGenres = (Array.isArray(gameMeta.genres) ? gameMeta.genres : [])
+            .map((g) => (typeof g === 'string' ? g : g?.name || ''))
+            .filter(Boolean)
+            .slice(0, 5)
+        const cleanTags = (Array.isArray(gameMeta.tags) ? gameMeta.tags : [])
+            .map((t) => (typeof t === 'string' ? t : t?.name || ''))
+            .filter(Boolean)
+            .slice(0, 6)
+
+        metas.push({ id, genres: cleanGenres, tags: cleanTags })
+        const capped = metas.slice(-MAX_IGNORED_META)
+        safeStorageSet(IGNORED_META_KEY, JSON.stringify(capped))
+    }
+
+    clearRecommendationCache()
 }
 
 /**
- * Build the Gamer DNA profile from the user's full library.
+ * Constrói o perfil DNA Gamer 2.0 (inclui engajamento real + Rocchio negativo).
  */
 export function buildDNA(allGames) {
-    const genreScores = {}
-    const subScores = {}
-    let totalWeight = 0
-    let hoursSum = 0
-    let hoursCount = 0
-
-    allGames.forEach((game) => {
-        if (!game.tags || !Array.isArray(game.tags)) return
-
-        const weight = STATUS_WEIGHT[game.status] || 1
-        totalWeight += weight
-
-        game.tags.forEach((tag) => {
-            if (tag.startsWith('Genre:')) {
-                const name = tag.substring(6)
-                genreScores[name] = (genreScores[name] || 0) + weight
-            } else if (tag.startsWith('Sub:')) {
-                const name = tag.substring(4)
-                subScores[name] = (subScores[name] || 0) + weight
-            } else if (tag.toLowerCase().startsWith('hltb:main:')) {
-                const h = parseFloat(tag.toLowerCase().replace('hltb:main:', '').replace('h', ''))
-                if (h > 0) {
-                    hoursSum += h
-                    hoursCount++
-                }
-            }
-        })
-    })
-
-    if (totalWeight > 0) {
-        for (const k in genreScores) genreScores[k] = genreScores[k] / totalWeight
-        for (const k in subScores) subScores[k] = subScores[k] / totalWeight
-    }
-
-    const sortedGenres = Object.entries(genreScores).sort((a, b) => b[1] - a[1])
-
-    const topGenres = sortedGenres.slice(0, 5).map(([name]) => name)
-    const bottomGenres = sortedGenres.slice(-3).map(([name]) => name)
-
-    const topSubs = Object.entries(subScores)
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 8)
-        .map(([name]) => name)
-
-    return {
-        genres: genreScores,
-        subs: subScores,
-        topGenres,
-        bottomGenres,
-        topSubs,
-        avgHours: hoursCount > 0 ? Math.round(hoursSum / hoursCount) : 15,
-        totalGames: allGames.length,
-    }
+    return buildUserDNAProfile(allGames, getIgnoredGamesMeta())
 }
 
-const normalizeTag = (t) =>
-    t
-        .toLowerCase()
-        .replace(/role-playing \(rpg\)|role-playing/g, 'rpg')
-        .replace(/[^a-z]/g, '')
+const isIndexedDBAvailable = () => typeof indexedDB !== 'undefined'
 
-const getDNAScore = (name, dnaObj) => {
-    const search = normalizeTag(name)
-    for (const key in dnaObj) {
-        const dKey = normalizeTag(key)
-        if (dKey && search && (dKey.includes(search) || search.includes(dKey))) {
-            return dnaObj[key]
+const readTrackCache = async (cacheKey) => {
+    const mem = memoryTrackCache.get(cacheKey)
+    if (mem && Date.now() < mem.expiry) {
+        return mem.items
+    }
+    if (mem) memoryTrackCache.delete(cacheKey)
+
+    if (isIndexedDBAvailable()) {
+        try {
+            const cached = await CacheService.get(cacheKey)
+            if (Array.isArray(cached) && cached.length > 0) {
+                memoryTrackCache.set(cacheKey, { items: cached, expiry: Date.now() + CACHE_TTL_MS })
+                return cached
+            }
+        } catch {
+            /* fallback to network */
         }
     }
-    return 0
+    return null
 }
 
-function scoreCandidate(candidate, dna) {
-    let genreMatch = 0
-    let subMatch = 0
-    let genreTotal = 0
-    let subTotal = 0
+const writeTrackCache = async (cacheKey, items) => {
+    if (!Array.isArray(items) || items.length === 0) return
+    storedCacheKeys.add(cacheKey)
+    memoryTrackCache.set(cacheKey, { items, expiry: Date.now() + CACHE_TTL_MS })
 
-    if (candidate.genres) {
-        candidate.genres.forEach((g) => {
-            const dnaScore = getDNAScore(g.name, dna.genres)
-            genreMatch += dnaScore
-            genreTotal++
-        })
+    if (isIndexedDBAvailable()) {
+        try {
+            await CacheService.set(cacheKey, items, CACHE_TTL_MINUTES)
+        } catch {
+            /* memory cache still active */
+        }
     }
-
-    if (candidate.tags) {
-        candidate.tags.forEach((t) => {
-            const dnaScore = getDNAScore(t.name, dna.subs)
-            subMatch += dnaScore
-            subTotal++
-        })
-    }
-
-    const genreScore = genreTotal > 0 ? genreMatch / genreTotal : 0
-    const subScore = subTotal > 0 ? subMatch / subTotal : 0
-    const ratingScore = (candidate.rating || 0) / 5
-
-    let score = genreScore * 0.6 + subScore * 0.25 + ratingScore * 0.15
-
-    if (candidate.genres) {
-        const hasMinorGenre = candidate.genres.some((g) => {
-            const s = getDNAScore(g.name, dna.genres)
-            return s > 0 && s < 0.05
-        })
-        if (hasMinorGenre) score += 0.03
-    }
-
-    if (candidate.metacritic && candidate.metacritic >= 80) score += 0.05
-
-    return Math.min(Math.round(score * 100), 99)
 }
 
-async function fetchDiscoverViaProxy(params, excludeSet, ignoredIds, platformsParam = '') {
+async function fetchDiscoverViaProxy(params, platformsParam = '') {
     const payload = {
         page_size: 40,
+        exclude_additions: true,
         ...params,
     }
     if (platformsParam) {
@@ -308,293 +188,200 @@ async function fetchDiscoverViaProxy(params, excludeSet, ignoredIds, platformsPa
 
     try {
         const data = await postProxyJson('/proxy/rawg/discover', payload, 7000)
-        const normalize = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]/g, '')
-        return (data?.results || []).filter((g) => {
-            if (ignoredIds.has(g.id)) return false
-            return !excludeSet.has(normalize(g.name))
-        })
+        return Array.isArray(data?.results) ? data.results : []
     } catch (err) {
         console.warn('[Recommender] Falha ao consultar Smart Proxy /proxy/rawg/discover:', err?.message || err)
         return []
     }
 }
 
-function processCandidates(candidates, dna, count, reasonPrefix, globalSeen, allGames) {
-    const scored = candidates.map((c) => {
-        const primaryGenre = c.genres && c.genres.length > 0 ? c.genres[0].name : ''
-        const screenshots = (c.short_screenshots || []).map((s) => s.image).slice(1, 4)
-        const recPlatforms = (c.platforms || [])
-            .map((p) => p?.platform?.name)
-            .filter(Boolean)
-            .map(normalizePlatformName)
+const buildTrackQueries = (trackKey, dna, page = 1) => {
+    const topSlugs = (dna.topGenreSlugs || []).filter((s) => RAWG_VALID_GENRE_SLUGS.has(s))
 
-        const recObj = {
-            id: c.id,
-            name: c.name,
-            image: c.background_image,
-            screenshots,
-            rating: c.rating,
-            metacritic: c.metacritic,
-            released: c.released,
-            genres: c.genres?.map((g) => g.name) || [],
-            tags: c.tags?.slice(0, 5).map((t) => t.name) || [],
-            platforms: [...new Set(recPlatforms)],
-            matchScore: scoreCandidate(c, dna),
-            slug: c.slug,
-            reason: primaryGenre ? `${reasonPrefix} ${primaryGenre}` : 'Baseado no seu DNA',
-        }
-        recObj.targetPlatform = resolveTargetPlatformForRec(recObj, allGames)
-        return recObj
-    })
-
-    const unique = scored.filter((g) => {
-        const key = String(g.name || '').toLowerCase()
-        if (globalSeen.has(key)) return false
-        globalSeen.add(key)
-        return true
-    })
-
-    const topCandidates = unique.sort((a, b) => b.matchScore - a.matchScore).slice(0, 30)
-    for (let i = topCandidates.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1))
-        ;[topCandidates[i], topCandidates[j]] = [topCandidates[j], topCandidates[i]]
+    if (trackKey === 'essentials') {
+        return [
+            { ordering: '-metacritic', metacritic: '85,100', page },
+            { ordering: '-metacritic', metacritic: '78,100', page },
+        ]
     }
 
-    return topCandidates.slice(0, count).sort((a, b) => b.matchScore - a.matchScore)
+    if (trackKey === 'indie') {
+        return [
+            { genres: 'indie', ordering: '-rating', metacritic: '78,100', page },
+            { genres: 'indie', ordering: '-rating', page },
+        ]
+    }
+
+    if (trackKey === 'discovery') {
+        const topTwoSet = new Set(topSlugs.slice(0, 2))
+        const bottomSlugs = (dna.bottomGenres || [])
+            .map(mapGenreToRawgSlug)
+            .filter((s) => RAWG_VALID_GENRE_SLUGS.has(s) && !topTwoSet.has(s))
+        const fallbackExplore = ['indie', 'adventure', 'strategy', 'puzzle'].filter((s) => !topTwoSet.has(s))
+        const exploreSlugs = (bottomSlugs.length > 0 ? bottomSlugs : fallbackExplore).slice(0, 2).join(',') || 'indie'
+
+        return [
+            { genres: exploreSlugs, ordering: '-rating', metacritic: '72,100', page },
+            { genres: exploreSlugs, ordering: '-rating', page },
+        ]
+    }
+
+    // Trilha padrão: 'top' (Top Match)
+    if (topSlugs.length === 0) {
+        return [
+            { ordering: '-metacritic', metacritic: '85,100', page },
+            { ordering: '-rating', page },
+        ]
+    }
+
+    const primaryGenres = topSlugs.slice(0, 2).join(',')
+    return [
+        { genres: primaryGenres, ordering: '-metacritic', metacritic: '75,100', page },
+        { genres: primaryGenres, ordering: '-rating', page },
+    ]
 }
 
-const trackPages = {
-    top: 1,
-    discovery: 1,
-    essentials: 1,
+const TRACK_REASON_PREFIX = {
+    top: 'Porque você joga muito',
+    discovery: 'Novos Horizontes com',
+    essentials: 'Clássico imperdível de',
+    indie: 'Pérola Indie em',
 }
 
-const RAWG_VALID_GENRES = new Set([
-    'action',
-    'indie',
-    'adventure',
-    'role-playing-games',
-    'strategy',
-    'shooter',
-    'casual',
-    'simulation',
-    'puzzle',
-    'arcade',
-    'platformer',
-    'racing',
-    'sports',
-    'fighting',
-    'family',
-    'board-games',
-    'educational',
-    'card',
-])
+/**
+ * Busca, pontua e ranqueia uma única trilha sob demanda (Lazy Track) com cache IndexedDB,
+ * deduplicação in-flight e cascata defensiva anti-vazio.
+ */
+export async function getRecommendationTrack(trackKey = 'top', allGames = [], options = {}) {
+    const safeTrack = ['top', 'discovery', 'essentials', 'indie'].includes(trackKey) ? trackKey : 'top'
+    const count = Math.max(1, Number(options.count) || 10)
+    const page = Math.max(1, Number(options.page) || 1)
+    const skipCache = Boolean(options.skipCache) || page > 1
 
-const mapGenreToSlug = (g) =>
-    String(g || '')
-        .toLowerCase()
-        .replace(/^rpg$|role-playing \(rpg\)|role-playing/g, 'role-playing-games')
-        .replace(/\s+/g, '-')
+    // Remove chave legada síncrona do localStorage caso ainda exista
+    if (safeStorageGet(LEGACY_CACHE_KEY)) {
+        safeStorageRemove(LEGACY_CACHE_KEY)
+    }
 
+    const dna = buildDNA(allGames)
+    const platformProfile = resolveCollectionPlatforms(allGames)
+    const ignoredIds = getIgnoredGames()
+    const ignoredSet = new Set(ignoredIds)
+    const tuning = options.tuning || `p${page}_c${count}`
+    const cacheKey = computeDNASignature(dna, ignoredIds, safeTrack, platformProfile.rawgPlatformsParam, tuning)
+
+    if (!skipCache) {
+        const cached = await readTrackCache(cacheKey)
+        if (cached) {
+            trackPages[safeTrack] = 1
+            trackSeenKeys[safeTrack] = new Set(cached.map((item) => normalizeGameTitleKey(item.name)).filter(Boolean))
+            return cached
+        }
+    }
+
+    if (inFlightRequests.has(cacheKey)) {
+        return inFlightRequests.get(cacheKey)
+    }
+
+    const requestPromise = (async () => {
+        const queries = buildTrackQueries(safeTrack, dna, page)
+        const excludeKeys = page > 1 ? trackSeenKeys[safeTrack] || new Set() : new Set()
+        let collectedRaw = []
+        let ranked = []
+
+        for (let i = 0; i < queries.length; i++) {
+            const rawResults = await fetchDiscoverViaProxy(queries[i], platformProfile.rawgPlatformsParam)
+            if (rawResults.length > 0) {
+                collectedRaw = collectedRaw.concat(rawResults)
+                ranked = scoreAndRankCandidates(collectedRaw, dna, {
+                    allGames,
+                    ignoredIds: ignoredSet,
+                    excludeTitleKeys: excludeKeys,
+                    limit: count,
+                    maxPerFranchise: 2,
+                    reasonPrefix: TRACK_REASON_PREFIX[safeTrack],
+                })
+            }
+            // Cascata defensiva: só relaxa para o nível 2 se o nível 1 retornar 0 candidatos inéditos
+            if (ranked.length > 0) break
+        }
+
+        if (page === 1) {
+            trackPages[safeTrack] = 1
+            trackSeenKeys[safeTrack] = new Set(ranked.map((item) => normalizeGameTitleKey(item.name)).filter(Boolean))
+            if (ranked.length > 0) {
+                await writeTrackCache(cacheKey, ranked)
+            }
+        } else {
+            if (!trackSeenKeys[safeTrack]) trackSeenKeys[safeTrack] = new Set()
+            ranked.forEach((item) => {
+                const k = normalizeGameTitleKey(item.name)
+                if (k) trackSeenKeys[safeTrack].add(k)
+            })
+        }
+
+        return ranked
+    })()
+
+    inFlightRequests.set(cacheKey, requestPromise)
+    try {
+        return await requestPromise
+    } finally {
+        inFlightRequests.delete(cacheKey)
+    }
+}
+
+/**
+ * Cold start otimizado (1 requisição inicial na trilha ativa; demais trilhas via Lazy Track).
+ * Mantém assinatura e shape retrocompatíveis `{ topMatch, discovery, essentials }`.
+ */
 export async function getRecommendations(allGames, countPerTrack = 10) {
     trackPages.top = 1
     trackPages.discovery = 1
     trackPages.essentials = 1
-
-    const platformProfile = resolveCollectionPlatforms(allGames)
-    const cacheSignature = `${platformProfile.rawgPlatformsParam || 'all'}::${allGames.length}`
-
-    try {
-        const cached = localStorage.getItem(CACHE_KEY)
-        if (cached) {
-            const parsed = JSON.parse(cached)
-            if (
-                parsed.signature === cacheSignature &&
-                Date.now() - parsed.timestamp < CACHE_TTL &&
-                parsed.data?.topMatch?.length > 0
-            ) {
-                return parsed.data
-            }
-        }
-    } catch {
-        /* ignore cache errors */
-    }
+    trackPages.indie = 1
 
     const dna = buildDNA(allGames)
 
-    const normalize = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]/g, '')
-    const existingTitles = allGames.map((g) => g.title)
-    const excludeSet = new Set(existingTitles.map(normalize))
-    const ignoredIds = new Set(getIgnoredGames())
-    const globalSeen = new Set()
-
-    // Fallback de Ponto Cego: Cold Start (Se a biblioteca estiver vazia ou sem tags de gênero)
+    // Cold start sem tags de gênero: carrega apenas 'essentials' (1 request)
     if (dna.topGenres.length === 0) {
-        try {
-            const essRes = await fetchDiscoverViaProxy(
-                { ordering: '-metacritic', metacritic: '85,100' },
-                excludeSet,
-                ignoredIds,
-                platformProfile.rawgPlatformsParam
-            )
-            const essentials = processCandidates(
-                essRes,
-                { genres: {}, subs: {} },
-                countPerTrack * 3,
-                'Mais Aclamados de',
-                globalSeen,
-                allGames
-            )
-            return { topMatch: [], discovery: [], essentials }
-        } catch {
-            return { topMatch: [], discovery: [], essentials: [] }
-        }
+        const essentials = await getRecommendationTrack('essentials', allGames, { count: countPerTrack })
+        return { topMatch: [], discovery: [], essentials, lazyTracks: true }
     }
 
-    let genreSlugs = dna.topGenres
-        .map(mapGenreToSlug)
-        .filter((g) => RAWG_VALID_GENRES.has(g))
-        .slice(0, 1)
-        .join(',')
-
-    if (!genreSlugs) genreSlugs = 'action,adventure'
-
-    const topGenreSet = new Set(dna.topGenres.slice(0, 3).map((g) => g.toLowerCase()))
-    const validBottom = dna.bottomGenres.filter((g) => !topGenreSet.has(g.toLowerCase()))
-
-    let discoverySlugs = validBottom
-        .map(mapGenreToSlug)
-        .filter((g) => RAWG_VALID_GENRES.has(g))
-        .slice(0, 1)
-        .join(',')
-
-    if (!discoverySlugs) discoverySlugs = 'indie'
-
-    try {
-        const [topRes, discRes, essRes] = await Promise.all([
-            fetchDiscoverViaProxy(
-                { genres: genreSlugs, ordering: '-rating' },
-                excludeSet,
-                ignoredIds,
-                platformProfile.rawgPlatformsParam
-            ),
-            fetchDiscoverViaProxy(
-                { genres: discoverySlugs, ordering: '-rating' },
-                excludeSet,
-                ignoredIds,
-                platformProfile.rawgPlatformsParam
-            ),
-            fetchDiscoverViaProxy(
-                { ordering: '-metacritic', metacritic: '80,100' },
-                excludeSet,
-                ignoredIds,
-                platformProfile.rawgPlatformsParam
-            ),
-        ])
-
-        const topMatch = processCandidates(
-            topRes,
-            dna,
-            countPerTrack,
-            'Porque você joga muito',
-            globalSeen,
-            allGames
-        )
-        const discovery = processCandidates(
-            discRes,
-            dna,
-            countPerTrack,
-            'Novos Horizontes com',
-            globalSeen,
-            allGames
-        )
-        const essentials = processCandidates(
-            essRes,
-            dna,
-            countPerTrack,
-            'Clássico imperdível de',
-            globalSeen,
-            allGames
-        )
-
-        const result = { topMatch, discovery, essentials }
-
-        localStorage.setItem(
-            CACHE_KEY,
-            JSON.stringify({
-                signature: cacheSignature,
-                timestamp: Date.now(),
-                data: result,
-            })
-        )
-
-        return result
-    } catch (e) {
-        console.error('[Recommender] Proxy discover error:', e)
-        return { topMatch: [], discovery: [], essentials: [] }
-    }
+    // Cold start padrão: carrega exclusivamente 'top' (1 request em vez de 3!)
+    const topMatch = await getRecommendationTrack('top', allGames, { count: countPerTrack })
+    return { topMatch, discovery: [], essentials: [], lazyTracks: true }
 }
 
 export async function loadMoreTrack(trackId, allGames, countPerTrack = 10) {
-    const dna = buildDNA(allGames)
-    const platformProfile = resolveCollectionPlatforms(allGames)
-    const normalize = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]/g, '')
-    const existingTitles = allGames.map((g) => g.title)
-    const excludeSet = new Set(existingTitles.map(normalize))
-    const ignoredIds = new Set(getIgnoredGames())
-    const globalSeen = new Set()
-
-    trackPages[trackId] = (trackPages[trackId] || 1) + 1
-    const page = trackPages[trackId]
-
-    let params = {}
-    let reasonPrefix = ''
-
-    if (dna.topGenres.length === 0) {
-        params = { ordering: '-metacritic', metacritic: '85,100', page }
-        reasonPrefix = 'Mais Aclamados de'
-    } else {
-        const topGenreSet = new Set(dna.topGenres.slice(0, 3).map((g) => g.toLowerCase()))
-
-        if (trackId === 'top') {
-            let genreSlugs = dna.topGenres
-                .map(mapGenreToSlug)
-                .filter((g) => RAWG_VALID_GENRES.has(g))
-                .slice(0, 1)
-                .join(',')
-            if (!genreSlugs) genreSlugs = 'action,adventure'
-            params = { genres: genreSlugs, ordering: '-rating', page }
-            reasonPrefix = 'Porque você joga muito'
-        } else if (trackId === 'discovery') {
-            const validBottom = dna.bottomGenres.filter((g) => !topGenreSet.has(g.toLowerCase()))
-            let discoverySlugs = validBottom
-                .map(mapGenreToSlug)
-                .filter((g) => RAWG_VALID_GENRES.has(g))
-                .slice(0, 1)
-                .join(',')
-            if (!discoverySlugs) discoverySlugs = 'indie'
-            params = { genres: discoverySlugs, ordering: '-rating', page }
-            reasonPrefix = 'Novos Horizontes com'
-        } else if (trackId === 'essentials') {
-            params = { ordering: '-metacritic', metacritic: '80,100', page }
-            reasonPrefix = 'Clássico imperdível de'
-        }
-    }
-
-    try {
-        const res = await fetchDiscoverViaProxy(
-            params,
-            excludeSet,
-            ignoredIds,
-            platformProfile.rawgPlatformsParam
-        )
-        return processCandidates(res, dna, countPerTrack, reasonPrefix, globalSeen, allGames)
-    } catch (e) {
-        console.error(`[Recommender] Failed to load more for ${trackId}:`, e)
-        return []
-    }
+    const safeTrack = ['top', 'discovery', 'essentials', 'indie'].includes(trackId) ? trackId : 'top'
+    trackPages[safeTrack] = (trackPages[safeTrack] || 1) + 1
+    return getRecommendationTrack(safeTrack, allGames, {
+        count: countPerTrack,
+        page: trackPages[safeTrack],
+        skipCache: true,
+    })
 }
 
 export function clearRecommendationCache() {
-    localStorage.removeItem(CACHE_KEY)
+    safeStorageRemove(LEGACY_CACHE_KEY)
+    memoryTrackCache.clear()
+    inFlightRequests.clear()
+    trackPages.top = 1
+    trackPages.discovery = 1
+    trackPages.essentials = 1
+    trackPages.indie = 1
+    trackSeenKeys.top.clear()
+    trackSeenKeys.discovery.clear()
+    trackSeenKeys.essentials.clear()
+    trackSeenKeys.indie.clear()
+
+    if (isIndexedDBAvailable() && storedCacheKeys.size > 0) {
+        const keys = Array.from(storedCacheKeys)
+        storedCacheKeys.clear()
+        keys.forEach((k) => {
+            CacheService.remove(k).catch(() => {})
+        })
+    }
 }

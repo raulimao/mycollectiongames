@@ -643,7 +643,7 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         expect(tracker.interceptedRequests.length).toBe(tracker.supabaseRequests.length)
     })
 
-    test('5. Sugestões (Recommender): exibe badge de plataforma nos cards, chips no modal e salva na Wishlist com plataforma alvo', async ({
+    test('5. Sugestões (Recommender DNA 2.0): lazy tracks (1 call cold start), exclude_additions, Match % calibrado, badge honesto e Wishlist', async ({
         page,
     }) => {
         const pageErrors = []
@@ -659,13 +659,39 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         const silksongCard = page.locator('#carousel-top .rec-card', { hasText: 'Hollow Knight: Silksong' }).first()
         await expect(silksongCard).toBeVisible()
 
-        // Badge de plataforma no card (coleção tem maioria Nintendo Switch + jogo tem 3 plataformas -> 'Nintendo Switch +2')
+        // Cold start otimizado: exatamente 1 chamada /proxy/rawg/discover com exclude_additions: true e slug oficial RPG
+        expect(tracker.discoverCalls.length).toBe(1)
+        expect(tracker.discoverCalls[0].exclude_additions).toBe(true)
+        expect(String(tracker.discoverCalls[0].genres || '')).toContain('role-playing-games-rpg')
+        expect(String(tracker.discoverCalls[0].genres || '')).not.toMatch(/(?:^|,)role-playing-games(?:,|$)/)
+
+        // Match % calibrado (>= 75%, fim dos anéis vermelhos 47-49%)
+        const silksongScore = Number(await silksongCard.locator('.rec-score-inner').innerText())
+        expect(silksongScore).toBeGreaterThanOrEqual(75)
+
+        // Badge de plataforma honesto no card (Silksong existe no Switch -> 'Nintendo Switch +2')
         const badge = silksongCard.locator('.rec-platform-badge')
         await expect(badge).toBeVisible()
         await expect(badge).toContainText('Nintendo Switch +2')
         await expect(badge).toHaveAttribute('title', 'Nintendo Switch, PC, PlayStation 5')
 
-        // Abrir modal de detalhes (#recRadarModal) e confirmar chips de plataformas
+        // Candidato exclusivamente PC NÃO fabrica 'Nintendo Switch'
+        const factorioCard = page.locator('#carousel-top .rec-card', { hasText: 'Factorio: Space Age' }).first()
+        await expect(factorioCard).toBeVisible()
+        const factorioBadge = factorioCard.locator('.rec-platform-badge')
+        await expect(factorioBadge).toContainText('PC')
+        await expect(factorioBadge).not.toContainText('Nintendo Switch')
+
+        // Lazy Tracks: clicar em 'Novos Horizontes' e 'Clássicos' carrega sob demanda (sem abas desaparecidas!)
+        await page.click('.recs-filters .rec-pill[data-filter="discovery"]')
+        await expect(page.locator('#carousel-discovery .rec-card:not(.rec-load-more)').first()).toBeVisible({ timeout: 8000 })
+        expect(tracker.discoverCalls.length).toBeGreaterThanOrEqual(2)
+
+        await page.click('.recs-filters .rec-pill[data-filter="essentials"]')
+        await expect(page.locator('#carousel-essentials .rec-card:not(.rec-load-more)').first()).toBeVisible({ timeout: 8000 })
+
+        // Voltar para Top Match e abrir modal de detalhes (#recRadarModal) confirmando chips de plataformas
+        await page.click('.recs-filters .rec-pill[data-filter="top"]')
         await silksongCard.click()
         await expect(page.locator('#recRadarModal')).not.toHaveClass(/hidden/)
         await expect(page.locator('#recRadarMeta .rec-modal-platform-chip.is-target')).toHaveText('Nintendo Switch')

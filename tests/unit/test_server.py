@@ -369,6 +369,18 @@ def test_sanitize_discover_params_validates_dates_and_tags():
         assert "tags" not in res, f"tags malicioso aceito: {bad_tag}"
 
 
+def test_sanitize_discover_params_validates_exclude_additions():
+    assert server._sanitize_discover_params({"exclude_additions": True})["exclude_additions"] == "true"
+    assert server._sanitize_discover_params({"exclude_additions": "true"})["exclude_additions"] == "true"
+    assert server._sanitize_discover_params({"exclude_additions": " TRUE "})["exclude_additions"] == "true"
+    assert server._sanitize_discover_params({"exclude_additions": False})["exclude_additions"] == "false"
+    assert server._sanitize_discover_params({"exclude_additions": "false"})["exclude_additions"] == "false"
+
+    for bad_val in ("1;DROP", "yes", "no", "1", "0", "", 123, None, ["true"]):
+        res = server._sanitize_discover_params({"exclude_additions": bad_val})
+        assert "exclude_additions" not in res, f"exclude_additions invalido aceito: {bad_val!r}"
+
+
 # ---------------------------------------------------------------------------
 # Fase 7 — Bloco 1 (TDD): Rate-Limit (429), CORS Anti-Open-Proxy (403),
 # Limite de Payload 64 KB (413) e Headers de Segurança + CSP

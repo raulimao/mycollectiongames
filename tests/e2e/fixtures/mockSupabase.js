@@ -264,6 +264,7 @@ async function setupMockSupabase(page, options = {}) {
         supabaseRequests: [],
         interceptedRequests: [],
         mutations: [],
+        discoverCalls: [],
     }
 
     const sessionObj = {
@@ -608,6 +609,7 @@ async function setupMockSupabase(page, options = {}) {
             } catch {
                 body = {}
             }
+            tracker.discoverCalls.push(body)
             // Simula o comportamento real da RAWG no CH 202 Nível 1 (dates + metacritic=75,100 -> 0 resultados)
             if (body.dates && body.metacritic === '75,100') {
                 await route.fulfill({
@@ -742,8 +744,24 @@ async function setupMockSupabase(page, options = {}) {
                             short_screenshots: [],
                             slug: 'blue-prince',
                         },
+                        // Candidato exclusivamente PC (prova badge honesto sem fabricar Nintendo Switch)
+                        {
+                            id: 91003,
+                            name: 'Factorio: Space Age',
+                            background_image: 'https://img.local/factorio.png',
+                            added: 1100,
+                            rating: 4.85,
+                            ratings_count: 1400,
+                            metacritic: 91,
+                            released: '2024-10-21',
+                            genres: [{ name: 'Action' }, { name: 'Strategy' }],
+                            tags: [{ name: 'Automation' }],
+                            platforms: [{ platform: { id: 4, name: 'PC' } }],
+                            short_screenshots: [],
+                            slug: 'factorio-space-age',
+                        },
                     ],
-                    count: 8,
+                    count: 9,
                 }),
             })
         })

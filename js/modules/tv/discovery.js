@@ -55,7 +55,7 @@ const buildLast365DaysRange = () => {
 
 const buildDiscoverPayloadForChannel = (channelKey, userGames) => {
     const { rawgPlatformsParam } = resolveCollectionPlatforms(userGames)
-    const base = { page_size: 40, page: 1 }
+    const base = { page_size: 40, page: 1, exclude_additions: true }
     if (rawgPlatformsParam) base.platforms = rawgPlatformsParam
 
     if (channelKey === 'DISCOVER_NEW') {
@@ -84,17 +84,20 @@ const buildDiscoverPayloadForChannel = (channelKey, userGames) => {
         }
     }
 
-    // DISCOVER_DNA (CH 201)
+    // DISCOVER_DNA (CH 201) — herda slugs oficiais DNA 2.0 (inclui role-playing-games-rpg)
     const dna = buildDNA(userGames)
-    const slugs = (dna.topGenres || [])
-        .map((g) => {
-            const low = String(g || '').toLowerCase()
-            for (const [key, slug] of Object.entries(GENRE_NAME_TO_RAWG_SLUG)) {
-                if (low.includes(key)) return slug
-            }
-            return ''
-        })
-        .filter(Boolean)
+    const slugs =
+        Array.isArray(dna.topGenreSlugs) && dna.topGenreSlugs.length > 0
+            ? dna.topGenreSlugs
+            : (dna.topGenres || [])
+                  .map((g) => {
+                      const low = String(g || '').toLowerCase()
+                      for (const [key, slug] of Object.entries(GENRE_NAME_TO_RAWG_SLUG)) {
+                          if (low.includes(key)) return slug
+                      }
+                      return ''
+                  })
+                  .filter(Boolean)
     const uniqueSlugs = Array.from(new Set(slugs)).slice(0, 2)
 
     return {
@@ -147,6 +150,7 @@ const fetchRecentReleasesWithCascade = async (userGames, ignoredIds) => {
 
     for (const stage of levels) {
         const payload = {
+            exclude_additions: true,
             ...stage.params,
             ...(rawgPlatformsParam && stage.level < 3 ? { platforms: rawgPlatformsParam } : {}),
         }
@@ -230,7 +234,10 @@ export const fetchDiscoveryPool = async (channelKey = 'DISCOVER_DNA') => {
 export const dismissDiscoveryGame = (discoveryGame) => {
     const rawgId = discoveryGame?.rawgId ?? discoveryGame?.id
     if (rawgId !== undefined && rawgId !== null) {
-        ignoreGame(rawgId)
+        ignoreGame(rawgId, {
+            genres: discoveryGame?.genres || [],
+            tags: discoveryGame?.rawTags || discoveryGame?.tags || [],
+        })
     }
     clearTVDiscoveryCache()
 }
