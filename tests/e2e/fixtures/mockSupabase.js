@@ -228,8 +228,38 @@ function applyQueryFilters(rows, searchParams) {
     return result
 }
 
+function applyRangePagination(rows, searchParams, headers = {}) {
+    if (!Array.isArray(rows)) return rows
+    const offsetParam = searchParams.get('offset')
+    const limitParam = searchParams.get('limit')
+    if (offsetParam !== null || limitParam !== null) {
+        const start = Math.max(0, Number.parseInt(offsetParam || '0', 10) || 0)
+        const lim = limitParam !== null ? Math.max(0, Number.parseInt(limitParam, 10) || 0) : rows.length
+        return rows.slice(start, start + lim)
+    }
+    const rangeHeader = headers['range'] || ''
+    const match = String(rangeHeader).match(/^(\d+)-(\d+)$/)
+    if (match) {
+        const start = Number.parseInt(match[1], 10)
+        const end = Number.parseInt(match[2], 10)
+        if (Number.isFinite(start) && Number.isFinite(end) && end >= start) {
+            return rows.slice(start, end + 1)
+        }
+    }
+    return rows
+}
+
 async function setupMockSupabase(page, options = {}) {
     const db = createDefaultDb()
+    if (Array.isArray(options.extraGames) && options.extraGames.length > 0) {
+        db.games.push(...options.extraGames)
+    }
+    if (Array.isArray(options.replaceGames)) {
+        db.games = [...options.replaceGames]
+    }
+    if (Array.isArray(options.replaceFeed)) {
+        db.social_feed = [...options.replaceFeed]
+    }
     const tracker = {
         supabaseRequests: [],
         interceptedRequests: [],
@@ -353,7 +383,7 @@ async function setupMockSupabase(page, options = {}) {
                     }
                     return sendJson(200, rows[0])
                 }
-                return sendJson(200, rows)
+                return sendJson(200, applyRangePagination(rows, url.searchParams, headers))
             }
 
             // --- profile_stats (view dinâmica sobre social_follows) ---

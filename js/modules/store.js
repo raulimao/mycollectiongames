@@ -35,6 +35,10 @@ class Store {
 
             // --- DADOS SOCIAIS ---
             feedData: [],
+            feedOffset: 0,
+            feedHasMore: false,
+            feedLoading: false,
+            feedError: null,
             userLikes: [],
             notifications: [],
             profileStats: { followers_count: 0, following_count: 0, games_count: 0 },

@@ -157,8 +157,8 @@ describe('SocialService & Profile Queries - Regression Protection (select * + er
         expect(consoleErrorSpy).toHaveBeenCalledWith(expect.any(String), profErr)
     })
 
-    it('getGlobalFeed should use select("*, social_likes (count)") and return mapped likes_count', async () => {
-        const limit = jest.fn().mockResolvedValue({
+    it('getGlobalFeed should use select("*, social_likes (count)") with default pagination (0..19) and support legacy .limit fallback', async () => {
+        const range = jest.fn().mockResolvedValue({
             data: [
                 {
                     id: 'feed-1',
@@ -169,14 +169,50 @@ describe('SocialService & Profile Queries - Regression Protection (select * + er
             ],
             error: null,
         })
-        const order = jest.fn(() => ({ limit }))
+        const order = jest.fn(() => ({ range }))
         const select = jest.fn(() => ({ order }))
         mockFrom.mockReturnValue({ select })
 
         const feed = await SocialService.getGlobalFeed()
         expect(mockFrom).toHaveBeenCalledWith('social_feed')
         expect(select).toHaveBeenCalledWith('*, social_likes (count)')
+        expect(range).toHaveBeenCalledWith(0, 19)
         expect(feed[0].likes_count).toBe(4)
+        expect(feed.hasMore).toBe(false)
+
+        // Legacy mock fallback without .range should still work via .limit(20)
+        const limit = jest.fn().mockResolvedValue({
+            data: [{ id: 'feed-legacy', social_likes: [{ count: 2 }] }],
+            error: null,
+        })
+        mockFrom.mockReturnValueOnce({
+            select: jest.fn(() => ({ order: jest.fn(() => ({ limit })) })),
+        })
+        const legacyFeed = await SocialService.getGlobalFeed()
+        expect(limit).toHaveBeenCalledWith(20)
+        expect(legacyFeed[0].likes_count).toBe(2)
+        expect(legacyFeed.hasMore).toBe(false)
+    })
+
+    it('getGlobalFeed({ offset, limit }) should query .range(offset, offset + limit - 1) and report hasMore when full page returned', async () => {
+        const pageRows = Array.from({ length: 20 }, (_, i) => ({
+            id: `feed-${20 + i}`,
+            user_nickname: 'gamer',
+            game_title: `Game ${20 + i}`,
+            social_likes: [{ count: i }],
+        }))
+        const range = jest.fn().mockResolvedValue({ data: pageRows, error: null })
+        const order = jest.fn(() => ({ range }))
+        const select = jest.fn(() => ({ order }))
+        mockFrom.mockReturnValue({ select })
+
+        const page = await SocialService.getGlobalFeed({ offset: 20, limit: 20 })
+        expect(range).toHaveBeenCalledWith(20, 39)
+        expect(page).toHaveLength(20)
+        expect(page[0].likes_count).toBe(0)
+        expect(page[19].likes_count).toBe(19)
+        expect(page.hasMore).toBe(true)
+        expect(page.nextOffset).toBe(40)
     })
 
     it('getNotifications should use select("*, actor:profiles!actor_id(nickname)") and log errors', async () => {

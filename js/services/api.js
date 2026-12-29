@@ -449,14 +449,27 @@ export { GameService, SocialService, PriceService, CacheService, FeedbackService
 // --- API SOCIAL ---
 
 const SocialService = {
-    async getGlobalFeed() {
-        const { data, error } = await supabase
+    async getGlobalFeed({ offset = 0, limit = 20 } = {}) {
+        const safeOffset = Number.isFinite(Number(offset)) && Number(offset) > 0 ? Math.floor(Number(offset)) : 0
+        const safeLimit = Number.isFinite(Number(limit)) && Number(limit) > 0 ? Math.floor(Number(limit)) : 20
+
+        const baseQuery = supabase
             .from('social_feed')
             .select('*, social_likes (count)')
             .order('created_at', { ascending: false })
-            .limit(50)
+
+        const { data, error } = typeof baseQuery.range === 'function'
+            ? await baseQuery.range(safeOffset, safeOffset + safeLimit - 1)
+            : await baseQuery.limit(safeLimit)
+
         if (error) throw error
-        return (data || []).map(post => ({ ...post, likes_count: post.social_likes?.[0]?.count || 0 }))
+
+        const mapped = (data || []).map(post => ({ ...post, likes_count: post.social_likes?.[0]?.count || 0 }))
+        Object.defineProperties(mapped, {
+            hasMore: { value: mapped.length === safeLimit, enumerable: false, configurable: true },
+            nextOffset: { value: safeOffset + mapped.length, enumerable: false, configurable: true },
+        })
+        return mapped
     },
 
 

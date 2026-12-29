@@ -25,7 +25,7 @@ export const switchChart = (mode) => {
 }
 
 export const clearChartFilter = () => {
-    appStore.setState({ activePlatform: null, activeStatus: null })
+    appStore.setState({ activePlatform: null, activeStatus: null, paginationLimit: 0 })
 }
 
 window.switchChart = switchChart
@@ -276,7 +276,7 @@ export const renderChart = (games, mode = 'platform', context = 'collection', al
                 cutout: '60%',
                 onClick: (evt, el) => {
                     if (el.length > 0) {
-                        appStore.setState({ activePlatform: labels[el[0].index], activeStatus: null, chartMode: 'platform' })
+                        appStore.setState({ activePlatform: labels[el[0].index], activeStatus: null, chartMode: 'platform', paginationLimit: 0 })
                     }
                 },
             },
@@ -321,7 +321,7 @@ export const renderChart = (games, mode = 'platform', context = 'collection', al
                 onClick: (evt, elements) => {
                     if (elements.length > 0) {
                         const index = elements[0].index
-                        appStore.setState({ activeStatus: labels[index], activePlatform: null, chartMode: 'status' })
+                        appStore.setState({ activeStatus: labels[index], activePlatform: null, chartMode: 'status', paginationLimit: 0 })
                     }
                 },
             },

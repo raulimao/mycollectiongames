@@ -202,8 +202,16 @@ export const renderRecommendations = async (allGames) => {
                             <div class="recs-btn-scroll left" onclick="window.scrollRecs(this, -600)"><i class="fa-solid fa-chevron-left"></i></div>
                             <div class="recs-carousel" id="carousel-${trackId}">
                                 ${cards}
-                                <div class="rec-card rec-load-more" data-track="${trackId}" style="display:flex; justify-content:center; align-items:center; background: rgba(255,255,255,0.02); min-width: 150px; max-width: 150px; opacity: 0.5;">
-                                    <i class="fa-solid fa-circle-notch fa-spin fa-2x"></i>
+                                <div class="rec-card rec-load-more rec-card-skeleton" data-track="${trackId}" aria-hidden="true">
+                                    <div class="rec-skeleton-cover"></div>
+                                    <div class="rec-skeleton-body">
+                                        <span class="skeleton-bar is-wide"></span>
+                                        <span class="skeleton-bar is-short"></span>
+                                        <div class="rec-skeleton-footer">
+                                            <span class="skeleton-bar is-short"></span>
+                                            <span class="skeleton-pill"></span>
+                                        </div>
+                                    </div>
                                 </div>
                             </div>
                             <div class="recs-btn-scroll right" onclick="window.scrollRecs(this, 600)"><i class="fa-solid fa-chevron-right"></i></div>

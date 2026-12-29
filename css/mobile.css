@@ -1095,6 +1095,16 @@
         display: none;
     }
 
+    /* Paginação & Botão Voltar ao Topo acima da Bottom Navigation Bar */
+    .catalog-pagination-footer {
+        padding: 20px 8px 28px;
+    }
+
+    .back-to-top {
+        right: 16px;
+        bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+    }
+
 }
 
 @media (prefers-reduced-motion: reduce) {

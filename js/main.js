@@ -11,6 +11,7 @@ import {
     activateButtonOnKey,
     runViewTransition,
 } from './utils/uiHelpers.js'
+import { computeNextAlignedLimit, FEED_PAGE_SIZE } from './utils/paginationHelpers.js'
 
 import { Diagnostics } from './modules/diagnostics.js'
 
@@ -28,6 +29,10 @@ import {
     openFeedbackModal,
     initCommandPalette,
     closeCommandPalette,
+    getActiveGridColumnCount,
+    getInitialPaginationLimit,
+    getLastFilteredTotal,
+    getLastRenderedCount,
 } from './modules/ui.js'
 import { initMobileTouchHandlers, handleOrientationChange, initNetworkDetection } from './modules/mobile.js'
 import './modules/tv.js'
@@ -58,39 +63,68 @@ window.toggleTag = (btn) => {
     document.getElementById('inputTags').value = JSON.stringify(values)
 }
 
-// GLOBAL STATE FOR PAGINATION
-// GAMES_PER_PAGE Removed (Use store level paginationLimit)
+// GLOBAL STATE FOR PAGINATION (Alinhada a colunas + append incremental)
 let isLoadingMore = false
 
-// Client-Side Pagination Strategy
-window.loadMoreGames = async () => {
+window.loadMoreGames = () => {
     if (isLoadingMore) return
 
-    const { paginationLimit, allGamesStats } = appStore.get()
+    const { filter, paginationLimit } = appStore.get()
+    if (filter === 'feed') return
 
-    // Safety check
-    if (!allGamesStats || paginationLimit >= allGamesStats.length) return
+    const totalFiltered = getLastFilteredTotal()
+    const currentVisible = Math.max(getLastRenderedCount(), Number(paginationLimit) || 0)
+
+    if (totalFiltered <= 0 || currentVisible >= totalFiltered) return
+
+    const cols = getActiveGridColumnCount()
+    const nextLimit = computeNextAlignedLimit(currentVisible, cols, totalFiltered)
+    if (nextLimit <= currentVisible) return
 
     isLoadingMore = true
-
-    // Simulate "Loading" just for UI feedback (optional, but feels nice)
-    const btn = document.getElementById('btnLoadMore')
-    if (btn) {
-        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Carregando...'
-        btn.disabled = true
-    }
-
-    // Small timeout to allow UI update before heavy render if needed, or just immediate.
-    setTimeout(() => {
-        appStore.setState({ paginationLimit: paginationLimit + 16 })
+    try {
+        appStore.setState({ paginationLimit: nextLimit })
+    } finally {
         isLoadingMore = false
-        // Button state logic is handled in rencderGrid
-    }, 300)
+    }
 }
 
-// Infinite Scroll Setup
-// Infinite Scroll Removed - Manual Load More Button Strategy
-// window.setupInfiniteScroll = () => { ... }
+let isLoadingMoreFeed = false
+
+window.loadMoreFeed = async () => {
+    if (isLoadingMoreFeed) return
+
+    const { filter, feedData, feedOffset, feedHasMore, feedLoading, feedError } = appStore.get()
+    if (filter !== 'feed' || feedLoading) return
+    if (!feedHasMore && !feedError) return
+
+    isLoadingMoreFeed = true
+    appStore.setState({ feedLoading: true, feedError: null })
+
+    try {
+        const nextOffset = Number(feedOffset) || (feedData || []).length
+        const page = await SocialService.getGlobalFeed({ offset: nextOffset, limit: FEED_PAGE_SIZE })
+        const existing = feedData || []
+        const seenIds = new Set(existing.map((item) => item.id))
+        const uniqueNew = page.filter((item) => !seenIds.has(item.id))
+
+        appStore.setState({
+            feedData: [...existing, ...uniqueNew],
+            feedOffset: Number(page.nextOffset) || nextOffset + page.length,
+            feedHasMore: Boolean(page.hasMore),
+            feedLoading: false,
+            feedError: null,
+        })
+    } catch (err) {
+        console.error('Erro ao carregar mais itens do feed:', err)
+        appStore.setState({
+            feedLoading: false,
+            feedError: 'Não foi possível carregar mais atividades.',
+        })
+    } finally {
+        isLoadingMoreFeed = false
+    }
+}
 
 window.handleLogoClick = () => {
     const { user, isSharedMode } = appStore.get()
@@ -473,7 +507,7 @@ const loadData = async (userId, isPartial = false) => {
             notifications,
             userLikes,
             userProfile,
-            paginationLimit: 16, // Reset limit
+            paginationLimit: getInitialPaginationLimit(),
         })
     } catch (e) {
         console.error('LoadData error:', e)
@@ -509,7 +543,7 @@ const handleVisitorMode = async (nickname) => {
         appStore.setState({
             games: [], // Deprecated
             allGamesStats: allStats || [], // Full dataset
-            paginationLimit: 16,
+            paginationLimit: getInitialPaginationLimit(),
             profileStats: stats,
             isSharedMode: true,
             sharedProfileName: nickname,
@@ -770,6 +804,8 @@ const setupGlobalEvents = () => {
         }
     })
 
+    const feedTabGuard = createLatestRequestGuard()
+
     document.querySelectorAll('.tab-btn').forEach((btn) => {
         btn.addEventListener('click', async (e) => {
             const clickedBtn = e.target.closest('.tab-btn')
@@ -779,21 +815,52 @@ const setupGlobalEvents = () => {
             clickedBtn.classList.add('active')
 
             if (tab === 'feed') {
+                const reqId = feedTabGuard.next()
+                appStore.setState({
+                    filter: 'feed',
+                    feedData: [],
+                    feedOffset: 0,
+                    feedHasMore: false,
+                    feedLoading: true,
+                    feedError: null,
+                })
                 try {
-                    const feed = await SocialService.getGlobalFeed()
+                    const feed = await SocialService.getGlobalFeed({ offset: 0, limit: FEED_PAGE_SIZE })
+                    if (!feedTabGuard.isLatest(reqId) || appStore.get().filter !== 'feed') return
                     const { user } = appStore.get()
+                    const baseState = {
+                        filter: 'feed',
+                        feedData: feed,
+                        feedOffset: Number(feed.nextOffset) || feed.length,
+                        feedHasMore: Boolean(feed.hasMore),
+                        feedLoading: false,
+                        feedError: null,
+                    }
                     if (user) {
                         const likes = await SocialService.getUserLikes(user.id)
-                        runViewTransition(() => appStore.setState({ filter: 'feed', feedData: feed, userLikes: likes }))
+                        if (!feedTabGuard.isLatest(reqId) || appStore.get().filter !== 'feed') return
+                        runViewTransition(() => appStore.setState({ ...baseState, userLikes: likes }))
                     } else {
-                        runViewTransition(() => appStore.setState({ filter: 'feed', feedData: feed }))
+                        runViewTransition(() => appStore.setState(baseState))
                     }
                 } catch (err) {
+                    if (!feedTabGuard.isLatest(reqId)) return
                     console.error('Erro ao carregar feed:', err)
+                    appStore.setState({
+                        feedLoading: false,
+                        feedHasMore: false,
+                        feedError: 'Não foi possível carregar o Feed Social.',
+                    })
                     showToast('Erro no feed.', 'error')
                 }
             } else {
-                runViewTransition(() => appStore.setState({ filter: tab }))
+                feedTabGuard.next()
+                runViewTransition(() =>
+                    appStore.setState({
+                        filter: tab,
+                        paginationLimit: getInitialPaginationLimit(),
+                    }),
+                )
             }
         })
     })
@@ -804,7 +871,10 @@ const setupGlobalEvents = () => {
         searchInput.addEventListener('input', (e) => {
             clearTimeout(debounceTimer)
             debounceTimer = setTimeout(() => {
-                appStore.setState({ searchTerm: e.target.value })
+                appStore.setState({
+                    searchTerm: e.target.value,
+                    paginationLimit: getInitialPaginationLimit(),
+                })
             }, 300) // 300ms debounce
         })
     }
@@ -1007,7 +1077,7 @@ const setupAdvancedFilters = () => {
             }
         }
 
-        appStore.setState({ advancedFilters: newFilters, paginationLimit: 16 })
+        appStore.setState({ advancedFilters: newFilters, paginationLimit: getInitialPaginationLimit() })
         updateFilterBadge(newFilters)
         updateFacets()
     }
@@ -1027,7 +1097,7 @@ const setupAdvancedFilters = () => {
             setSliderVal('filterTimeMax', defaultVal[1])
         }
 
-        appStore.setState({ advancedFilters: newFilters, paginationLimit: 16 })
+        appStore.setState({ advancedFilters: newFilters, paginationLimit: getInitialPaginationLimit() })
         updateFilterBadge(newFilters)
         updateFacets()
     }
@@ -1111,7 +1181,7 @@ const setupAdvancedFilters = () => {
 
             appStore.setState({
                 advancedFilters: cleanFilters,
-                paginationLimit: 16,
+                paginationLimit: getInitialPaginationLimit(),
             })
 
             updateFilterBadge(cleanFilters)
@@ -1127,6 +1197,7 @@ const setupAdvancedFilters = () => {
             const current = appStore.get().advancedFilters || {}
             appStore.setState({
                 advancedFilters: { ...current, sortBy: e.target.value },
+                paginationLimit: getInitialPaginationLimit(),
             })
         })
     }
@@ -1202,7 +1273,7 @@ const commitFilters = (filters) => {
     commitFiltersTimer = setTimeout(() => {
         const current = appStore.get().advancedFilters || {}
         if (Object.keys(filters).every((key) => sameValue(current[key], filters[key]))) return
-        appStore.setState({ advancedFilters: { ...current, ...filters }, paginationLimit: 16 })
+        appStore.setState({ advancedFilters: { ...current, ...filters }, paginationLimit: getInitialPaginationLimit() })
     }, 120)
 }
 
@@ -1909,34 +1980,74 @@ window.switchCompareTab = (tab) => {
     }
 
     const fallbackThumb = DEFAULT_GAME_COVER_DATA_URI
-    container.innerHTML = `
-        <div style="color: #888; font-size: 0.8rem; margin-bottom: 10px;">${escapeHtml(title)} (${games.length})</div>
-        <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(60px, 1fr)); gap: 8px;">
-            ${games
-                .slice(0, 50)
-                .map((g) => {
-                    const safeTitle = escapeHtml(g.title || '')
-                    const shortTitle = escapeHtml(
-                        (g.title || '').length > 10 ? g.title.substring(0, 10) + '...' : g.title || ''
-                    )
-                    const safeCover = escapeHtml(sanitizeUrl(g.image_url, fallbackThumb))
-                    return `
-                <div style="text-align: center;" title="${safeTitle}">
-                    <img src="${safeCover}" loading="lazy" decoding="async"
-                         style="width: 60px; height: 90px; object-fit: cover; border-radius: 6px; border: 1px solid rgba(255,255,255,0.1);" alt="${safeTitle}">
-                    <div style="font-size: 0.65rem; color: #ccc; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60px;">
-                        ${shortTitle}
-                    </div>
-                </div>
-            `
-                })
-                .join('')}
-            ${games.length > 50 ? `<div style="display: flex; align-items: center; justify-content: center; color: #888; font-size: 0.75rem;">+${games.length - 50} mais</div>` : ''}
-        </div>
-    `
-    container.querySelectorAll('img').forEach((img) => {
+    const COMPARE_BATCH = 50
+    let visibleCount = Math.min(COMPARE_BATCH, games.length)
+
+    const createCompareThumb = (g) => {
+        const item = document.createElement('div')
+        item.className = 'compare-thumb-item'
+        item.title = g.title || ''
+
+        const img = document.createElement('img')
+        img.src = sanitizeUrl(g.image_url, fallbackThumb)
+        img.loading = 'lazy'
+        img.decoding = 'async'
+        img.alt = g.title || ''
+        img.className = 'compare-thumb-img'
         img.onerror = () => applySafeImageFallback(img)
-    })
+
+        const caption = document.createElement('div')
+        caption.className = 'compare-thumb-caption'
+        const rawTitle = g.title || ''
+        caption.textContent = rawTitle.length > 10 ? rawTitle.substring(0, 10) + '...' : rawTitle
+
+        item.appendChild(img)
+        item.appendChild(caption)
+        return item
+    }
+
+    container.innerHTML = ''
+    const headerDiv = document.createElement('div')
+    headerDiv.className = 'compare-games-header'
+    headerDiv.textContent = `${title} (${games.length})`
+
+    const gridDiv = document.createElement('div')
+    gridDiv.className = 'compare-games-grid'
+
+    const initialFrag = document.createDocumentFragment()
+    games.slice(0, visibleCount).forEach((g) => initialFrag.appendChild(createCompareThumb(g)))
+    gridDiv.appendChild(initialFrag)
+
+    container.appendChild(headerDiv)
+    container.appendChild(gridDiv)
+
+    if (games.length > visibleCount) {
+        const moreWrap = document.createElement('div')
+        moreWrap.className = 'compare-load-more-wrap'
+
+        const moreBtn = document.createElement('button')
+        moreBtn.type = 'button'
+        moreBtn.className = 'btn-load-more-subtle'
+        moreBtn.textContent = `Mostrar mais (+${games.length - visibleCount})`
+
+        moreBtn.addEventListener('click', () => {
+            const nextEnd = Math.min(visibleCount + COMPARE_BATCH, games.length)
+            const frag = document.createDocumentFragment()
+            games.slice(visibleCount, nextEnd).forEach((g) => frag.appendChild(createCompareThumb(g)))
+            gridDiv.appendChild(frag)
+            visibleCount = nextEnd
+
+            const remaining = games.length - visibleCount
+            if (remaining > 0) {
+                moreBtn.textContent = `Mostrar mais (+${remaining})`
+            } else {
+                moreWrap.remove()
+            }
+        })
+
+        moreWrap.appendChild(moreBtn)
+        container.appendChild(moreWrap)
+    }
 }
 
 window.resetCompareModal = () => {
@@ -2045,9 +2156,16 @@ window.cleanupFeed = async function () {
         // Reload feed if on feed view
         const { filter } = appStore.get()
         if (filter === 'feed') {
-            const feedData = await SocialService.getGlobalFeed()
+            const feedData = await SocialService.getGlobalFeed({ offset: 0, limit: FEED_PAGE_SIZE })
             const userLikes = await SocialService.getUserLikes(user.id)
-            appStore.setState({ feedData, userLikes })
+            appStore.setState({
+                feedData,
+                feedOffset: Number(feedData.nextOffset) || feedData.length,
+                feedHasMore: Boolean(feedData.hasMore),
+                feedLoading: false,
+                feedError: null,
+                userLikes,
+            })
             renderApp(appStore.get())
         }
     } catch (error) {

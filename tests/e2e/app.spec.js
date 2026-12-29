@@ -1304,4 +1304,215 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             await context.close()
         }
     })
+
+    test('9. Paginação Moderna (1440px, Ultrawide 2560px, Mobile 390px): múltiplos de colunas, append incremental, Feed paginado e ↑ Voltar ao topo', async ({ browser }) => {
+        const attachRuntimeGuards = (page) => {
+            const pageErrors = []
+            const consoleErrors = []
+            const cspViolations = []
+            page.on('pageerror', (err) => pageErrors.push(err.message))
+            page.on('console', (msg) => {
+                if (msg.type() === 'error') {
+                    const txt = msg.text()
+                    consoleErrors.push(txt)
+                    if (txt.toLowerCase().includes('content security policy')) {
+                        cspViolations.push(txt)
+                    }
+                }
+            })
+            return { pageErrors, consoleErrors, cspViolations }
+        }
+
+        const userId = 'user-e2e-1'
+        const platforms = ['PlayStation 5', 'Nintendo Switch', 'PC', 'Xbox Series X/S']
+        const collectionGames = Array.from({ length: 30 }, (_, idx) => {
+            const num = String(idx + 1).padStart(2, '0')
+            return {
+                id: `game-page-${num}`,
+                user_id: userId,
+                title: `Vault Chronicle ${num}`,
+                platform: platforms[idx % platforms.length],
+                status: idx % 3 === 0 ? 'Platinado' : 'Zerado',
+                price_paid: 150 + idx * 5,
+                price_sold: 0,
+                metacritic: 80 + (idx % 18),
+                image_url: `https://img.local/cover-${num}.png`,
+                tags: ['Genre:RPG', 'hltb:main:25h'],
+                created_at: `2026-01-${String((idx % 28) + 1).padStart(2, '0')}T12:00:00Z`,
+            }
+        })
+        const wishlistGames = Array.from({ length: 5 }, (_, idx) => ({
+            id: `wish-page-${idx + 1}`,
+            user_id: userId,
+            title: `Desired Quest ${idx + 1}`,
+            platform: 'Nintendo Switch 2',
+            status: 'Desejado',
+            price_paid: 299,
+            price_sold: 0,
+            metacritic: 90,
+            image_url: `https://img.local/wish-${idx + 1}.png`,
+            tags: ['Genre:Adventure'],
+            created_at: `2026-02-0${idx + 1}T12:00:00Z`,
+        }))
+        const feedPosts = Array.from({ length: 25 }, (_, idx) => ({
+            id: `feed-page-${String(idx + 1).padStart(2, '0')}`,
+            user_id: 'user-e2e-alice',
+            user_nickname: idx % 2 === 0 ? 'alice_gamer' : 'bob_retro',
+            action_type: idx % 2 === 0 ? 'PLATINUM' : 'COMPLETED',
+            game_title: `Feed Odyssey ${String(idx + 1).padStart(2, '0')}`,
+            game_image: `https://img.local/feed-${idx + 1}.png`,
+            platform: platforms[idx % platforms.length],
+            created_at: new Date(Date.UTC(2026, 1, 28, 12, 0, 0) - idx * 3600_000).toISOString(),
+        }))
+
+        const mockOptions = {
+            replaceGames: [...collectionGames, ...wishlistGames],
+            replaceFeed: feedPosts,
+        }
+
+        // --- 9A. Desktop 1440x900 (4 colunas -> lote 16, append incremental sem re-render, Voltar ao topo, reset em aba/busca e Feed 20 -> 25) ---
+        {
+            const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+            const page = await context.newPage()
+            const { pageErrors, consoleErrors, cspViolations } = attachRuntimeGuards(page)
+            const failedLocalResponses = []
+            page.on('response', (res) => {
+                if (res.url().startsWith('http://localhost:5500/') && res.status() >= 400) {
+                    failedLocalResponses.push(`${res.status()} ${res.url()}`)
+                }
+            })
+
+            const { tracker } = await setupMockSupabase(page, mockOptions)
+            await page.goto('http://localhost:5500/')
+            await expect(page.locator('#globalLoader')).toHaveClass(/hidden/, { timeout: 15000 })
+            await expect(page.locator('#appContainer')).toBeVisible()
+
+            // Lote inicial em 1440px (4 cols -> 16 cards), zero botão neon legado #btnLoadMore
+            await expect(page.locator('.game-card')).toHaveCount(16)
+            await expect(page.locator('#btnLoadMore')).toHaveCount(0)
+            await expect(page.locator('#gridPaginationFooter')).toContainText('Exibindo 16 de 30 jogos')
+
+            // Marca o 1º card com atributo sentinela para provar append incremental (zero DOM wipe!)
+            await page.evaluate(() => {
+                const firstCard = document.querySelector('.game-card')
+                if (firstCard) firstCard.setAttribute('data-sentinel', 'keep-dom')
+            })
+
+            // Rola até o rodapé para acionar Infinite Scroll e exibir botão Voltar ao topo
+            await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
+            await expect(page.locator('.game-card')).toHaveCount(30, { timeout: 10000 })
+            await expect(page.locator('#gridPaginationFooter')).toContainText('Fim de Coleção · 30 jogos')
+
+            // Prova empírica de append incremental: o 1º card preservou data-sentinel="keep-dom"
+            const sentinelPreserved = await page.evaluate(
+                () => document.querySelector('.game-card')?.getAttribute('data-sentinel') === 'keep-dom'
+            )
+            expect(sentinelPreserved).toBe(true)
+
+            // Botão flutuante ↑ Voltar ao topo visível após rolagem > 360px e retorna ao topo (scrollY === 0)
+            await expect(page.locator('.back-to-top')).toHaveClass(/visible/)
+            await page.click('.back-to-top')
+            await expect.poll(() => page.evaluate(() => Math.round(window.scrollY)), { timeout: 5000 }).toBe(0)
+
+            // Troca para Desejados e volta para Coleção -> limite reseta para lote inicial (16)
+            await page.click('#desktopSidebar .tab-btn[data-tab="wishlist"]')
+            await expect(page.locator('.game-card')).toHaveCount(5)
+            await expect(page.locator('#gridPaginationFooter')).toContainText('Fim de Desejados · 5 jogos')
+
+            await page.click('#desktopSidebar .tab-btn[data-tab="collection"]')
+            await expect(page.locator('.game-card')).toHaveCount(16)
+
+            // Busca filtra e exibe rótulo contextual filtrado
+            await page.fill('#searchInput', 'Chronicle 01')
+            await expect(page.locator('.game-card')).toHaveCount(1, { timeout: 5000 })
+            await expect(page.locator('#gridPaginationFooter')).toContainText('Fim dos resultados filtrados · 1 jogo')
+            await page.fill('#searchInput', '')
+            await expect(page.locator('.game-card')).toHaveCount(16, { timeout: 5000 })
+
+            // Feed Social paginado: página 1 (20 posts) -> rola até #feedLoadSentinel -> página 2 (25 posts + Fim do Feed Social)
+            await page.click('#desktopSidebar .tab-btn[data-tab="feed"]')
+            await expect(page.locator('.feed-card:not(.feed-card-skeleton)')).toHaveCount(20, { timeout: 10000 })
+            await expect(page.locator('#feedPaginationFooter')).toContainText('Exibindo 20 atividades')
+
+            await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
+            await expect(page.locator('.feed-card:not(.feed-card-skeleton)')).toHaveCount(25, { timeout: 10000 })
+            await expect(page.locator('#feedPaginationFooter')).toContainText('Fim do Feed Social · 25 atividades')
+
+            expect(failedLocalResponses).toEqual([])
+            expect(pageErrors).toEqual([])
+            expect(consoleErrors).toEqual([])
+            expect(cspViolations).toEqual([])
+            expect(tracker.interceptedRequests.length).toBe(tracker.supabaseRequests.length)
+            await context.close()
+        }
+
+        // --- 9B. Ultrawide 2560x1080 (7 colunas -> lote inicial 28 = 4 fileiras perfeitas, zero órfãos) ---
+        {
+            const context = await browser.newContext({ viewport: { width: 2560, height: 1080 } })
+            const page = await context.newPage()
+            const { pageErrors, consoleErrors, cspViolations } = attachRuntimeGuards(page)
+
+            await setupMockSupabase(page, mockOptions)
+            await page.goto('http://localhost:5500/')
+            await expect(page.locator('#globalLoader')).toHaveClass(/hidden/, { timeout: 15000 })
+            await expect(page.locator('#appContainer')).toBeVisible()
+
+            const cols = await page.evaluate(() => {
+                const grid = document.getElementById('gamesContainer')
+                return grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').length : 0
+            })
+            expect(cols).toBe(7)
+            await expect(page.locator('.game-card')).toHaveCount(28)
+            await expect(page.locator('#gridPaginationFooter')).toContainText('Exibindo 28 de 30 jogos')
+
+            expect(pageErrors).toEqual([])
+            expect(consoleErrors).toEqual([])
+            expect(cspViolations).toEqual([])
+            await context.close()
+        }
+
+        // --- 9C. Mobile 390x844 (2 colunas -> lote 12, Infinite Scroll, Voltar ao topo acima da Bottom Nav sem sobreposição) ---
+        {
+            const context = await browser.newContext({
+                viewport: { width: 390, height: 844 },
+                isMobile: true,
+                hasTouch: true,
+            })
+            const page = await context.newPage()
+            const { pageErrors, consoleErrors, cspViolations } = attachRuntimeGuards(page)
+
+            await setupMockSupabase(page, mockOptions)
+            await page.goto('http://localhost:5500/')
+            await expect(page.locator('#globalLoader')).toHaveClass(/hidden/, { timeout: 15000 })
+            await expect(page.locator('#appContainer')).toBeVisible()
+
+            await expect(page.locator('.game-card')).toHaveCount(12)
+            await expect(page.locator('#gridPaginationFooter')).toContainText('Exibindo 12 de 30 jogos')
+
+            // Rola para disparar Infinite Scroll e exibir .back-to-top
+            await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
+            await expect
+                .poll(() => page.locator('.game-card').count(), { timeout: 10000 })
+                .toBeGreaterThanOrEqual(24)
+
+            await expect(page.locator('.back-to-top')).toHaveClass(/visible/)
+            const mobileLayout = await page.evaluate(() => {
+                const fab = document.querySelector('.back-to-top').getBoundingClientRect()
+                const nav = document.getElementById('mobileBottomNav').getBoundingClientRect()
+                return {
+                    fabBottom: Math.round(fab.bottom),
+                    navTop: Math.round(nav.top),
+                    scrollWidth: document.documentElement.scrollWidth,
+                    innerWidth: window.innerWidth,
+                }
+            })
+            expect(mobileLayout.fabBottom).toBeLessThanOrEqual(mobileLayout.navTop)
+            expect(mobileLayout.scrollWidth).toBeLessThanOrEqual(mobileLayout.innerWidth)
+
+            expect(pageErrors).toEqual([])
+            expect(consoleErrors).toEqual([])
+            expect(cspViolations).toEqual([])
+            await context.close()
+        }
+    })
 })

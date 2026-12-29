@@ -4,6 +4,12 @@ import { applyChartSliceFilter } from '../utils/chartHelpers.js'
 import { computeHLTBTimeStats, parseCardHLTBAndVisibleTags } from '../utils/hltbStats.js'
 import { DEFAULT_GAME_COVER_DATA_URI, activateButtonOnKey } from '../utils/uiHelpers.js'
 import { PINNED_CDN_URLS, loadScriptOnce } from '../utils/lazyLoader.js'
+import {
+    computeGridBatchSize,
+    computeResizeAlignedLimit,
+    getEndOfCatalogLabel,
+    computePaginationProgress,
+} from '../utils/paginationHelpers.js'
 import { calculateInvestment, formatMoney, renderKPIs, renderChart, switchChart, clearChartFilter } from './ui/charts.js'
 import {
     modalFocusManager,
@@ -55,9 +61,118 @@ const getDOM = () => ({
     networkList: document.getElementById('networkList')
 })
 
+// Estado interno de renderização incremental & observers (zero leaks)
+let lastGridRenderKey = null
+let lastStatsSourceRef = null
+let lastRenderedCount = 0
+let lastFilteredTotal = 0
+let lastChartMode = null
+let lastGridCols = 0
+let gridLoadObserver = null
+let feedLoadObserver = null
+let gridResizeObserver = null
+let gridResizeTimer = null
+let lastFeedFirstId = null
+let lastFeedRenderedCount = 0
+let lastFeedLikesKey = ''
+
+const disconnectGridObservers = () => {
+    if (gridLoadObserver) {
+        gridLoadObserver.disconnect()
+        gridLoadObserver = null
+    }
+    if (gridResizeObserver) {
+        gridResizeObserver.disconnect()
+        gridResizeObserver = null
+    }
+    if (gridResizeTimer) {
+        clearTimeout(gridResizeTimer)
+        gridResizeTimer = null
+    }
+}
+
+const disconnectFeedObserver = () => {
+    if (feedLoadObserver) {
+        feedLoadObserver.disconnect()
+        feedLoadObserver = null
+    }
+}
+
+export const getActiveGridColumnCount = (gridEl = document.getElementById('gamesContainer')) => {
+    const fallback = typeof window !== 'undefined' && window.innerWidth <= 767 ? 2 : 4
+    if (!gridEl || typeof window === 'undefined' || !window.getComputedStyle) return fallback
+    const template = window.getComputedStyle(gridEl).gridTemplateColumns || ''
+    if (!template || template === 'none' || template.includes('repeat(')) return fallback
+    const tracks = template.trim().split(/\s+/).filter((t) => /^\d+(\.\d+)?px$/.test(t))
+    return tracks.length >= 1 ? tracks.length : fallback
+}
+
+export const getInitialPaginationLimit = () => computeGridBatchSize(getActiveGridColumnCount())
+
+export const getLastFilteredTotal = () => lastFilteredTotal
+
+export const getLastRenderedCount = () => lastRenderedCount
+
+const hasActiveCatalogFilters = (state) => {
+    if (state.searchTerm && state.searchTerm.trim().length > 0) return true
+    if (state.activePlatform || state.activeStatus) return true
+    const f = state.advancedFilters
+    if (!f) return false
+    if ((f.platforms?.length || 0) > 0) return true
+    if ((f.statuses?.length || 0) > 0) return true
+    if ((f.genres?.length || 0) > 0) return true
+    if ((f.subgenres?.length || 0) > 0) return true
+    if ((f.tags?.length || 0) > 0) return true
+    if (f.priceRange && (f.priceRange[0] > 0 || f.priceRange[1] < 10000)) return true
+    if (f.metacriticRange && (f.metacriticRange[0] > 0 || f.metacriticRange[1] < 100)) return true
+    if (f.timeRange && (f.timeRange[0] > 0 || f.timeRange[1] < 500)) return true
+    return false
+}
+
+const buildGridQueryKey = (state, activeFilter, term, isShared) => JSON.stringify({
+    filter: activeFilter,
+    term,
+    isShared: Boolean(isShared),
+    activePlatform: state.activePlatform || null,
+    activeStatus: state.activeStatus || null,
+    advancedFilters: state.advancedFilters || null,
+})
+
+const ensureGridResizeObserver = (gridEl) => {
+    if (!gridEl || typeof window === 'undefined' || typeof window.ResizeObserver === 'undefined') return
+    if (gridResizeObserver) return
+
+    gridResizeObserver = new window.ResizeObserver(() => {
+        if (gridResizeTimer) clearTimeout(gridResizeTimer)
+        gridResizeTimer = setTimeout(() => {
+            const state = appStore.get()
+            if (state.filter === 'feed') return
+            const el = document.getElementById('gamesContainer')
+            if (!el) return
+            const newCols = getActiveGridColumnCount(el)
+            if (newCols !== lastGridCols && lastFilteredTotal > 0) {
+                lastGridCols = newCols
+                const currentVisible = lastRenderedCount || state.paginationLimit || computeGridBatchSize(newCols)
+                const aligned = computeResizeAlignedLimit(currentVisible, newCols, lastFilteredTotal)
+                if (aligned > currentVisible) {
+                    appStore.setState({ paginationLimit: aligned })
+                }
+            }
+        }, 150)
+    })
+
+    gridResizeObserver.observe(gridEl)
+}
+
 export const renderGridSkeleton = (count = 8) => {
     const DOM = getDOM()
     if (!DOM.grid) return
+    disconnectGridObservers()
+    disconnectFeedObserver()
+    lastGridRenderKey = null
+    lastRenderedCount = 0
+    lastFeedRenderedCount = 0
+    lastFeedFirstId = null
     const safeCount = Math.max(1, Math.min(16, Number(count) || 8))
     const cards = Array.from({ length: safeCount }, () => `
         <div class="game-card game-card-skeleton" aria-hidden="true">
@@ -154,6 +269,9 @@ export const renderApp = (state) => {
     const mobileSummaryBar = document.getElementById('mobileSummaryBar')
 
     if (state.filter === 'feed') {
+        disconnectGridObservers()
+        lastGridRenderKey = null
+        lastRenderedCount = 0
         if (DOM.kpi) DOM.kpi.style.display = 'none'
         const chartContainer = document.querySelector('.chart-container')
         if (chartContainer) chartContainer.style.display = 'none'
@@ -165,9 +283,13 @@ export const renderApp = (state) => {
         if (dashboardGrid) dashboardGrid.classList.add('hidden')
         if (mobileSummaryBar) mobileSummaryBar.classList.add('hidden')
         renderMobileBottomNav(state)
-        renderFeed(state.feedData || [], state.userLikes || [])
+        renderFeed(state)
         return
     }
+
+    disconnectFeedObserver()
+    lastFeedRenderedCount = 0
+    lastFeedFirstId = null
 
     if (summaryStrip) summaryStrip.classList.remove('hidden')
     if (dashboardGrid) dashboardGrid.classList.remove('hidden')
@@ -175,10 +297,6 @@ export const renderApp = (state) => {
     if (DOM.kpi) DOM.kpi.style.display = ''
     const chartContainer = document.querySelector('.chart-container')
     if (chartContainer) chartContainer.style.display = ''
-
-    // BLOCKCHAIN REMOVED - functionality disabled
-
-    // Attach Listeners if not already attached (Idempotent check could be improved, but cheap here)
 
     // Use allGamesStats for calculations if available (Total Collection), otherwise fallback to loaded games
     const statsSource = state.allGamesStats || state.games || []
@@ -229,9 +347,33 @@ export const renderApp = (state) => {
     // SORTING
     filteredGames = applySorting(filteredGames, state.advancedFilters.sortBy)
 
-    // Client-Side Pagination Slicing
-    const limit = state.paginationLimit || 16
-    const visibleGames = filteredGames.slice(0, limit)
+    // Client-Side Pagination Slicing alinhada às colunas reais da grade
+    const activeCols = getActiveGridColumnCount(DOM.grid)
+    const defaultBatch = computeGridBatchSize(activeCols)
+    const queryKey = buildGridQueryKey(state, activeFilter, term, isShared)
+    const isSameQuery = queryKey === lastGridRenderKey && statsSource === lastStatsSourceRef
+    const rawLimit = Number(state.paginationLimit) > 0 ? Math.floor(Number(state.paginationLimit)) : defaultBatch
+    const effectiveLimit = !isSameQuery && rawLimit === 16 && defaultBatch !== 16 ? defaultBatch : rawLimit
+    const visibleGames = filteredGames.slice(0, effectiveLimit)
+    const hasFilters = hasActiveCatalogFilters(state)
+
+    lastFilteredTotal = filteredGames.length
+    lastGridCols = activeCols
+
+    const hasExistingCards = Boolean(DOM.grid && DOM.grid.querySelector('.game-card:not(.game-card-skeleton)'))
+    const isPurePaginationAppend =
+        isSameQuery &&
+        state.chartMode === lastChartMode &&
+        hasExistingCards &&
+        lastRenderedCount > 0 &&
+        visibleGames.length > lastRenderedCount
+
+    if (isPurePaginationAppend) {
+        const newSlice = visibleGames.slice(lastRenderedCount)
+        appendGridCards(newSlice, isShared, filteredGames.length, activeFilter, hasFilters)
+        lastRenderedCount = visibleGames.length
+        return
+    }
 
     // Se estiver pesquisando ativamente, os KPIs refletem a pesquisa (dinâmico). Senão, mostram o global.
     const kpiSource = term ? filteredGames : statsSource
@@ -239,8 +381,19 @@ export const renderApp = (state) => {
     renderMobileSummaryBar(kpiSource, isShared, activeFilter, filteredGames)
     renderMobileBottomNav(state)
 
-    // Pass Visible Games AND Total Available for this filter to Grid
-    renderGrid(visibleGames, isShared, filteredGames.length)
+    const canPreserveGrid =
+        isSameQuery &&
+        hasExistingCards &&
+        lastRenderedCount === visibleGames.length
+
+    if (!canPreserveGrid) {
+        renderGrid(visibleGames, isShared, filteredGames.length, activeFilter, hasFilters)
+        lastGridRenderKey = queryKey
+        lastStatsSourceRef = statsSource
+        lastRenderedCount = visibleGames.length
+    }
+
+    lastChartMode = state.chartMode
 
     // Call Recommendation logic if we are on the Wishlist tab
     if (activeFilter === 'wishlist' && !isShared) {
@@ -786,389 +939,627 @@ export const renderUserList = (profiles, followingIds, currentUserId) => {
     })
 }
 
-const renderFeed = (feedItems, userLikes = []) => {
-    const DOM = getDOM()
-    DOM.grid.innerHTML = ''
+const createFeedCardElement = (item, userLikes = []) => {
+    const date = new Date(item.created_at).toLocaleDateString('pt-BR')
+    let icon = 'fa-gamepad'; let color = 'var(--text-muted)'; let text = 'interagiu com'
+    switch (item.action_type) {
+        case 'PLATINUM': icon = 'fa-trophy'; color = 'var(--gold)'; text = 'PLATINOU'; break
+        case 'COMPLETED': icon = 'fa-check-circle'; color = 'var(--success)'; text = 'ZEROU'; break
+        case 'ADDED': icon = 'fa-plus-circle'; color = 'var(--primary)'; text = 'ADICIONOU'; break
+        case 'WISHLIST': icon = 'fa-star'; color = 'var(--warning)'; text = 'DESEJA'; break
+    }
 
-    if (!feedItems || feedItems.length === 0) {
-        DOM.grid.innerHTML = '<div class="empty-state" style="grid-column: 1/-1; text-align: center; padding: 60px; color: var(--text-muted);"><i class="fa-solid fa-satellite-dish fa-3x" style="margin-bottom: 20px; opacity: 0.3;"></i><p>O silêncio reina no éter...</p></div>'
+    const isLiked = userLikes.includes(item.id)
+    const heartClass = isLiked ? 'fa-solid fa-heart' : 'fa-regular fa-heart'
+    const likeBtnColor = isLiked ? 'var(--danger)' : '#666'
+    const likeBtnClass = isLiked ? 'liked' : ''
+
+    const card = document.createElement('div')
+    card.className = 'feed-card glass-panel'
+    card.dataset.feedId = String(item.id ?? '')
+
+    const header = document.createElement('div')
+    header.className = 'feed-header'
+
+    const userDiv = document.createElement('div')
+    userDiv.className = 'feed-user'
+
+    const rawFeedNick = String(item.user_nickname || 'Gamer')
+    const avatar = document.createElement('img')
+    avatar.className = 'feed-avatar'
+    avatar.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(rawFeedNick)}&background=random`
+    avatar.alt = rawFeedNick
+    avatar.loading = 'lazy'
+    avatar.decoding = 'async'
+    avatar.style.cursor = 'pointer'
+    avatar.addEventListener('click', () => {
+        window.location.href = `?u=${encodeURIComponent(rawFeedNick)}`
+    })
+    avatar.title = 'Ver Perfil'
+
+    const infoDiv = document.createElement('div')
+    const nickSpan = document.createElement('span')
+    nickSpan.className = 'feed-nick'
+    nickSpan.textContent = `@${rawFeedNick}`
+    nickSpan.addEventListener('click', () => {
+        window.location.href = `?u=${encodeURIComponent(rawFeedNick)}`
+    })
+
+    const dateSpan = document.createElement('span')
+    dateSpan.className = 'feed-date'
+    dateSpan.textContent = date
+
+    infoDiv.appendChild(nickSpan)
+    infoDiv.appendChild(dateSpan)
+    userDiv.appendChild(avatar)
+    userDiv.appendChild(infoDiv)
+
+    const badge = document.createElement('div')
+    badge.className = 'feed-badge'
+    badge.style.color = color
+    badge.style.borderColor = color
+
+    const badgeIcon = document.createElement('i')
+    badgeIcon.className = `fa-solid ${icon}`
+    badge.appendChild(badgeIcon)
+    badge.appendChild(document.createTextNode(' ' + text))
+
+    header.appendChild(userDiv)
+    header.appendChild(badge)
+
+    const content = document.createElement('div')
+    content.className = 'feed-content'
+
+    const feedImg = document.createElement('div')
+    feedImg.className = 'feed-img'
+    const safeFeedImg = sanitizeUrl(item.game_image)
+    feedImg.style.backgroundImage = safeFeedImg ? `url('${safeFeedImg.replace(/'/g, '\\\'')}')` : 'none'
+
+    const feedInfo = document.createElement('div')
+    feedInfo.className = 'feed-info'
+    feedInfo.style.flex = '1'
+
+    let gameTitle = item.game_title || 'Jogo sem título'
+    if (typeof gameTitle === 'string' && gameTitle.trim().startsWith('{')) {
+        try {
+            const parsed = JSON.parse(gameTitle)
+            gameTitle = parsed.title || parsed.name || 'Jogo sem título'
+        } catch {
+            console.warn('Failed to parse game_title JSON:', gameTitle)
+        }
+    }
+
+    const h3 = document.createElement('h3')
+    h3.textContent = gameTitle
+
+    const platformBadge = document.createElement('span')
+    platformBadge.className = 'badge'
+    platformBadge.style.marginTop = '5px'
+    platformBadge.style.display = 'inline-block'
+    platformBadge.textContent = item.platform || 'Game'
+
+    feedInfo.appendChild(h3)
+    feedInfo.appendChild(platformBadge)
+
+    const actions = document.createElement('div')
+    actions.className = 'feed-actions'
+    actions.style.cssText = 'display:flex; align-items:flex-end; gap:10px;'
+
+    const likeBtn = document.createElement('button')
+    likeBtn.type = 'button'
+    likeBtn.className = `btn-like ${likeBtnClass}`
+    likeBtn.addEventListener('click', () => window.handleLike?.(likeBtn, item.id))
+    likeBtn.style.cssText = `background:none; border:none; color:${likeBtnColor}; cursor:pointer; font-size:1.2rem; display:flex; align-items:center; gap:5px; transition:0.2s`
+
+    const likeIcon = document.createElement('i')
+    likeIcon.className = heartClass
+
+    const likeCount = document.createElement('span')
+    likeCount.style.fontSize = '0.9rem'
+    likeCount.textContent = item.likes_count || 0
+
+    likeBtn.appendChild(likeIcon)
+    likeBtn.appendChild(likeCount)
+    actions.appendChild(likeBtn)
+
+    content.appendChild(feedImg)
+    content.appendChild(feedInfo)
+    content.appendChild(actions)
+
+    card.appendChild(header)
+    card.appendChild(content)
+    return card
+}
+
+const buildFeedSkeletonMarkup = (count = 2) => Array.from({ length: count }, () => `
+    <div class="feed-card feed-card-skeleton glass-panel" aria-hidden="true">
+        <div class="feed-skeleton-row">
+            <div class="feed-skeleton-avatar"></div>
+            <div class="feed-skeleton-meta">
+                <div class="skeleton-line skeleton-line-md"></div>
+                <div class="skeleton-line skeleton-line-sm"></div>
+            </div>
+        </div>
+        <div class="feed-skeleton-body">
+            <div class="feed-skeleton-thumb"></div>
+            <div class="feed-skeleton-meta">
+                <div class="skeleton-line skeleton-line-lg"></div>
+                <div class="skeleton-line skeleton-line-sm"></div>
+            </div>
+        </div>
+    </div>
+`).join('')
+
+const mountFeedPaginationFooter = (feedContainer, { count, hasMore, loading, error }) => {
+    disconnectFeedObserver()
+    const oldFooter = feedContainer.querySelector('#feedPaginationFooter')
+    if (oldFooter) oldFooter.remove()
+
+    const footer = document.createElement('div')
+    footer.id = 'feedPaginationFooter'
+    footer.className = 'catalog-pagination-footer feed-pagination-footer'
+
+    if (loading) {
+        footer.innerHTML = buildFeedSkeletonMarkup(2)
+        feedContainer.appendChild(footer)
         return
     }
 
+    if (error) {
+        const msg = document.createElement('div')
+        msg.className = 'pagination-error-msg'
+        msg.textContent = error
+        const retryBtn = document.createElement('button')
+        retryBtn.type = 'button'
+        retryBtn.className = 'btn-load-more-subtle'
+        retryBtn.textContent = 'Tentar novamente'
+        retryBtn.addEventListener('click', () => window.loadMoreFeed?.())
+        footer.appendChild(msg)
+        footer.appendChild(retryBtn)
+        feedContainer.appendChild(footer)
+        return
+    }
+
+    if (hasMore) {
+        const sentinel = document.createElement('div')
+        sentinel.id = 'feedLoadSentinel'
+        sentinel.className = 'pagination-sentinel'
+        sentinel.setAttribute('aria-hidden', 'true')
+
+        const meta = document.createElement('div')
+        meta.className = 'pagination-meta'
+        const unit = count === 1 ? 'atividade' : 'atividades'
+        meta.textContent = `Exibindo ${count} ${unit}`
+
+        const btn = document.createElement('button')
+        btn.type = 'button'
+        btn.id = 'btnLoadMoreFeed'
+        btn.className = 'btn-load-more-subtle'
+        btn.textContent = 'Carregar mais'
+        btn.addEventListener('click', () => window.loadMoreFeed?.())
+
+        footer.appendChild(sentinel)
+        footer.appendChild(meta)
+        footer.appendChild(btn)
+        feedContainer.appendChild(footer)
+
+        if (typeof IntersectionObserver !== 'undefined') {
+            feedLoadObserver = new IntersectionObserver(
+                (entries) => {
+                    if (entries.some((entry) => entry.isIntersecting)) {
+                        window.loadMoreFeed?.()
+                    }
+                },
+                { root: null, rootMargin: '400px 0px', threshold: 0.01 },
+            )
+            feedLoadObserver.observe(sentinel)
+        }
+        return
+    }
+
+    if (count > 0) {
+        footer.classList.add('is-complete')
+        const divider = document.createElement('div')
+        divider.className = 'pagination-end-divider'
+        const label = document.createElement('span')
+        label.textContent = getEndOfCatalogLabel('feed', count, false)
+        divider.appendChild(label)
+        footer.appendChild(divider)
+        feedContainer.appendChild(footer)
+    }
+}
+
+const renderFeed = (state) => {
+    const DOM = getDOM()
+    if (!DOM.grid) return
+
+    const feedItems = state.feedData || []
+    const userLikes = state.userLikes || []
+    const feedHasMore = Boolean(state.feedHasMore)
+    const feedLoading = Boolean(state.feedLoading)
+    const feedError = state.feedError || null
+    const likesKey = userLikes.join(',')
+    const firstId = feedItems[0]?.id ?? null
+
+    // Initial loading skeleton before first page arrives
+    if (feedItems.length === 0 && feedLoading) {
+        disconnectFeedObserver()
+        lastFeedRenderedCount = 0
+        lastFeedFirstId = null
+        DOM.grid.innerHTML = `<div class="feed-container">${buildFeedSkeletonMarkup(3)}</div>`
+        return
+    }
+
+    if (feedItems.length === 0) {
+        disconnectFeedObserver()
+        lastFeedRenderedCount = 0
+        lastFeedFirstId = null
+        if (feedError) {
+            DOM.grid.innerHTML = ''
+            const feedContainer = document.createElement('div')
+            feedContainer.className = 'feed-container'
+            mountFeedPaginationFooter(feedContainer, { count: 0, hasMore: false, loading: false, error: feedError })
+            DOM.grid.appendChild(feedContainer)
+            return
+        }
+        DOM.grid.innerHTML = '<div class="empty-state catalog-empty-state"><i class="fa-solid fa-satellite-dish fa-3x"></i><p>O silêncio reina no éter...</p></div>'
+        return
+    }
+
+    const existingContainer = DOM.grid.querySelector('.feed-container')
+    const canAppend =
+        Boolean(existingContainer) &&
+        lastFeedRenderedCount > 0 &&
+        firstId === lastFeedFirstId &&
+        likesKey === lastFeedLikesKey &&
+        feedItems.length >= lastFeedRenderedCount
+
+    if (canAppend) {
+        if (feedItems.length > lastFeedRenderedCount) {
+            const oldFooter = existingContainer.querySelector('#feedPaginationFooter')
+            const fragment = document.createDocumentFragment()
+            feedItems.slice(lastFeedRenderedCount).forEach((item) => {
+                fragment.appendChild(createFeedCardElement(item, userLikes))
+            })
+            if (oldFooter) existingContainer.insertBefore(fragment, oldFooter)
+            else existingContainer.appendChild(fragment)
+            lastFeedRenderedCount = feedItems.length
+        }
+        mountFeedPaginationFooter(existingContainer, {
+            count: feedItems.length,
+            hasMore: feedHasMore,
+            loading: feedLoading,
+            error: feedError,
+        })
+        return
+    }
+
+    DOM.grid.innerHTML = ''
     const feedContainer = document.createElement('div')
     feedContainer.className = 'feed-container'
-    feedContainer.style.gridColumn = '1 / -1'
 
-    feedItems.forEach(item => {
-        const date = new Date(item.created_at).toLocaleDateString('pt-BR')
-        let icon = 'fa-gamepad'; let color = 'var(--text-muted)'; let text = 'interagiu com'
-        switch (item.action_type) {
-            case 'PLATINUM': icon = 'fa-trophy'; color = 'var(--gold)'; text = 'PLATINOU'; break
-            case 'COMPLETED': icon = 'fa-check-circle'; color = 'var(--success)'; text = 'ZEROU'; break
-            case 'ADDED': icon = 'fa-plus-circle'; color = 'var(--primary)'; text = 'ADICIONOU'; break
-            case 'WISHLIST': icon = 'fa-star'; color = 'var(--warning)'; text = 'DESEJA'; break
-        }
-
-        const isLiked = userLikes.includes(item.id)
-        const heartClass = isLiked ? 'fa-solid fa-heart' : 'fa-regular fa-heart'
-        const likeBtnColor = isLiked ? 'var(--danger)' : '#666'
-        const likeBtnClass = isLiked ? 'liked' : ''
-
-        const card = document.createElement('div')
-        card.className = 'feed-card glass-panel'
-
-        // Header
-        const header = document.createElement('div')
-        header.className = 'feed-header'
-
-        const userDiv = document.createElement('div')
-        userDiv.className = 'feed-user'
-
-        const rawFeedNick = String(item.user_nickname || 'Gamer')
-        const avatar = document.createElement('img')
-        avatar.className = 'feed-avatar'
-        avatar.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(rawFeedNick)}&background=random`
-        avatar.style.cursor = 'pointer'
-        avatar.onclick = () => window.location.href = `?u=${encodeURIComponent(rawFeedNick)}`
-        avatar.title = 'Ver Perfil'
-
-        const infoDiv = document.createElement('div')
-        const nickSpan = document.createElement('span')
-        nickSpan.className = 'feed-nick'
-        nickSpan.textContent = `@${rawFeedNick}`
-        nickSpan.onclick = () => window.location.href = `?u=${encodeURIComponent(rawFeedNick)}`
-
-        const dateSpan = document.createElement('span')
-        dateSpan.className = 'feed-date'
-        dateSpan.textContent = date
-
-        infoDiv.appendChild(nickSpan)
-        infoDiv.appendChild(dateSpan)
-        userDiv.appendChild(avatar)
-        userDiv.appendChild(infoDiv)
-
-        const badge = document.createElement('div')
-        badge.className = 'feed-badge'
-        badge.style.color = color
-        badge.style.borderColor = color
-
-        const badgeIcon = document.createElement('i')
-        badgeIcon.className = `fa-solid ${icon}`
-        badge.appendChild(badgeIcon)
-        badge.appendChild(document.createTextNode(' ' + text))
-
-        header.appendChild(userDiv)
-        header.appendChild(badge)
-
-        // Content
-        const content = document.createElement('div')
-        content.className = 'feed-content'
-
-        const feedImg = document.createElement('div')
-        feedImg.className = 'feed-img'
-        const safeFeedImg = sanitizeUrl(item.game_image)
-        feedImg.style.backgroundImage = safeFeedImg ? `url('${safeFeedImg.replace(/'/g, '\\\'')}')` : 'none'
-
-        const feedInfo = document.createElement('div')
-        feedInfo.className = 'feed-info'
-        feedInfo.style.flex = '1'
-
-        // Defensive parsing for game_title (sometimes comes as JSON from DB trigger)
-        let gameTitle = item.game_title || 'Jogo sem título'
-        if (typeof gameTitle === 'string' && gameTitle.trim().startsWith('{')) {
-            try {
-                const parsed = JSON.parse(gameTitle)
-                gameTitle = parsed.title || parsed.name || 'Jogo sem título'
-            } catch {
-                console.warn('Failed to parse game_title JSON:', gameTitle)
-                // Keep original if parse fails
-            }
-        }
-
-        const h3 = document.createElement('h3')
-        h3.textContent = gameTitle
-
-        const platformBadge = document.createElement('span')
-        platformBadge.className = 'badge'
-        platformBadge.style.marginTop = '5px'
-        platformBadge.style.display = 'inline-block'
-        platformBadge.textContent = item.platform || 'Game'
-
-        feedInfo.appendChild(h3)
-        feedInfo.appendChild(platformBadge)
-
-        const actions = document.createElement('div')
-        actions.className = 'feed-actions'
-        actions.style.cssText = 'display:flex; align-items:flex-end; gap:10px;'
-
-        const likeBtn = document.createElement('button')
-        likeBtn.className = `btn-like ${likeBtnClass}`
-        likeBtn.onclick = () => window.handleLike(likeBtn, item.id)
-        likeBtn.style.cssText = `background:none; border:none; color:${likeBtnColor}; cursor:pointer; font-size:1.2rem; display:flex; align-items:center; gap:5px; transition:0.2s`
-
-        const likeIcon = document.createElement('i')
-        likeIcon.className = heartClass
-
-        const likeCount = document.createElement('span')
-        likeCount.style.fontSize = '0.9rem'
-        likeCount.textContent = item.likes_count || 0
-
-        likeBtn.appendChild(likeIcon)
-        likeBtn.appendChild(likeCount)
-        actions.appendChild(likeBtn)
-
-        content.appendChild(feedImg)
-        content.appendChild(feedInfo)
-        content.appendChild(actions)
-
-        card.appendChild(header)
-        card.appendChild(content)
-        feedContainer.appendChild(card)
+    const fragment = document.createDocumentFragment()
+    feedItems.forEach((item) => {
+        fragment.appendChild(createFeedCardElement(item, userLikes))
     })
+    feedContainer.appendChild(fragment)
+
+    lastFeedFirstId = firstId
+    lastFeedRenderedCount = feedItems.length
+    lastFeedLikesKey = likesKey
+
+    mountFeedPaginationFooter(feedContainer, {
+        count: feedItems.length,
+        hasMore: feedHasMore,
+        loading: feedLoading,
+        error: feedError,
+    })
+
     DOM.grid.appendChild(feedContainer)
 }
 
+const createGameCardElement = (game, isShared) => {
+    const card = document.createElement('div')
+    card.className = 'game-card'
+    card.addEventListener('click', () => openGameDetails(game, isShared))
+    card.addEventListener('mouseenter', () => {
+        const bgLayer = document.getElementById('dynamic-bg-layer')
+        if (bgLayer && game.image_url) {
+            bgLayer.style.backgroundImage = `url('${game.image_url}')`
+            bgLayer.classList.add('active')
+        }
+    })
+    card.addEventListener('mouseleave', () => {
+        const bgLayer = document.getElementById('dynamic-bg-layer')
+        if (bgLayer) bgLayer.classList.remove('active')
+    })
 
+    const badgeClass = getBadgeClass(game.status)
+    const bgImage = game.image_url || DEFAULT_GAME_COVER_DATA_URI
 
-const renderGrid = (visibleGames, isShared, totalCount = 0) => {
+    const imgWrapper = document.createElement('div')
+    imgWrapper.className = 'card-img-wrapper'
+
+    const img = document.createElement('div')
+    img.className = 'card-img'
+    img.style.backgroundImage = `url('${bgImage}')`
+
+    const overlay = document.createElement('div')
+    overlay.className = 'card-overlay'
+
+    imgWrapper.appendChild(img)
+    imgWrapper.appendChild(overlay)
+
+    if (game.tags && Array.isArray(game.tags) && game.tags.length > 0) {
+        const { hltb, visibleTags } = parseCardHLTBAndVisibleTags(game.tags)
+
+        if (hltb.main > 0 || hltb.extras > 0 || hltb.comp > 0) {
+            const hltbOverlay = document.createElement('div')
+            hltbOverlay.className = 'hltb-info-overlay'
+
+            let hltbHtml = ''
+            if (hltb.main > 0) hltbHtml += `<div class="hltb-metric" title="Main Story"><i class="fa-solid fa-clock"></i> ${escapeHtml(hltb.main)}h</div>`
+            if (hltb.extras > 0) hltbHtml += `<div class="hltb-metric" title="Main + Extras"><i class="fa-solid fa-plus"></i> ${escapeHtml(hltb.extras)}h</div>`
+            if (hltb.comp > 0) hltbHtml += `<div class="hltb-metric" title="Completionist"><i class="fa-solid fa-trophy"></i> ${escapeHtml(hltb.comp)}h</div>`
+
+            hltbOverlay.innerHTML = hltbHtml
+            imgWrapper.appendChild(hltbOverlay)
+        }
+
+        if (visibleTags.length > 0) {
+            const tagsDiv = document.createElement('div')
+            tagsDiv.className = 'card-tags'
+            visibleTags.forEach((tag) => {
+                const tagSpan = document.createElement('span')
+                tagSpan.className = `mini-tag ${tag.toLowerCase()}`
+                tagSpan.textContent = tag
+                tagsDiv.appendChild(tagSpan)
+            })
+            imgWrapper.appendChild(tagsDiv)
+        }
+    }
+
+    if (game.metacritic && game.metacritic > 0) {
+        const mcBadge = document.createElement('div')
+        mcBadge.className = 'metacritic-badge'
+
+        let mcColor = '#ef4444'
+        if (game.metacritic >= 75) mcColor = '#22c55e'
+        else if (game.metacritic >= 50) mcColor = '#eab308'
+
+        mcBadge.style.cssText = `
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            background: ${mcColor};
+            color: #000;
+            font-weight: bold;
+            font-size: 0.7rem;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-family: var(--font-num);
+            box-shadow: 0 2px 8px rgba(0,0,0,0.4);
+            z-index: 2;
+        `
+        mcBadge.textContent = game.metacritic
+        mcBadge.title = `Metacritic: ${game.metacritic}/100`
+        imgWrapper.appendChild(mcBadge)
+    }
+
+    if (game.status === 'Desejado' && game.latest_deal) {
+        const dealBadge = document.createElement('div')
+        dealBadge.className = 'deal-badge'
+        dealBadge.innerHTML = `<i class="fa-solid fa-tags"></i> ${escapeHtml(game.latest_deal.savings)}% OFF`
+        dealBadge.style.cssText = `
+            position: absolute; top: 10px; right: 10px;
+            background: var(--primary); color: white;
+            font-weight: bold; font-size: 0.7rem;
+            padding: 4px 8px; border-radius: 4px;
+            font-family: var(--font-num);
+            box-shadow: 0 0 10px var(--primary-glow);
+            z-index: 2; animation: pulse 2s infinite;
+        `
+        imgWrapper.appendChild(dealBadge)
+    }
+
+    const body = document.createElement('div')
+    body.className = 'card-body'
+
+    const platform = document.createElement('span')
+    platform.className = 'card-platform'
+    platform.textContent = game.platform || 'Outros'
+
+    const title = document.createElement('h3')
+    title.className = 'card-title'
+    if (game.status === 'Desejado') {
+        const icon = document.createElement('i')
+        icon.className = 'fa-solid fa-star'
+        icon.style.color = 'var(--warning)'
+        icon.style.marginRight = '5px'
+        title.appendChild(icon)
+    }
+    title.appendChild(document.createTextNode(game.title))
+
+    const footer = document.createElement('div')
+    footer.className = 'card-footer'
+
+    const priceTag = document.createElement('div')
+    priceTag.className = 'price-tag'
+
+    let priceDisplay = null
+    if (!isShared) {
+        if (game.status === 'Vendido') {
+            const profit = (game.price_sold || 0) - (game.price_paid || 0)
+            const colorClass = profit >= 0 ? 'text-green' : 'text-danger'
+            const span = document.createElement('span')
+            span.className = colorClass
+            span.style.fontWeight = 'bold'
+            span.textContent = `${profit >= 0 ? '+' : ''} ${formatMoney(profit).replace('R$', '').trim()}`
+            priceTag.appendChild(span)
+            priceDisplay = true
+        } else if (game.status === 'À venda') {
+            const span = document.createElement('span')
+            span.className = 'text-green'
+            span.textContent = formatMoney(game.price_sold)
+            priceTag.appendChild(span)
+            priceDisplay = true
+        } else if (game.status === 'Desejado' && game.latest_deal) {
+            const span = document.createElement('span')
+            span.className = 'text-green'
+            span.style.fontWeight = 'bold'
+            span.innerHTML = `${formatMoney(game.latest_deal.price)} <small style='text-decoration:line-through; color:#666; font-size:0.7em'>${formatMoney(game.latest_deal.retailPrice)}</small>`
+            priceTag.appendChild(span)
+            priceDisplay = true
+        } else if (game.status === 'Desejado') {
+            const span = document.createElement('span')
+            span.style.color = '#666'
+            span.style.fontSize = '0.8em'
+            span.innerHTML = `Alvo: ${formatMoney(game.price_paid)}`
+            priceTag.appendChild(span)
+            priceDisplay = true
+        } else {
+            priceTag.textContent = formatMoney(game.price_paid)
+            priceDisplay = true
+        }
+    } else if (game.status === 'À venda') {
+        const span = document.createElement('span')
+        span.className = 'text-green'
+        span.style.fontWeight = 'bold'
+        span.textContent = formatMoney(game.price_sold)
+        priceTag.appendChild(span)
+        priceDisplay = true
+    }
+
+    if (!priceDisplay) priceTag.style.display = 'none'
+
+    const badge = document.createElement('span')
+    badge.className = `badge ${badgeClass}`
+    badge.textContent = game.status
+
+    footer.appendChild(priceTag)
+    footer.appendChild(badge)
+
+    body.appendChild(platform)
+    body.appendChild(title)
+    body.appendChild(footer)
+
+    card.appendChild(imgWrapper)
+    card.appendChild(body)
+    return card
+}
+
+const mountGridPaginationFooter = (gridEl, loadedCount, totalCount, activeFilter, hasActiveFilters) => {
+    if (gridLoadObserver) {
+        gridLoadObserver.disconnect()
+        gridLoadObserver = null
+    }
+
+    const oldFooter = gridEl.querySelector('#gridPaginationFooter')
+    if (oldFooter) oldFooter.remove()
+
+    const progress = computePaginationProgress(loadedCount, totalCount)
+    if (progress.total === 0) return
+
+    const footer = document.createElement('div')
+    footer.id = 'gridPaginationFooter'
+    footer.className = 'catalog-pagination-footer'
+
+    if (progress.hasMore) {
+        const sentinel = document.createElement('div')
+        sentinel.id = 'gridLoadSentinel'
+        sentinel.className = 'pagination-sentinel'
+        sentinel.setAttribute('aria-hidden', 'true')
+
+        const meta = document.createElement('div')
+        meta.className = 'pagination-meta'
+        const unit = progress.total === 1 ? 'jogo' : 'jogos'
+        meta.textContent = `Exibindo ${progress.loaded} de ${progress.total} ${unit}`
+
+        const track = document.createElement('div')
+        track.className = 'pagination-progress-track'
+        track.setAttribute('role', 'progressbar')
+        track.setAttribute('aria-valuenow', String(progress.percent))
+        track.setAttribute('aria-valuemin', '0')
+        track.setAttribute('aria-valuemax', '100')
+
+        const fill = document.createElement('div')
+        fill.className = 'pagination-progress-fill'
+        fill.style.setProperty('--progress-pct', `${progress.percent}%`)
+        track.appendChild(fill)
+
+        const fallbackBtn = document.createElement('button')
+        fallbackBtn.type = 'button'
+        fallbackBtn.id = 'btnLoadMoreFallback'
+        fallbackBtn.className = 'btn-load-more-subtle'
+        fallbackBtn.textContent = 'Carregar mais'
+        fallbackBtn.addEventListener('click', () => window.loadMoreGames?.())
+
+        footer.appendChild(sentinel)
+        footer.appendChild(meta)
+        footer.appendChild(track)
+        footer.appendChild(fallbackBtn)
+        gridEl.appendChild(footer)
+
+        if (typeof IntersectionObserver !== 'undefined') {
+            gridLoadObserver = new IntersectionObserver(
+                (entries) => {
+                    if (entries.some((entry) => entry.isIntersecting)) {
+                        window.loadMoreGames?.()
+                    }
+                },
+                { root: null, rootMargin: '400px 0px', threshold: 0.01 },
+            )
+            gridLoadObserver.observe(sentinel)
+        }
+    } else {
+        footer.classList.add('is-complete')
+        const divider = document.createElement('div')
+        divider.className = 'pagination-end-divider'
+        const label = document.createElement('span')
+        label.textContent = getEndOfCatalogLabel(activeFilter, progress.total, hasActiveFilters)
+        divider.appendChild(label)
+        footer.appendChild(divider)
+        gridEl.appendChild(footer)
+    }
+}
+
+const appendGridCards = (newGames, isShared, totalCount, activeFilter, hasActiveFilters) => {
+    const DOM = getDOM()
+    if (!DOM.grid || !newGames || newGames.length === 0) return
+
+    const oldFooter = DOM.grid.querySelector('#gridPaginationFooter')
+    const fragment = document.createDocumentFragment()
+    newGames.forEach((game) => {
+        fragment.appendChild(createGameCardElement(game, isShared))
+    })
+
+    if (oldFooter) DOM.grid.insertBefore(fragment, oldFooter)
+    else DOM.grid.appendChild(fragment)
+
+    const loadedCount = DOM.grid.querySelectorAll('.game-card:not(.game-card-skeleton)').length
+    mountGridPaginationFooter(DOM.grid, loadedCount, totalCount, activeFilter, hasActiveFilters)
+    ensureGridResizeObserver(DOM.grid)
+}
+
+const renderGrid = (visibleGames, isShared, totalCount = 0, activeFilter = 'collection', hasActiveFilters = false) => {
     const DOM = getDOM()
     if (!DOM.grid) return
+    disconnectGridObservers()
     DOM.grid.innerHTML = ''
 
     if (visibleGames.length === 0) {
-        DOM.grid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:60px; color:var(--text-muted);"><i class="fa-solid fa-ghost fa-3x" style="margin-bottom:20px; opacity:0.3;"></i><p>Nenhum jogo encontrado nesta seção.</p></div>'
+        DOM.grid.innerHTML = '<div class="catalog-empty-state"><i class="fa-solid fa-ghost fa-3x"></i><p>Nenhum jogo encontrado nesta seção.</p></div>'
         return
     }
 
     const fragment = document.createDocumentFragment()
-
-    visibleGames.forEach(game => {
-        const card = document.createElement('div')
-        card.className = 'game-card'
-        card.onclick = () => openGameDetails(game, isShared)
-        card.onmouseenter = () => {
-            const bgLayer = document.getElementById('dynamic-bg-layer')
-            if (bgLayer && game.image_url) {
-                bgLayer.style.backgroundImage = `url('${game.image_url}')`
-                bgLayer.classList.add('active')
-            }
-        }
-        card.onmouseleave = () => {
-            const bgLayer = document.getElementById('dynamic-bg-layer')
-            if (bgLayer) bgLayer.classList.remove('active')
-        }
-
-        const badgeClass = getBadgeClass(game.status)
-        const bgImage = game.image_url || DEFAULT_GAME_COVER_DATA_URI
-
-        // Image Wrapper
-        const imgWrapper = document.createElement('div')
-        imgWrapper.className = 'card-img-wrapper'
-
-        const img = document.createElement('div')
-        img.className = 'card-img'
-        img.style.backgroundImage = `url('${bgImage}')`
-
-        const overlay = document.createElement('div')
-        overlay.className = 'card-overlay'
-
-        imgWrapper.appendChild(img)
-        imgWrapper.appendChild(overlay)
-
-        if (game.tags && Array.isArray(game.tags) && game.tags.length > 0) {
-            // 1. EXTRACT HLTB DATA & FILTER TAGS (Parser Unificado Case-Insensitive)
-            const { hltb, visibleTags } = parseCardHLTBAndVisibleTags(game.tags)
-
-            // 2. RENDER HLTB RIBBON (Bottom of image)
-            if (hltb.main > 0 || hltb.extras > 0 || hltb.comp > 0) {
-                const hltbOverlay = document.createElement('div')
-                hltbOverlay.className = 'hltb-info-overlay'
-
-                let hltbHtml = ''
-                if (hltb.main > 0) hltbHtml += `<div class="hltb-metric" title="Main Story"><i class="fa-solid fa-clock"></i> ${escapeHtml(hltb.main)}h</div>`
-                if (hltb.extras > 0) hltbHtml += `<div class="hltb-metric" title="Main + Extras"><i class="fa-solid fa-plus"></i> ${escapeHtml(hltb.extras)}h</div>`
-                if (hltb.comp > 0) hltbHtml += `<div class="hltb-metric" title="Completionist"><i class="fa-solid fa-trophy"></i> ${escapeHtml(hltb.comp)}h</div>`
-
-                hltbOverlay.innerHTML = hltbHtml
-                imgWrapper.appendChild(hltbOverlay)
-            }
-
-            // 3. RENDER REMAINING TAGS (Now horizontal in CSS)
-            if (visibleTags.length > 0) {
-                const tagsDiv = document.createElement('div')
-                tagsDiv.className = 'card-tags'
-                visibleTags.forEach(tag => {
-                    const tagSpan = document.createElement('span')
-                    tagSpan.className = `mini-tag ${tag.toLowerCase()}`
-                    tagSpan.textContent = tag
-                    tagsDiv.appendChild(tagSpan)
-                })
-                imgWrapper.appendChild(tagsDiv)
-            }
-        }
-
-        // Metacritic Badge (Top Left)
-        if (game.metacritic && game.metacritic > 0) {
-            const mcBadge = document.createElement('div')
-            mcBadge.className = 'metacritic-badge'
-
-            // Color coding
-            let mcColor = '#ef4444' // red for < 50
-            if (game.metacritic >= 75) mcColor = '#22c55e' // green
-            else if (game.metacritic >= 50) mcColor = '#eab308' // yellow
-
-            mcBadge.style.cssText = `
-                position: absolute;
-                top: 10px;
-                left: 10px;
-                background: ${mcColor};
-                color: #000;
-                font-weight: bold;
-                font-size: 0.7rem;
-                padding: 4px 8px;
-                border-radius: 4px;
-                font-family: var(--font-num);
-                box-shadow: 0 2px 8px rgba(0,0,0,0.4);
-                z-index: 2;
-            `
-            mcBadge.textContent = game.metacritic
-            mcBadge.title = `Metacritic: ${game.metacritic}/100`
-            imgWrapper.appendChild(mcBadge)
-        }
-
-        // --- DEAL BADGE (New) ---
-        if (game.status === 'Desejado' && game.latest_deal) {
-            const dealBadge = document.createElement('div')
-            dealBadge.className = 'deal-badge'
-            dealBadge.innerHTML = `<i class="fa-solid fa-tags"></i> ${escapeHtml(game.latest_deal.savings)}% OFF`
-            dealBadge.style.cssText = `
-                position: absolute; top: 10px; right: 10px;
-                background: var(--primary); color: white;
-                font-weight: bold; font-size: 0.7rem;
-                padding: 4px 8px; border-radius: 4px;
-                font-family: var(--font-num);
-                box-shadow: 0 0 10px var(--primary-glow);
-                z-index: 2; animation: pulse 2s infinite;
-            `
-            imgWrapper.appendChild(dealBadge)
-        }
-
-        // Card Body
-        const body = document.createElement('div')
-        body.className = 'card-body'
-
-        const platform = document.createElement('span')
-        platform.className = 'card-platform'
-        platform.textContent = game.platform || 'Outros'
-
-        const title = document.createElement('h3')
-        title.className = 'card-title'
-        if (game.status === 'Desejado') {
-            const icon = document.createElement('i')
-            icon.className = 'fa-solid fa-star'
-            icon.style.color = 'var(--warning)'
-            icon.style.marginRight = '5px'
-            title.appendChild(icon)
-        }
-        title.appendChild(document.createTextNode(game.title))
-
-        const footer = document.createElement('div')
-        footer.className = 'card-footer'
-
-        const priceTag = document.createElement('div')
-        priceTag.className = 'price-tag'
-
-        let priceDisplay = null
-        if (!isShared) {
-            if (game.status === 'Vendido') {
-                const profit = (game.price_sold || 0) - (game.price_paid || 0)
-                const colorClass = profit >= 0 ? 'text-green' : 'text-danger'
-                const span = document.createElement('span')
-                span.className = colorClass
-                span.style.fontWeight = 'bold'
-                span.textContent = `${profit >= 0 ? '+' : ''} ${formatMoney(profit).replace('R$', '').trim()}`
-                priceTag.appendChild(span)
-                priceDisplay = true
-            } else if (game.status === 'À venda') {
-                const span = document.createElement('span')
-                span.className = 'text-green'
-                span.textContent = formatMoney(game.price_sold)
-                priceTag.appendChild(span)
-                priceDisplay = true
-            } else if (game.status === 'Desejado' && game.latest_deal) {
-                // Wishlist with Deal Found
-                const span = document.createElement('span')
-                span.className = 'text-green'
-                span.style.fontWeight = 'bold'
-                span.innerHTML = `${formatMoney(game.latest_deal.price)} <small style='text-decoration:line-through; color:#666; font-size:0.7em'>${formatMoney(game.latest_deal.retailPrice)}</small>`
-                priceTag.appendChild(span)
-                priceDisplay = true
-            } else if (game.status === 'Desejado') {
-                // Wishlist Target Price
-                const span = document.createElement('span')
-                span.style.color = '#666'
-                span.style.fontSize = '0.8em'
-                span.innerHTML = `Alvo: ${formatMoney(game.price_paid)}`
-                priceTag.appendChild(span)
-                priceDisplay = true
-            } else {
-                priceTag.textContent = formatMoney(game.price_paid)
-                priceDisplay = true
-            }
-        } else {
-            if (game.status === 'À venda') {
-                const span = document.createElement('span')
-                span.className = 'text-green'
-                span.style.fontWeight = 'bold'
-                span.textContent = formatMoney(game.price_sold)
-                priceTag.appendChild(span)
-                priceDisplay = true
-            }
-        }
-
-        if (!priceDisplay) priceTag.style.display = 'none'
-
-        const badge = document.createElement('span')
-        badge.className = `badge ${badgeClass}`
-        badge.textContent = game.status
-
-        footer.appendChild(priceTag)
-        footer.appendChild(badge)
-
-        body.appendChild(platform)
-        body.appendChild(title)
-        body.appendChild(footer)
-
-        card.appendChild(imgWrapper)
-        card.appendChild(body)
-        fragment.appendChild(card)
+    visibleGames.forEach((game) => {
+        fragment.appendChild(createGameCardElement(game, isShared))
     })
 
     DOM.grid.appendChild(fragment)
-
-    // Manual Load More Button Logic (Client-Side)
-    // We rely on the totalCount passed from renderApp
-    const currentItems = visibleGames.length
-
-    // Only show "Load More" if we are viewing less than what is available
-    if (currentItems < totalCount) {
-        const btnDiv = document.createElement('div')
-        btnDiv.style.gridColumn = '1 / -1'
-        btnDiv.style.textAlign = 'center'
-        btnDiv.style.padding = '30px'
-        // Cleaned up styles - should be in CSS but at least less inline noise
-        btnDiv.innerHTML = `<button id="btnLoadMore" class="btn-primary" style="padding:10px 40px; border-radius:30px; font-weight:bold;" onclick="window.loadMoreGames()">CARREGAR MAIS JOGOS (${currentItems} / ${totalCount})</button>`
-        DOM.grid.appendChild(btnDiv)
-    } else if (currentItems > 0 && totalCount > 0) {
-        const endMsg = document.createElement('div')
-        endMsg.style.gridColumn = '1 / -1'
-        endMsg.style.padding = '40px'
-        endMsg.style.textAlign = 'center'
-        endMsg.style.color = '#666'
-        endMsg.style.fontStyle = 'italic'
-        endMsg.textContent = 'Coleção Completa.'
-        DOM.grid.appendChild(endMsg)
-    }
+    mountGridPaginationFooter(DOM.grid, visibleGames.length, totalCount, activeFilter, hasActiveFilters)
+    ensureGridResizeObserver(DOM.grid)
 }
 
 
