@@ -22,7 +22,12 @@ import {
     editHLTBForGame,
     selectHLTBCandidate,
 } from './ui/modals.js'
-import { renderRecommendations } from './ui/recommendations.js'
+import {
+    renderRecommendations,
+    renderDiscoverHub,
+    hideDiscoverHub,
+    renderWishlistDiscoverTeaser,
+} from './ui/recommendations.js'
 import { initCommandPalette, openCommandPalette, closeCommandPalette } from './ui/commandPalette.js'
 
 // Re-exports públicos da Facade ui.js (retrocompatibilidade total)
@@ -193,6 +198,7 @@ export const renderGridSkeleton = (count = 8) => {
 const VIEW_TITLES = {
     collection: 'Coleção',
     wishlist: 'Desejados',
+    discover: 'Descoberta DNA',
     backlog: 'Backlog',
     store: 'À Venda',
     sold: 'Vendidos',
@@ -252,6 +258,7 @@ export const renderApp = (state) => {
     if (controlsPanel) {
         controlsPanel.classList.remove('hidden')
         controlsPanel.classList.toggle('is-feed-mode', state.filter === 'feed')
+        controlsPanel.classList.toggle('is-discover-mode', state.filter === 'discover')
     }
 
     if (isShared) {
@@ -267,6 +274,38 @@ export const renderApp = (state) => {
     const dashboardGrid = document.getElementById('dashboardGrid')
     const summaryStrip = document.getElementById('summaryStrip')
     const mobileSummaryBar = document.getElementById('mobileSummaryBar')
+    const statsSource = state.allGamesStats || state.games || []
+
+    // Guarda de Modo Visitante: Descoberta DNA é exclusiva do dono autenticado
+    if (state.filter === 'discover' && (isShared || !currentUser)) {
+        appStore.setState({ filter: 'collection' })
+        return
+    }
+
+    if (state.filter === 'discover') {
+        disconnectGridObservers()
+        disconnectFeedObserver()
+        lastGridRenderKey = null
+        lastRenderedCount = 0
+        lastFeedRenderedCount = 0
+        lastFeedFirstId = null
+        if (DOM.kpi) DOM.kpi.style.display = 'none'
+        const chartContainer = document.querySelector('.chart-container')
+        if (chartContainer) chartContainer.style.display = 'none'
+        const timeStatsContainer = document.getElementById('timeStatsContainer')
+        if (timeStatsContainer) timeStatsContainer.style.display = 'none'
+        if (summaryStrip) summaryStrip.classList.add('hidden')
+        if (dashboardGrid) dashboardGrid.classList.add('hidden')
+        if (mobileSummaryBar) mobileSummaryBar.classList.add('hidden')
+        if (DOM.grid) DOM.grid.classList.add('hidden')
+        renderWishlistDiscoverTeaser(false)
+        renderMobileBottomNav(state)
+        renderDiscoverHub(statsSource)
+        return
+    }
+
+    hideDiscoverHub()
+    if (DOM.grid) DOM.grid.classList.remove('hidden')
 
     if (state.filter === 'feed') {
         disconnectGridObservers()
@@ -277,8 +316,7 @@ export const renderApp = (state) => {
         if (chartContainer) chartContainer.style.display = 'none'
         const timeStatsContainer = document.getElementById('timeStatsContainer')
         if (timeStatsContainer) timeStatsContainer.style.display = 'none'
-        const recSection = document.getElementById('recommendationsSection')
-        if (recSection) recSection.style.display = 'none'
+        renderWishlistDiscoverTeaser(false)
         if (summaryStrip) summaryStrip.classList.add('hidden')
         if (dashboardGrid) dashboardGrid.classList.add('hidden')
         if (mobileSummaryBar) mobileSummaryBar.classList.add('hidden')
@@ -297,9 +335,6 @@ export const renderApp = (state) => {
     if (DOM.kpi) DOM.kpi.style.display = ''
     const chartContainer = document.querySelector('.chart-container')
     if (chartContainer) chartContainer.style.display = ''
-
-    // Use allGamesStats for calculations if available (Total Collection), otherwise fallback to loaded games
-    const statsSource = state.allGamesStats || state.games || []
 
     // SOURCE OF TRUTH STRATEGY
     // We now use 'statsSource' (allGamesStats) for EVERYTHING, but we slice it for the grid.
@@ -395,13 +430,8 @@ export const renderApp = (state) => {
 
     lastChartMode = state.chartMode
 
-    // Call Recommendation logic if we are on the Wishlist tab
-    if (activeFilter === 'wishlist' && !isShared) {
-        renderRecommendations(statsSource)
-    } else {
-        const recSection = document.getElementById('recommendationsSection')
-        if (recSection) recSection.style.display = 'none'
-    }
+    // Banner-atalho slim na aba Desejados (somente para dono autenticado — devolve a 1ª dobra aos cards)
+    renderWishlistDiscoverTeaser(activeFilter === 'wishlist' && !isShared && Boolean(currentUser))
 
     // CHART DATA SOURCE FIX:
     // ALWAYS use filteredGames (which represents the active Tab + Filters) for the chart.
@@ -1730,6 +1760,9 @@ const openMobileMoreSheet = () => {
         ? `
             <div class="mobile-sheet-section-label">Ferramentas & Social</div>
             <div class="mobile-sheet-grid">
+                <button type="button" class="mobile-sheet-item${activeTab === 'discover' ? ' is-active' : ''}" data-sheet-tab="discover">
+                    <i class="fa-solid fa-dna" style="color:var(--accent-violet)"></i><span>Descoberta DNA</span>
+                </button>
                 <button type="button" class="mobile-sheet-item${activeTab === 'feed' ? ' is-active' : ''}" data-sheet-tab="feed">
                     <i class="fa-solid fa-rss" style="color:#38bdf8"></i><span>Feed Social</span>
                 </button>

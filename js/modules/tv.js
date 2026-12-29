@@ -5,6 +5,7 @@
  */
 
 import { ALL_TV_CHANNELS, normalizeGameTitleKey } from '../utils/tvHelpers.js'
+import { sanitizeUrl } from '../utils/sanitize.js'
 import { openGameDetails, showToast } from './ui.js'
 import {
     tvState,
@@ -108,69 +109,115 @@ const teardownSession = () => {
     resetSessionOnClose()
 }
 
+const mountTVSession = () => {
+    ensureYouTubeAPI()
+    refreshEPGSchedule()
+    setGlobalListeners(true)
+    const api = window.gameTV
+    tvState.tvBox = mountTVShell({
+        onClose: () => api.close(),
+        onTogglePiP: () => api.togglePiP(),
+        onToggleRail: () => api.toggleRail(),
+        onToggleFullscreen: (force) => api.togglePlayerFullscreen(force),
+        onPrev: () => api.prev(),
+        onNext: () => api.next(),
+        onTogglePlayPause: () => api.togglePlayPause(),
+        onToggleMute: () => api.toggleMute(),
+        onOpenDetail: () => {
+            const game = tvState.currentActiveResult?.game
+            if (!game) return
+            if (window.innerWidth > 767 && !tvState.isPiPMode) api.togglePiP(true)
+            openGameDetails(game)
+        },
+        onQuickPlay: async () => {
+            const game = tvState.currentActiveResult?.game
+            if (!game) return
+            try {
+                if (await promoteGameToPlaying(game)) {
+                    showToast(`${game.title} movido para Jogando!`, 'success')
+                    tvState.tvBox?.renderMediaAndContext(tvState.currentActiveResult)
+                }
+            } catch (err) {
+                console.error('Erro ao atualizar status na Game TV:', err)
+                showToast('Erro ao atualizar status do jogo.', 'error')
+            }
+        },
+        onToggleTicker: () => api.toggleTicker(),
+        onSwitchTab: (tab) => api.switchRailTab(tab),
+        onSetChannel: (ch) => api.setChannel(ch),
+        onSetScope: (scope) => api.setScope(scope),
+        onPlayUpNext: (idx) => api.playUpNextGame(idx),
+        onPlayFormat: (fmt) => api.playGameInFormat(fmt),
+        onPlayCandidate: (vid) => api.playSpecificCandidate(vid),
+        onPlayHistory: (idx) => api.playHistory(idx),
+        onFocusChannels: () => {
+            api.switchRailTab('channels')
+            tvState.tvBox?.scrollToRail()
+        },
+        onAddWishlist: () => api.addCurrentToWishlist(),
+        onDismissDiscovery: () => api.dismissCurrentDiscovery(),
+        onRetryChannel: () => {
+            clearTVDiscoveryCache(tvState.currentTVChannel)
+            tvState.discoveryPools[tvState.currentTVChannel] = null
+            tvState.epgSchedule[tvState.currentTVChannel] = null
+            playNext()
+        },
+        onGalleryPrev: () => stepGallerySlide(-1),
+        onGalleryNext: () => stepGallerySlide(1),
+        onGalleryJump: (idx) => jumpGallerySlide(idx),
+        onExitPlaylist: () => api.exitPlaylist(),
+        onSetDiscoveryFormat: (fmtKey) => api.setDiscoveryFormat(fmtKey),
+        onSeekProgress: (e) => api.seekProgress(e),
+    })
+}
+
 window.gameTV = {
     toggle: () => {
         if (tvState.tvBox) return teardownSession()
-        ensureYouTubeAPI()
-        refreshEPGSchedule()
-        setGlobalListeners(true)
-        const api = window.gameTV
-        tvState.tvBox = mountTVShell({
-            onClose: () => api.close(),
-            onTogglePiP: () => api.togglePiP(),
-            onToggleRail: () => api.toggleRail(),
-            onToggleFullscreen: (force) => api.togglePlayerFullscreen(force),
-            onPrev: () => api.prev(),
-            onNext: () => api.next(),
-            onTogglePlayPause: () => api.togglePlayPause(),
-            onToggleMute: () => api.toggleMute(),
-            onOpenDetail: () => {
-                const game = tvState.currentActiveResult?.game
-                if (!game) return
-                if (window.innerWidth > 767 && !tvState.isPiPMode) api.togglePiP(true)
-                openGameDetails(game)
-            },
-            onQuickPlay: async () => {
-                const game = tvState.currentActiveResult?.game
-                if (!game) return
-                try {
-                    if (await promoteGameToPlaying(game)) {
-                        showToast(`${game.title} movido para Jogando!`, 'success')
-                        tvState.tvBox?.renderMediaAndContext(tvState.currentActiveResult)
-                    }
-                } catch (err) {
-                    console.error('Erro ao atualizar status na Game TV:', err)
-                    showToast('Erro ao atualizar status do jogo.', 'error')
-                }
-            },
-            onToggleTicker: () => api.toggleTicker(),
-            onSwitchTab: (tab) => api.switchRailTab(tab),
-            onSetChannel: (ch) => api.setChannel(ch),
-            onSetScope: (scope) => api.setScope(scope),
-            onPlayUpNext: (idx) => api.playUpNextGame(idx),
-            onPlayFormat: (fmt) => api.playGameInFormat(fmt),
-            onPlayCandidate: (vid) => api.playSpecificCandidate(vid),
-            onPlayHistory: (idx) => api.playHistory(idx),
-            onFocusChannels: () => {
-                api.switchRailTab('channels')
-                tvState.tvBox?.scrollToRail()
-            },
-            onAddWishlist: () => api.addCurrentToWishlist(),
-            onDismissDiscovery: () => api.dismissCurrentDiscovery(),
-            onRetryChannel: () => {
-                clearTVDiscoveryCache(tvState.currentTVChannel)
-                tvState.discoveryPools[tvState.currentTVChannel] = null
-                tvState.epgSchedule[tvState.currentTVChannel] = null
-                playNext()
-            },
-            onGalleryPrev: () => stepGallerySlide(-1),
-            onGalleryNext: () => stepGallerySlide(1),
-            onGalleryJump: (idx) => jumpGallerySlide(idx),
-            onExitPlaylist: () => api.exitPlaylist(),
-            onSetDiscoveryFormat: (fmtKey) => api.setDiscoveryFormat(fmtKey),
-            onSeekProgress: (e) => api.seekProgress(e),
-        })
+        mountTVSession()
         playNext()
+    },
+    playDiscoveryGame: (candidate) => {
+        if (!candidate) return
+        const title = String(candidate.name || candidate.title || '').trim()
+        if (!title) return
+        const rawId = candidate.rawgId ?? candidate.id ?? Date.now()
+        const platforms = Array.isArray(candidate.platforms) ? candidate.platforms : []
+        const genres = Array.isArray(candidate.genres) ? candidate.genres : []
+        const tags = Array.isArray(candidate.tags) ? candidate.tags : []
+        const discoveryGame = {
+            id: `disc_${rawId}`,
+            rawgId: rawId,
+            title,
+            name: title,
+            platform: candidate.targetPlatform || platforms[0] || 'PC',
+            targetPlatform: candidate.targetPlatform || platforms[0] || 'PC',
+            platforms,
+            status: 'Descoberta',
+            metacritic: candidate.metacritic || null,
+            rating: candidate.rating || 0,
+            released: candidate.released || '',
+            image_url: sanitizeUrl(candidate.image || candidate.image_url || ''),
+            genres,
+            rawTags: tags,
+            tags: genres.map((g) => `Genre:${g}`),
+            isDiscovery: true,
+            discoveryChannel: 'DISCOVER_DNA',
+        }
+
+        clearVideoPlaylist()
+        tvState.currentTVChannel = 'DISCOVER_DNA'
+        tvState.lastDiscoveryChannel = 'DISCOVER_DNA'
+        tvState.prefetchedItem = null
+
+        if (!tvState.tvBox) {
+            mountTVSession()
+        } else if (tvState.isPiPMode) {
+            tvState.isPiPMode = false
+            tvState.tvBox.syncPiP()
+        }
+
+        playNext(discoveryGame, false)
     },
     close: () => tvState.tvBox && teardownSession(),
     handleEscape: () => {

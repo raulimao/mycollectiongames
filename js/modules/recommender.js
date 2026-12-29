@@ -20,6 +20,8 @@ import {
     resolveHonestPlatform,
     formatHonestPlatformBadge,
     buildUserDNAProfile,
+    buildVisualDNASummary,
+    resolvePlatformTuning,
     scoreAndRankCandidates,
     computeDNASignature,
 } from '../utils/dnaEngine.js'
@@ -49,7 +51,7 @@ const trackSeenKeys = {
     indie: new Set(),
 }
 
-export { PLATFORM_TO_RAWG_IDS, resolveCollectionPlatforms }
+export { PLATFORM_TO_RAWG_IDS, resolveCollectionPlatforms, buildVisualDNASummary, resolvePlatformTuning }
 
 const safeStorageGet = (key) => {
     try {
@@ -129,6 +131,12 @@ export function ignoreGame(id, gameMeta = null) {
         safeStorageSet(IGNORED_META_KEY, JSON.stringify(capped))
     }
 
+    clearRecommendationCache()
+}
+
+export function clearIgnoredGames() {
+    safeStorageRemove(IGNORED_KEY)
+    safeStorageRemove(IGNORED_META_KEY)
     clearRecommendationCache()
 }
 
@@ -264,11 +272,12 @@ export async function getRecommendationTrack(trackKey = 'top', allGames = [], op
     }
 
     const dna = buildDNA(allGames)
-    const platformProfile = resolveCollectionPlatforms(allGames)
+    const platformFilter = options.platformFilter || 'owned'
+    const platformTuning = resolvePlatformTuning(platformFilter, allGames)
     const ignoredIds = getIgnoredGames()
     const ignoredSet = new Set(ignoredIds)
-    const tuning = options.tuning || `p${page}_c${count}`
-    const cacheKey = computeDNASignature(dna, ignoredIds, safeTrack, platformProfile.rawgPlatformsParam, tuning)
+    const tuning = options.tuning || `p${page}_c${count}_pf:${platformTuning.mode}:${platformTuning.platformName || ''}`
+    const cacheKey = computeDNASignature(dna, ignoredIds, safeTrack, platformTuning.rawgPlatformsParam, tuning)
 
     if (!skipCache) {
         const cached = await readTrackCache(cacheKey)
@@ -290,7 +299,7 @@ export async function getRecommendationTrack(trackKey = 'top', allGames = [], op
         let ranked = []
 
         for (let i = 0; i < queries.length; i++) {
-            const rawResults = await fetchDiscoverViaProxy(queries[i], platformProfile.rawgPlatformsParam)
+            const rawResults = await fetchDiscoverViaProxy(queries[i], platformTuning.rawgPlatformsParam)
             if (rawResults.length > 0) {
                 collectedRaw = collectedRaw.concat(rawResults)
                 ranked = scoreAndRankCandidates(collectedRaw, dna, {
@@ -354,12 +363,13 @@ export async function getRecommendations(allGames, countPerTrack = 10) {
     return { topMatch, discovery: [], essentials: [], lazyTracks: true }
 }
 
-export async function loadMoreTrack(trackId, allGames, countPerTrack = 10) {
+export async function loadMoreTrack(trackId, allGames, countPerTrack = 10, options = {}) {
     const safeTrack = ['top', 'discovery', 'essentials', 'indie'].includes(trackId) ? trackId : 'top'
     trackPages[safeTrack] = (trackPages[safeTrack] || 1) + 1
     return getRecommendationTrack(safeTrack, allGames, {
         count: countPerTrack,
         page: trackPages[safeTrack],
+        platformFilter: options.platformFilter || 'owned',
         skipCache: true,
     })
 }

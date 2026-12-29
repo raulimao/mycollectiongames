@@ -861,3 +861,60 @@ export const computeDNASignature = (dnaProfile = {}, ignoredIds = [], trackKey =
 
     return `dna2::${trackKey}::${platformsParam || 'all'}::${tuning || 'default'}::g[${genreSig}]::n[${negSig}]::i[${ignoredSig}]`
 }
+
+/**
+ * Gera resumo visual normalizado (0..100%) do DNA do usuário para o Painel Visual da Fase 14.2.
+ */
+export const buildVisualDNASummary = (dnaProfile = {}, ignoredMetaList = [], allGames = []) => {
+    const genreWeights = dnaProfile?.genreWeights || {}
+    const displayNames = dnaProfile?.displayNames || {}
+    const sorted = Object.entries(genreWeights)
+        .filter(([, v]) => Number(v) > 0)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 5)
+
+    const maxWeight = sorted[0]?.[1] || 1
+    const topGenres = sorted.map(([key, weight]) => ({
+        key,
+        name: displayNames[key] || key,
+        percent: Math.min(100, Math.max(8, Math.round((weight / maxWeight) * 100))),
+    }))
+
+    const { userPlatforms } = resolveCollectionPlatforms(allGames)
+    const topPlatforms = userPlatforms.slice(0, 6)
+    const anchorCount = Array.isArray(dnaProfile?.anchorGames) ? dnaProfile.anchorGames.length : 0
+    const negativeSignalCount = Array.isArray(ignoredMetaList) ? ignoredMetaList.length : 0
+
+    return {
+        topGenres,
+        topPlatforms,
+        anchorCount,
+        negativeSignalCount,
+        avgHours: Number(dnaProfile?.avgHours) || 15,
+    }
+}
+
+/**
+ * Resolve o filtro de sintonia de plataforma ('owned' | '<plataforma específica>' | 'all').
+ */
+export const resolvePlatformTuning = (platformFilter = 'owned', allGames = []) => {
+    const raw = String(platformFilter || 'owned').trim()
+    const low = raw.toLowerCase()
+
+    if (low === 'all' || low === 'todas') {
+        return { mode: 'all', platformName: null, rawgPlatformsParam: '' }
+    }
+
+    if (!raw || low === 'owned' || low === 'minhas') {
+        const { rawgPlatformsParam } = resolveCollectionPlatforms(allGames)
+        return { mode: 'owned', platformName: null, rawgPlatformsParam }
+    }
+
+    const normalized = normalizePlatformName(raw)
+    const mappedIds = PLATFORM_TO_RAWG_IDS[normalized] || PLATFORM_TO_RAWG_IDS[raw] || []
+    return {
+        mode: 'specific',
+        platformName: normalized,
+        rawgPlatformsParam: mappedIds.join(','),
+    }
+}

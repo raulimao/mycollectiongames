@@ -262,3 +262,18 @@ def test_dna_engine_served_with_revalidation():
     assert b"buildUserDNAProfile" in body
 
 
+def test_discover_css_served_with_revalidation():
+    req = urllib.request.Request(
+        f"http://localhost:{TEST_PORT}/css/discover.css",
+        method="GET",
+    )
+    res = urllib.request.urlopen(req, timeout=5)
+    assert res.status == 200
+    assert "text/css" in (res.headers.get("Content-Type") or "").lower()
+    assert "no-cache" in (res.headers.get("Cache-Control") or "").lower()
+    etag = res.headers.get("ETag") or ""
+    assert etag.startswith('"') and etag.endswith('"') and len(etag) >= 10
+    body = res.read()
+    assert b"@layer components" in body
+
+

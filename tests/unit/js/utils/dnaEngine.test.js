@@ -9,6 +9,8 @@ import {
     buildMatchReason,
     scoreAndRankCandidates,
     computeDNASignature,
+    buildVisualDNASummary,
+    resolvePlatformTuning,
 } from '../../../../js/utils/dnaEngine.js'
 
 describe('dnaEngine.js — DESCOBERTA DNA 2.0 Pure Engine', () => {
@@ -324,6 +326,77 @@ describe('dnaEngine.js — DESCOBERTA DNA 2.0 Pure Engine', () => {
 
             expect(sig1).not.toBe(sig2)
             expect(sig1).not.toBe(sig3)
+        })
+    })
+
+    describe('buildVisualDNASummary & resolvePlatformTuning (Fase 14.2)', () => {
+        it('builds normalized 0..100% visual DNA summary with top platforms, anchors and Rocchio signal count', () => {
+            const ignoredMeta = [
+                { id: 901, genres: ['Sports'], tags: ['Football'] },
+                { id: 902, genres: ['Simulation'], tags: ['Management'] },
+            ]
+            const profile = buildUserDNAProfile(sampleLibrary, ignoredMeta)
+            const summary = buildVisualDNASummary(profile, ignoredMeta, sampleLibrary)
+
+            expect(summary.topGenres.length).toBeGreaterThan(0)
+            expect(summary.topGenres.length).toBeLessThanOrEqual(5)
+            expect(summary.topGenres[0].percent).toBe(100)
+            summary.topGenres.forEach((g) => {
+                expect(g.percent).toBeGreaterThanOrEqual(0)
+                expect(g.percent).toBeLessThanOrEqual(100)
+                expect(g.name).toBeTruthy()
+            })
+            expect(summary.topPlatforms).toEqual(expect.arrayContaining(['PlayStation 5', 'Nintendo Switch']))
+            expect(summary.anchorCount).toBeGreaterThanOrEqual(3)
+            expect(summary.negativeSignalCount).toBe(2)
+        })
+
+        it('resolves platform tuning cleanly for owned, specific platform, and all without breaking deterministic indie ranking', () => {
+            const owned = resolvePlatformTuning('owned', sampleLibrary)
+            expect(owned.mode).toBe('owned')
+            expect(owned.rawgPlatformsParam).toContain('187')
+            expect(owned.rawgPlatformsParam).toContain('7')
+
+            const ps5Only = resolvePlatformTuning('PlayStation 5', sampleLibrary)
+            expect(ps5Only.mode).toBe('specific')
+            expect(ps5Only.platformName).toBe('PlayStation 5')
+            expect(ps5Only.rawgPlatformsParam).toBe('187')
+
+            const allPlats = resolvePlatformTuning('all', sampleLibrary)
+            expect(allPlats.mode).toBe('all')
+            expect(allPlats.rawgPlatformsParam).toBe('')
+
+            const profile = buildUserDNAProfile(sampleLibrary)
+            const indieCandidates = [
+                {
+                    id: 801,
+                    name: 'Sea of Stars',
+                    rating: 4.5,
+                    ratings_count: 800,
+                    metacritic: 87,
+                    genres: [{ name: 'Indie' }, { name: 'RPG' }, { name: 'Adventure' }],
+                    tags: [{ name: 'Turn-Based' }],
+                    platforms: [{ platform: { name: 'Nintendo Switch' } }, { platform: { name: 'PC' } }],
+                },
+                {
+                    id: 802,
+                    name: 'Animal Well',
+                    rating: 4.7,
+                    ratings_count: 900,
+                    metacritic: 91,
+                    genres: [{ name: 'Indie' }, { name: 'Adventure' }, { name: 'Action' }],
+                    tags: [{ name: 'Metroidvania' }],
+                    platforms: [{ platform: { name: 'PlayStation 5' } }, { platform: { name: 'PC' } }],
+                },
+            ]
+            const rankedIndie = scoreAndRankCandidates(indieCandidates, profile, {
+                allGames: sampleLibrary,
+                ignoredIds: new Set(),
+                limit: 10,
+                reasonPrefix: 'Pérola Indie em',
+            })
+            expect(rankedIndie).toHaveLength(2)
+            expect(rankedIndie[0].matchScore).toBeGreaterThanOrEqual(75)
         })
     })
 })

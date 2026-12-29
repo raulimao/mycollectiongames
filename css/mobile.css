@@ -603,48 +603,6 @@
         font-size: var(--text-xs);
     }
 
-    /* Recommendations Carousel in Wishlist */
-    .recommendations-section {
-        margin-top: 8px;
-        margin-bottom: 14px;
-        padding: 14px 12px;
-    }
-
-    .recs-filters {
-        overflow-x: auto;
-        scrollbar-width: none;
-        gap: 8px;
-        margin-bottom: 14px;
-        padding-bottom: 2px;
-    }
-
-    .recs-filters::-webkit-scrollbar {
-        display: none;
-    }
-
-    .recs-filters .rec-pill {
-        min-height: 36px;
-        display: inline-flex;
-        align-items: center;
-        white-space: nowrap;
-        flex-shrink: 0;
-    }
-
-    .recs-btn-scroll {
-        display: none;
-    }
-
-    .rec-card {
-        min-width: 230px;
-        max-width: 230px;
-    }
-
-    .rec-btn-ignore {
-        opacity: 1;
-        width: 34px;
-        height: 34px;
-    }
-
     /* Social Feed */
     .feed-container {
         gap: 12px;
@@ -1030,68 +988,9 @@
         order: -1;
     }
 
-    /* #recRadarModal — Zero horizontal overflow & zero outer arrows */
+    /* #recRadarModal — Zero outer arrows on mobile */
     .modal-nav-btn,
     .modal-nav-btn.is-available {
-        display: none;
-    }
-
-    .rec-radar-content {
-        flex-direction: column;
-        overflow-y: auto;
-        overflow-x: hidden;
-    }
-
-    .rec-radar-left {
-        min-width: 0;
-        width: 100%;
-        padding: 16px;
-        flex: none;
-    }
-
-    .rec-radar-close-btn {
-        top: 12px;
-        right: 12px;
-    }
-
-    .rec-radar-header-row {
-        padding-right: 52px;
-        gap: 12px;
-        margin-bottom: 14px;
-    }
-
-    .rec-radar-cover {
-        width: 60px;
-        height: 82px;
-    }
-
-    .rec-radar-title {
-        font-size: 1.05rem;
-    }
-
-    .rec-radar-chart-wrap {
-        height: 210px;
-    }
-
-    .rec-radar-actions {
-        margin-top: 14px;
-    }
-
-    .rec-radar-actions button {
-        min-height: 46px;
-        font-size: 0.85rem;
-    }
-
-    .rec-radar-right {
-        min-height: 220px;
-        width: 100%;
-        border-left: none;
-        border-top: 1px solid rgba(255, 255, 255, 0.08);
-        padding: 12px;
-        flex: none;
-    }
-
-    .rec-radar-right.is-empty {
         display: none;
     }
 

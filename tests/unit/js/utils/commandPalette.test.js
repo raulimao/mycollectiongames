@@ -17,6 +17,7 @@ describe('commandPalette — Construção Contextual & Busca Normalizada (Ctrl+K
             expect.arrayContaining([
                 'nav-collection',
                 'nav-wishlist',
+                'nav-discover',
                 'nav-backlog',
                 'nav-store',
                 'nav-sold',
@@ -56,8 +57,10 @@ describe('commandPalette — Construção Contextual & Busca Normalizada (Ctrl+K
                 'action-filters',
             ])
         )
+        expect(actionIds).not.toContain('nav-discover')
         expect(actionIds).not.toContain('nav-store')
         expect(actionIds).not.toContain('nav-sold')
+        expect(actionIds).not.toContain('nav-discover')
         expect(actionIds).not.toContain('action-add-game')
         expect(actionIds).not.toContain('action-export-excel')
         expect(actionIds).not.toContain('action-feedback')
@@ -68,6 +71,7 @@ describe('commandPalette — Construção Contextual & Busca Normalizada (Ctrl+K
         const items = buildCommandItems({ games: null, isSharedMode: false, isLoggedIn: false })
         const actionIds = items.filter((i) => i.group === 'action').map((i) => i.id)
 
+        expect(actionIds).not.toContain('nav-discover')
         expect(actionIds).not.toContain('action-add-game')
         expect(actionIds).not.toContain('action-export-excel')
         expect(actionIds).not.toContain('action-feedback')
@@ -79,6 +83,9 @@ describe('commandPalette — Construção Contextual & Busca Normalizada (Ctrl+K
 
         const resAccent = filterCommandItems(items, 'colecao')
         expect(resAccent.actions.some((a) => a.id === 'nav-collection')).toBe(true)
+
+        const resDiscover = filterCommandItems(items, 'descoberta dna')
+        expect(resDiscover.actions.some((a) => a.id === 'nav-discover')).toBe(true)
 
         const resGraph = filterCommandItems(items, 'graficos')
         expect(resGraph.actions.some((a) => a.id === 'action-analytics')).toBe(true)

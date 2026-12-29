@@ -643,21 +643,43 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         expect(tracker.interceptedRequests.length).toBe(tracker.supabaseRequests.length)
     })
 
-    test('5. Sugestões (Recommender DNA 2.0): lazy tracks (1 call cold start), exclude_additions, Match % calibrado, badge honesto e Wishlist', async ({
+    test('5. Hub Descoberta DNA 2026: teaser slim em Desejados, 1 call cold start, lazy tracks, 4 ações (+Desejados, Já Tenho, Não é pra mim, Ver na Game TV) e Modal Radar', async ({
         page,
     }) => {
         const pageErrors = []
+        const consoleErrors = []
         page.on('pageerror', (err) => pageErrors.push(err.message))
+        page.on('console', (msg) => {
+            if (msg.type() === 'error') consoleErrors.push(msg.text())
+        })
 
         const { tracker } = await setupMockSupabase(page)
+        await page.route('**/proxy/youtube', (route) =>
+            route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify({ videoId: 'dQw4w9WgXcQ', videoIds: ['dQw4w9WgXcQ', 'uHGShqcAHlQ'] }),
+            })
+        )
+        await page.route('https://www.youtube.com/iframe_api', (route) =>
+            route.fulfill({ status: 200, contentType: 'application/javascript', body: '' })
+        )
+
         await page.goto('/')
         await expect(page.locator('#globalLoader')).toHaveClass(/hidden/, { timeout: 15000 })
         await expect(page.locator('#appContainer')).toBeVisible()
 
-        // Ir para aba Desejados onde o Recommender é renderizado
-        await page.click('button.tab-btn[data-tab="wishlist"]')
-        const silksongCard = page.locator('#carousel-top .rec-card', { hasText: 'Hollow Knight: Silksong' }).first()
-        await expect(silksongCard).toBeVisible()
+        // 5a. Aba Desejados limpa com banner-atalho slim (#wishlistDiscoverTeaser) e cards na 1ª dobra
+        await page.click('#desktopSidebar .tab-btn[data-tab="wishlist"]')
+        await expect(page.locator('#wishlistDiscoverTeaser')).toBeVisible()
+        await expect(page.locator('#discoverHubSection')).toHaveCount(0)
+        await expect(page.locator('.game-card', { hasText: 'Metroid Prime 4' })).toBeVisible()
+
+        // 5b. Clicar em 'Abrir Descoberta DNA' abre o novo Hub dedicado
+        await page.click('#btnOpenDiscoverFromWishlist')
+        await expect(page.locator('#discoverHubSection')).toBeVisible()
+        await expect(page.locator('.dna-profile-panel')).toBeVisible()
+        await expect(page.locator('#dnaHeroCard')).toBeVisible({ timeout: 10000 })
 
         // Cold start otimizado: exatamente 1 chamada /proxy/rawg/discover com exclude_additions: true e slug oficial RPG
         expect(tracker.discoverCalls.length).toBe(1)
@@ -665,51 +687,90 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         expect(String(tracker.discoverCalls[0].genres || '')).toContain('role-playing-games-rpg')
         expect(String(tracker.discoverCalls[0].genres || '')).not.toMatch(/(?:^|,)role-playing-games(?:,|$)/)
 
-        // Match % calibrado (>= 75%, fim dos anéis vermelhos 47-49%)
-        const silksongScore = Number(await silksongCard.locator('.rec-score-inner').innerText())
-        expect(silksongScore).toBeGreaterThanOrEqual(75)
+        // Hero Match #1 com score calibrado >= 75% e explicação rastreável real
+        const heroMatchText = await page.locator('#dnaHeroCard .dna-match-badge').innerText()
+        const heroScore = Number(heroMatchText.replace(/[^0-9]/g, ''))
+        expect(heroScore).toBeGreaterThanOrEqual(75)
+        await expect(page.locator('#dnaHeroCard .dna-hero-reason')).toContainText(/Elden Ring|Zelda/)
 
-        // Badge de plataforma honesto no card (Silksong existe no Switch -> 'Nintendo Switch +2')
-        const badge = silksongCard.locator('.rec-platform-badge')
-        await expect(badge).toBeVisible()
-        await expect(badge).toContainText('Nintendo Switch +2')
-        await expect(badge).toHaveAttribute('title', 'Nintendo Switch, PC, PlayStation 5')
+        // Badge de plataforma honesto: Silksong mostra 'Nintendo Switch +2' e Factorio (só PC) NÃO fabrica 'Nintendo Switch'
+        const silksongEl = page.locator('#discoverHubSection [data-dna-action="open-modal"]', { hasText: 'Hollow Knight: Silksong' }).first()
+        await expect(silksongEl).toBeVisible()
+        await expect(silksongEl.locator('.rec-platform-badge')).toContainText('Nintendo Switch +2')
 
-        // Candidato exclusivamente PC NÃO fabrica 'Nintendo Switch'
-        const factorioCard = page.locator('#carousel-top .rec-card', { hasText: 'Factorio: Space Age' }).first()
-        await expect(factorioCard).toBeVisible()
-        const factorioBadge = factorioCard.locator('.rec-platform-badge')
-        await expect(factorioBadge).toContainText('PC')
-        await expect(factorioBadge).not.toContainText('Nintendo Switch')
+        const factorioEl = page.locator('#discoverHubSection [data-dna-action="open-modal"]', { hasText: 'Factorio: Space Age' }).first()
+        await expect(factorioEl).toBeVisible()
+        await expect(factorioEl.locator('.rec-platform-badge')).toContainText('PC')
+        await expect(factorioEl.locator('.rec-platform-badge')).not.toContainText('Nintendo Switch')
 
-        // Lazy Tracks: clicar em 'Novos Horizontes' e 'Clássicos' carrega sob demanda (sem abas desaparecidas!)
-        await page.click('.recs-filters .rec-pill[data-filter="discovery"]')
-        await expect(page.locator('#carousel-discovery .rec-card:not(.rec-load-more)').first()).toBeVisible({ timeout: 8000 })
+        // 5c. Lazy Tracks sob demanda (Novos Horizontes, Clássicos 85+, Pérolas Indie) + filtro de plataforma
+        await page.click('[data-dna-action="select-track"][data-dna-track="discovery"]')
+        await expect(page.locator('#dnaHeroCard')).toBeVisible({ timeout: 8000 })
         expect(tracker.discoverCalls.length).toBeGreaterThanOrEqual(2)
 
-        await page.click('.recs-filters .rec-pill[data-filter="essentials"]')
-        await expect(page.locator('#carousel-essentials .rec-card:not(.rec-load-more)').first()).toBeVisible({ timeout: 8000 })
+        await page.click('[data-dna-action="select-track"][data-dna-track="essentials"]')
+        await expect(page.locator('#dnaHeroCard')).toBeVisible({ timeout: 8000 })
 
-        // Voltar para Top Match e abrir modal de detalhes (#recRadarModal) confirmando chips de plataformas
-        await page.click('.recs-filters .rec-pill[data-filter="top"]')
-        await silksongCard.click()
+        await page.click('[data-dna-action="select-track"][data-dna-track="indie"]')
+        await expect(page.locator('#dnaHeroCard')).toBeVisible({ timeout: 8000 })
+
+        await page.click('[data-dna-action="select-platform"][data-dna-platform="PlayStation 5"]')
+        await expect(page.locator('#dnaHeroCard')).toBeVisible({ timeout: 8000 })
+        await page.click('[data-dna-action="select-platform"][data-dna-platform="owned"]')
+        await page.click('[data-dna-action="select-track"][data-dna-track="top"]')
+        await expect(page.locator('#dnaHeroCard')).toBeVisible({ timeout: 8000 })
+
+        // 5d. Ação '+ Desejados' em Hollow Knight: Silksong -> POST games status='Desejado'
+        const silksongWishlistBtn = page
+            .locator('#discoverHubSection [data-dna-action="open-modal"]', { hasText: 'Hollow Knight: Silksong' })
+            .first()
+            .locator('[data-dna-action="add-wishlist"]')
+        await silksongWishlistBtn.click()
+        await expect
+            .poll(() => tracker.mutations.some((m) => m.method === 'POST' && m.table === 'games' && m.body[0]?.status === 'Desejado'))
+            .toBe(true)
+        const wishMutation = tracker.mutations.find((m) => m.method === 'POST' && m.table === 'games' && m.body[0]?.status === 'Desejado')
+        expect(wishMutation.body[0].title).toBe('Hollow Knight: Silksong')
+        expect(wishMutation.body[0].platform).toBe('Nintendo Switch')
+
+        // 5e. Ação 'Já Tenho' em Astral Chain 2 -> POST games status='Coleção' e remove card
+        const astralEl = page.locator('#discoverHubSection [data-dna-action="open-modal"]', { hasText: 'Astral Chain 2' }).first()
+        await expect(astralEl).toBeVisible()
+        await astralEl.locator('[data-dna-action="mark-owned"]').click()
+        await expect
+            .poll(() => tracker.mutations.some((m) => m.method === 'POST' && m.table === 'games' && m.body[0]?.status === 'Coleção'))
+            .toBe(true)
+        const ownedMutation = tracker.mutations.find((m) => m.method === 'POST' && m.table === 'games' && m.body[0]?.status === 'Coleção')
+        expect(ownedMutation.body[0].title).toBe('Astral Chain 2')
+
+        // 5f. Ação 'Não é pra mim' em Blue Prince -> grava Rocchio meta e remove card
+        const blueEl = page.locator('#discoverHubSection [data-dna-action="open-modal"]', { hasText: 'Blue Prince' }).first()
+        await expect(blueEl).toBeVisible()
+        await blueEl.locator('[data-dna-action="ignore-rec"]').click()
+        await expect(blueEl).toHaveCount(0)
+        const ignoredState = await page.evaluate(() => ({
+            ids: JSON.parse(localStorage.getItem('recommender_ignored') || '[]'),
+            meta: JSON.parse(localStorage.getItem('recommender_ignored_meta') || '[]'),
+        }))
+        expect(ignoredState.ids).toContain(91002)
+        expect(ignoredState.meta.some((m) => m.id === 91002)).toBe(true)
+
+        // 5g. Modal #recRadarModal 2026: capa íntegra, navegação ArrowRight, zero iframe start=600 e 'Ver na Game TV'
+        await page.locator('#dnaHeroCard').click()
         await expect(page.locator('#recRadarModal')).not.toHaveClass(/hidden/)
-        await expect(page.locator('#recRadarMeta .rec-modal-platform-chip.is-target')).toHaveText('Nintendo Switch')
-        await expect(page.locator('#recRadarMeta .rec-modal-platform-chip')).toHaveCount(3)
+        await expect(page.locator('#recRadarModal iframe[src*="start=600"]')).toHaveCount(0)
+        const firstModalTitle = await page.locator('#recRadarTitle').innerText()
+        await page.keyboard.press('ArrowRight')
+        await expect(page.locator('#recRadarTitle')).not.toHaveText(firstModalTitle)
 
-        // Fechar modal e clicar em '+ Desejo' no card para enviar POST /rest/v1/games com a plataforma correta
-        await page.keyboard.press('Escape')
+        await page.click('#recRadarTvBtn')
         await expect(page.locator('#recRadarModal')).toHaveClass(/hidden/)
-
-        await silksongCard.locator('button', { hasText: 'Desejo' }).click()
-        await expect.poll(() => tracker.mutations.some((m) => m.method === 'POST' && m.table === 'games')).toBe(true)
-
-        const postMutation = tracker.mutations.find((m) => m.method === 'POST' && m.table === 'games')
-        expect(postMutation.body[0].title).toBe('Hollow Knight: Silksong')
-        expect(postMutation.body[0].platform).toBe('Nintendo Switch')
-        expect(postMutation.body[0].status).toBe('Desejado')
+        await expect(page.locator('#gameTVModal')).toBeVisible({ timeout: 10000 })
+        await page.keyboard.press('Escape')
+        await expect(page.locator('#gameTVModal')).toHaveCount(0)
 
         expect(pageErrors).toEqual([])
+        expect(consoleErrors).toEqual([])
         expect(tracker.interceptedRequests.length).toBe(tracker.supabaseRequests.length)
     })
 
@@ -816,9 +877,18 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await expect(timeStats).toBeVisible()
         await expect(timeStats).toContainText('35h')
 
-        // Command Palette no Modo Visitante oculta ações exclusivas do dono
+        // Fase 14.2: Descoberta DNA e teaser em Desejados permanecem 100% ocultos no Modo Visitante
+        await expect(page.locator('#desktopSidebar .tab-btn[data-tab="discover"]')).toBeHidden()
+        await page.click('#desktopSidebar .tab-btn[data-tab="wishlist"]')
+        await expect(page.locator('#wishlistDiscoverTeaser')).toBeHidden()
+        await page.click('#desktopSidebar .tab-btn[data-tab="collection"]')
+
+        // Command Palette no Modo Visitante oculta ações exclusivas do dono (incluindo Descoberta DNA)
         await page.keyboard.press('Control+k')
         await expect(page.locator('#commandPaletteModal')).toBeVisible()
+        await page.fill('#commandPaletteInput', 'Descoberta DNA')
+        await expect(page.locator('#commandPaletteList [data-cmd-id="nav-discover"]')).toHaveCount(0)
+        await expect(page.locator('#commandPaletteList')).toContainText('Nenhum comando ou jogo encontrado')
         await page.fill('#commandPaletteInput', 'Novo Jogo')
         await expect(page.locator('#commandPaletteList')).not.toContainText('+ Novo Jogo')
         await page.fill('#commandPaletteInput', 'Exportar')
@@ -1055,11 +1125,29 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             expect(detailModalMetrics.closeRight).toBeLessThanOrEqual(detailModalMetrics.vw)
             await page.click('#gameDetailModal .modal-floating-close')
 
-            // 8e. Bottom Nav -> Desejados + Modal #recRadarModal sem overflow horizontal
+            // 8e. Bottom Nav -> Desejados (teaser slim) -> Mais -> Descoberta DNA + #recRadarModal sem overflow horizontal
             await page.click('#mobileBottomNav [data-mobile-tab="wishlist"]')
-            const silksongCard = page.locator('#carousel-top .rec-card', { hasText: 'Hollow Knight: Silksong' }).first()
-            await expect(silksongCard).toBeVisible()
-            await silksongCard.click()
+            await expect(page.locator('#wishlistDiscoverTeaser')).toBeVisible()
+
+            await page.click('#mobileBottomNav [data-mobile-action="open-more"]')
+            await expect(page.locator('#mobileMoreSheet')).not.toHaveClass(/hidden/)
+            await page.click('#mobileMoreSheet [data-sheet-tab="discover"]')
+            await expect(page.locator('#discoverHubSection')).toBeVisible()
+            await expect(page.locator('#dnaHeroCard')).toBeVisible({ timeout: 10000 })
+
+            const discoverMobileMetrics = await page.evaluate(() => {
+                const btns = [...document.querySelectorAll('#discoverHubSection .dna-action-btn, #discoverHubSection .dna-pill-btn')]
+                const minBtnHeight = btns.reduce((min, b) => Math.min(min, Math.round(b.getBoundingClientRect().height)), 999)
+                return {
+                    scrollWidth: document.documentElement.scrollWidth,
+                    innerWidth: window.innerWidth,
+                    minBtnHeight,
+                }
+            })
+            expect(discoverMobileMetrics.scrollWidth).toBeLessThanOrEqual(discoverMobileMetrics.innerWidth)
+            expect(discoverMobileMetrics.minBtnHeight).toBeGreaterThanOrEqual(42)
+
+            await page.locator('#dnaHeroCard').click()
             await expect(page.locator('#recRadarModal')).not.toHaveClass(/hidden/)
             const recModalMetrics = await page.evaluate(() => {
                 const mc = document.querySelector('#recRadarModal .modal-content')

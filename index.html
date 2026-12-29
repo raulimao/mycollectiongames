@@ -28,6 +28,7 @@
     <link rel="stylesheet" href="css/style.css">
     <link rel="stylesheet" href="css/components.css?v=6">
     <link rel="stylesheet" href="css/tv.css">
+    <link rel="stylesheet" href="css/discover.css">
     <link rel="stylesheet" href="css/mobile.css">
 
     <!-- Bibliotecas essenciais pinadas com defer (SheetJS e YouTube IFrame API carregados sob demanda via lazyLoader.js) -->
@@ -109,6 +110,11 @@
 
                 <div class="sidebar-group" data-sidebar-group="media">
                     <div class="sidebar-group-label">Mídia &amp; Social</div>
+                    <button type="button" class="tab-btn sidebar-item sidebar-item-dna" data-tab="discover" data-owner-only="true"
+                        title="Descoberta DNA — Recomendações sob medida">
+                        <i class="fa-solid fa-dna"></i>
+                        <span class="sidebar-label">Descoberta DNA</span>
+                    </button>
                     <button type="button" class="sidebar-item sidebar-item-tv" data-sidebar-action="gametv"
                         onclick="if(window.gameTV) window.gameTV.toggle();" title="Game TV — Vídeos da sua coleção">
                         <i class="fa-solid fa-tv"></i>
