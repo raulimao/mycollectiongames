@@ -29,6 +29,7 @@
     <link rel="stylesheet" href="css/components.css?v=6">
     <link rel="stylesheet" href="css/tv.css">
     <link rel="stylesheet" href="css/discover.css">
+    <link rel="stylesheet" href="css/showcase.css">
     <link rel="stylesheet" href="css/mobile.css">
 
     <!-- Bibliotecas essenciais pinadas com defer (SheetJS e YouTube IFrame API carregados sob demanda via lazyLoader.js) -->
@@ -180,6 +181,16 @@
                             <span>Filtros</span>
                             <span class="fab-badge" id="filterCountBadge" style="display:none">0</span>
                         </button>
+                        <div id="viewModeToggle" class="view-mode-toggle" role="group" aria-label="Modo de visualização">
+                            <button type="button" class="view-mode-btn is-active" data-view-mode="grid" aria-pressed="true" title="Visualização em Grade">
+                                <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="1" y="1" width="6" height="6" rx="1.5"/><rect x="9" y="1" width="6" height="6" rx="1.5"/><rect x="1" y="9" width="6" height="6" rx="1.5"/><rect x="9" y="9" width="6" height="6" rx="1.5"/></svg>
+                                <span>Grade</span>
+                            </button>
+                            <button type="button" class="view-mode-btn" data-view-mode="showcase" aria-pressed="false" title="Vitrine Cinemática">
+                                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M5 2.5v11M11 2.5v11M1.5 6h3.5M1.5 10h3.5M11 6h3.5M11 10h3.5"/></svg>
+                                <span>Vitrine</span>
+                            </button>
+                        </div>
                         <button type="button" id="btnOpenAddModal" class="btn-primary btn-new-game">
                             <i class="fa-solid fa-plus"></i> <span>Novo Jogo</span>
                         </button>

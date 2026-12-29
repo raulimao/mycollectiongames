@@ -219,6 +219,24 @@ window.gameTV = {
 
         playNext(discoveryGame, false)
     },
+    playCollectionGame: (game) => {
+        if (!game) return
+        const title = String(game.title || game.name || '').trim()
+        if (!title) return
+
+        clearVideoPlaylist()
+        tvState.currentTVChannel = 'MIX'
+        tvState.prefetchedItem = null
+
+        if (!tvState.tvBox) {
+            mountTVSession()
+        } else if (tvState.isPiPMode) {
+            tvState.isPiPMode = false
+            tvState.tvBox.syncPiP()
+        }
+
+        playNext(game, false)
+    },
     close: () => tvState.tvBox && teardownSession(),
     handleEscape: () => {
         if (!tvState.tvBox) return false

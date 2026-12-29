@@ -12,6 +12,7 @@ import {
     runViewTransition,
 } from './utils/uiHelpers.js'
 import { computeNextAlignedLimit, FEED_PAGE_SIZE } from './utils/paginationHelpers.js'
+import { VIEW_MODE_STORAGE_KEY, normalizeViewMode } from './utils/showcaseHelpers.js'
 
 import { Diagnostics } from './modules/diagnostics.js'
 
@@ -29,6 +30,7 @@ import {
     openFeedbackModal,
     initCommandPalette,
     closeCommandPalette,
+    handleShowcaseEscape,
     getActiveGridColumnCount,
     getInitialPaginationLimit,
     getLastFilteredTotal,
@@ -69,16 +71,15 @@ let isLoadingMore = false
 window.loadMoreGames = () => {
     if (isLoadingMore) return
 
-    const { filter, paginationLimit } = appStore.get()
-    if (filter === 'feed') return
+    const { filter, viewMode, paginationLimit } = appStore.get()
+    if (filter === 'feed' || filter === 'discover' || normalizeViewMode(viewMode) === 'showcase') return
 
     const totalFiltered = getLastFilteredTotal()
     const currentVisible = Math.max(getLastRenderedCount(), Number(paginationLimit) || 0)
 
     if (totalFiltered <= 0 || currentVisible >= totalFiltered) return
 
-    const cols = getActiveGridColumnCount()
-    const nextLimit = computeNextAlignedLimit(currentVisible, cols, totalFiltered)
+    const nextLimit = computeNextAlignedLimit(currentVisible, getActiveGridColumnCount(), totalFiltered)
     if (nextLimit <= currentVisible) return
 
     isLoadingMore = true
@@ -87,6 +88,40 @@ window.loadMoreGames = () => {
     } finally {
         isLoadingMore = false
     }
+}
+
+window.setViewMode = (mode) => {
+    const nextMode = normalizeViewMode(mode)
+    const { viewMode, filter } = appStore.get()
+    if (nextMode === normalizeViewMode(viewMode) && filter !== 'feed' && filter !== 'discover') return
+
+    try {
+        localStorage.setItem(VIEW_MODE_STORAGE_KEY, nextMode)
+    } catch {
+        /* ignore storage quota/privacy */
+    }
+
+    const patch = { viewMode: nextMode }
+    if (nextMode === 'grid') {
+        patch.paginationLimit = getInitialPaginationLimit('grid')
+    }
+    if (filter === 'feed' || filter === 'discover') {
+        patch.filter = 'collection'
+    }
+
+    runViewTransition(() => appStore.setState(patch))
+
+    if (nextMode === 'showcase' || window.scrollY > 240) {
+        const prefersReduced =
+            typeof window.matchMedia === 'function' &&
+            window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        window.scrollTo({ top: 0, behavior: prefersReduced ? 'auto' : 'smooth' })
+    }
+}
+
+window.toggleViewMode = () => {
+    const current = normalizeViewMode(appStore.get().viewMode)
+    window.setViewMode(current === 'showcase' ? 'grid' : 'showcase')
 }
 
 let isLoadingMoreFeed = false
@@ -569,6 +604,15 @@ const setupGlobalEvents = () => {
     safeClick('btnSidebarFeedback', () => openFeedbackModal())
     initCommandPalette()
 
+    const viewToggle = document.getElementById('viewModeToggle')
+    if (viewToggle) {
+        viewToggle.querySelectorAll('.view-mode-btn[data-view-mode]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                window.setViewMode?.(btn.dataset.viewMode)
+            })
+        })
+    }
+
     // --- RESPONSIVE SLOT: Mantém .glass-header em 1 linha (<= 56px) no Mobile ---
     const syncControlsPanelPlacement = () => {
         const controlsPanel = document.querySelector('.controls-panel')
@@ -795,6 +839,8 @@ const setupGlobalEvents = () => {
             if (document.getElementById('gameTVModal') && window.gameTV?.handleEscape) {
                 if (window.gameTV.handleEscape()) return
             }
+
+            if (handleShowcaseEscape()) return
 
             // Se nenhum modal estiver aberto, tenta fechar notificações
             const { isNotificationsOpen } = appStore.get()

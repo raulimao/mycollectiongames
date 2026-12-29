@@ -1,4 +1,5 @@
 import { appStore } from './store.js'
+import { GameService } from '../services/api.js'
 import { escapeHtml, sanitizeUrl } from '../utils/sanitize.js'
 import { applyChartSliceFilter } from '../utils/chartHelpers.js'
 import { computeHLTBTimeStats, parseCardHLTBAndVisibleTags } from '../utils/hltbStats.js'
@@ -10,6 +11,13 @@ import {
     getEndOfCatalogLabel,
     computePaginationProgress,
 } from '../utils/paginationHelpers.js'
+import { normalizeViewMode } from '../utils/showcaseHelpers.js'
+import {
+    mountShowcaseView,
+    destroyShowcaseView,
+    isShowcaseMounted,
+    handleShowcaseEscape,
+} from './ui/showcase.js'
 import { calculateInvestment, formatMoney, renderKPIs, renderChart, switchChart, clearChartFilter } from './ui/charts.js'
 import {
     modalFocusManager,
@@ -50,6 +58,7 @@ export {
     initCommandPalette,
     openCommandPalette,
     closeCommandPalette,
+    handleShowcaseEscape,
 }
 
 // Cache DOM Helper
@@ -136,6 +145,7 @@ const hasActiveCatalogFilters = (state) => {
 
 const buildGridQueryKey = (state, activeFilter, term, isShared) => JSON.stringify({
     filter: activeFilter,
+    viewMode: normalizeViewMode(state.viewMode),
     term,
     isShared: Boolean(isShared),
     activePlatform: state.activePlatform || null,
@@ -151,7 +161,9 @@ const ensureGridResizeObserver = (gridEl) => {
         if (gridResizeTimer) clearTimeout(gridResizeTimer)
         gridResizeTimer = setTimeout(() => {
             const state = appStore.get()
-            if (state.filter === 'feed') return
+            if (state.filter === 'feed' || state.filter === 'discover') return
+            // Na Vitrine Cinemática os lotes são fixos (8 capítulos) — nunca dispara salto por colunas
+            if (normalizeViewMode(state.viewMode) === 'showcase') return
             const el = document.getElementById('gamesContainer')
             if (!el) return
             const newCols = getActiveGridColumnCount(el)
@@ -172,8 +184,12 @@ const ensureGridResizeObserver = (gridEl) => {
 export const renderGridSkeleton = (count = 8) => {
     const DOM = getDOM()
     if (!DOM.grid) return
+    destroyShowcaseView()
     disconnectGridObservers()
     disconnectFeedObserver()
+    const workspaceMain = document.querySelector('.workspace-main')
+    if (workspaceMain) workspaceMain.classList.remove('is-showcase-active')
+    DOM.grid.classList.remove('is-showcase-mode')
     lastGridRenderKey = null
     lastRenderedCount = 0
     lastFeedRenderedCount = 0
@@ -254,6 +270,23 @@ export const renderApp = (state) => {
     const costTab = document.querySelectorAll('.chart-tab')[3]
     const btnAddGame = document.getElementById('btnOpenAddModal')
     const btnExport = document.getElementById('btnExport')
+    const viewMode = normalizeViewMode(state.viewMode)
+    const isCatalogTab = state.filter !== 'feed' && state.filter !== 'discover'
+    const isShowcaseActive = isCatalogTab && viewMode === 'showcase'
+
+    const workspaceMain = document.querySelector('.workspace-main')
+    if (workspaceMain) {
+        workspaceMain.classList.toggle('is-showcase-active', isShowcaseActive)
+    }
+
+    const viewToggle = document.getElementById('viewModeToggle')
+    if (viewToggle) {
+        viewToggle.querySelectorAll('.view-mode-btn[data-view-mode]').forEach((btn) => {
+            const active = btn.dataset.viewMode === viewMode
+            btn.classList.toggle('is-active', active)
+            btn.setAttribute('aria-pressed', active ? 'true' : 'false')
+        })
+    }
 
     if (controlsPanel) {
         controlsPanel.classList.remove('hidden')
@@ -283,8 +316,10 @@ export const renderApp = (state) => {
     }
 
     if (state.filter === 'discover') {
+        destroyShowcaseView()
         disconnectGridObservers()
         disconnectFeedObserver()
+        if (DOM.grid) DOM.grid.classList.remove('is-showcase-mode')
         lastGridRenderKey = null
         lastRenderedCount = 0
         lastFeedRenderedCount = 0
@@ -308,9 +343,11 @@ export const renderApp = (state) => {
     if (DOM.grid) DOM.grid.classList.remove('hidden')
 
     if (state.filter === 'feed') {
+        destroyShowcaseView()
         disconnectGridObservers()
         lastGridRenderKey = null
         lastRenderedCount = 0
+        if (DOM.grid) DOM.grid.classList.remove('is-showcase-mode')
         if (DOM.kpi) DOM.kpi.style.display = 'none'
         const chartContainer = document.querySelector('.chart-container')
         if (chartContainer) chartContainer.style.display = 'none'
@@ -382,11 +419,68 @@ export const renderApp = (state) => {
     // SORTING
     filteredGames = applySorting(filteredGames, state.advancedFilters.sortBy)
 
-    // Client-Side Pagination Slicing alinhada às colunas reais da grade
-    const activeCols = getActiveGridColumnCount(DOM.grid)
-    const defaultBatch = computeGridBatchSize(activeCols)
     const queryKey = buildGridQueryKey(state, activeFilter, term, isShared)
     const isSameQuery = queryKey === lastGridRenderKey && statsSource === lastStatsSourceRef
+
+    // --- MODO VITRINE 3D ESPACIAL (FULL-BLEED, VIRTUALIZADO EM MEMÓRIA) ---
+    if (isShowcaseActive) {
+        disconnectGridObservers()
+        if (summaryStrip) summaryStrip.classList.add('hidden')
+        if (dashboardGrid) dashboardGrid.classList.add('hidden')
+        if (mobileSummaryBar) mobileSummaryBar.classList.add('hidden')
+        if (DOM.kpi) DOM.kpi.style.display = 'none'
+        if (chartContainer) chartContainer.style.display = 'none'
+        renderWishlistDiscoverTeaser(false)
+        renderMobileBottomNav(state)
+
+        if (DOM.grid) {
+            DOM.grid.classList.add('is-showcase-mode')
+            if (!(isSameQuery && isShowcaseMounted())) {
+                mountShowcaseView(DOM.grid, filteredGames, {
+                    isSharedMode: isShared,
+                    isOwner: Boolean(!isShared && currentUser),
+                    onOpenDetails: (game) => openGameDetails(game, isShared),
+                    onOpenTV: (game) => window.gameTV?.playCollectionGame?.(game),
+                    onChangeStatus: async (game, nextStatus) => {
+                        if (isShared || !currentUser || !game?.id) return false
+                        try {
+                            await GameService.updateGame(game.id, { status: nextStatus })
+                            const currentState = appStore.get()
+                            const nextAll = (currentState.allGamesStats || []).map((item) =>
+                                item.id === game.id ? { ...item, status: nextStatus } : item,
+                            )
+                            const nextGames = (currentState.games || []).map((item) =>
+                                item.id === game.id ? { ...item, status: nextStatus } : item,
+                            )
+                            // Mantém lastStatsSourceRef alinhado para evitar remontagem destrutiva da Vitrine 3D
+                            lastStatsSourceRef = nextAll
+                            appStore.setState({ allGamesStats: nextAll, games: nextGames })
+                            showToast(`Status atualizado para "${nextStatus}".`, 'success')
+                            return true
+                        } catch (err) {
+                            console.error('Erro ao alterar status na Vitrine:', err)
+                            showToast('Não foi possível atualizar o status.', 'error')
+                            return false
+                        }
+                    },
+                })
+            }
+        }
+
+        lastGridRenderKey = queryKey
+        lastStatsSourceRef = statsSource
+        lastFilteredTotal = filteredGames.length
+        lastRenderedCount = filteredGames.length
+        lastChartMode = state.chartMode
+        return
+    }
+
+    // --- MODO GRADE CLÁSSICO ---
+    destroyShowcaseView()
+    if (DOM.grid) DOM.grid.classList.remove('is-showcase-mode')
+
+    const activeCols = getActiveGridColumnCount(DOM.grid)
+    const defaultBatch = computeGridBatchSize(activeCols)
     const rawLimit = Number(state.paginationLimit) > 0 ? Math.floor(Number(state.paginationLimit)) : defaultBatch
     const effectiveLimit = !isSameQuery && rawLimit === 16 && defaultBatch !== 16 ? defaultBatch : rawLimit
     const visibleGames = filteredGames.slice(0, effectiveLimit)
@@ -1576,6 +1670,7 @@ const renderGrid = (visibleGames, isShared, totalCount = 0, activeFilter = 'coll
     if (!DOM.grid) return
     disconnectGridObservers()
     DOM.grid.innerHTML = ''
+    DOM.grid.classList.remove('is-showcase-mode')
 
     if (visibleGames.length === 0) {
         DOM.grid.innerHTML = '<div class="catalog-empty-state"><i class="fa-solid fa-ghost fa-3x"></i><p>Nenhum jogo encontrado nesta seção.</p></div>'

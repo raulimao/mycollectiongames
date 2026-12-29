@@ -33,6 +33,13 @@ const executeCommandItem = (item) => {
         return
     }
 
+    if (type === 'toggle-view-mode') {
+        if (typeof window.toggleViewMode === 'function') {
+            window.toggleViewMode()
+        }
+        return
+    }
+
     if (type === 'analytics') {
         const desktopToggle = document.getElementById('btnToggleDesktopAnalytics')
         const mobileToggle = document.getElementById('btnToggleMobileDashboard')

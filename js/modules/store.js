@@ -2,6 +2,15 @@
  * Gerenciador de Estado Centralizado (Observer Pattern)
  */
 import { Diagnostics } from './diagnostics.js'
+import { VIEW_MODE_STORAGE_KEY, normalizeViewMode } from '../utils/showcaseHelpers.js'
+
+const readPersistedViewMode = () => {
+    try {
+        return typeof localStorage !== 'undefined' ? normalizeViewMode(localStorage.getItem(VIEW_MODE_STORAGE_KEY)) : 'grid'
+    } catch {
+        return 'grid'
+    }
+}
 
 class Store {
     constructor() {
@@ -47,6 +56,7 @@ class Store {
 
             // --- DADOS DE UI ---
             filter: 'collection',
+            viewMode: readPersistedViewMode(),
             searchTerm: '',
             activePlatform: null,
             activeStatus: null,

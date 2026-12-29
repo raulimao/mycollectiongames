@@ -23,6 +23,7 @@ describe('commandPalette — Construção Contextual & Busca Normalizada (Ctrl+K
                 'nav-sold',
                 'nav-feed',
                 'action-tv',
+                'action-toggle-view-mode',
                 'action-analytics',
                 'action-compare',
                 'action-filters',
@@ -52,6 +53,7 @@ describe('commandPalette — Construção Contextual & Busca Normalizada (Ctrl+K
                 'nav-backlog',
                 'nav-feed',
                 'action-tv',
+                'action-toggle-view-mode',
                 'action-analytics',
                 'action-compare',
                 'action-filters',
@@ -86,6 +88,9 @@ describe('commandPalette — Construção Contextual & Busca Normalizada (Ctrl+K
 
         const resDiscover = filterCommandItems(items, 'descoberta dna')
         expect(resDiscover.actions.some((a) => a.id === 'nav-discover')).toBe(true)
+
+        const resVitrine = filterCommandItems(items, 'vitrine')
+        expect(resVitrine.actions.some((a) => a.id === 'action-toggle-view-mode')).toBe(true)
 
         const resGraph = filterCommandItems(items, 'graficos')
         expect(resGraph.actions.some((a) => a.id === 'action-analytics')).toBe(true)

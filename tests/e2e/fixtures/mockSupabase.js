@@ -132,6 +132,7 @@ function createDefaultDb() {
                 price_paid: 89.9,
                 price_sold: 0,
                 metacritic: 94,
+                notes: 'Nota privada secreta da Alice',
                 image_url: 'https://img.local/celeste.png',
                 tags: ['Genre:Platformer', 'hltb:main:8h', 'hltb:extras:14h', 'hltb:100:38h'],
                 created_at: '2026-01-15T12:00:00Z',
@@ -283,6 +284,8 @@ async function setupMockSupabase(page, options = {}) {
                 window.localStorage.setItem(key, JSON.stringify(session))
                 window.localStorage.removeItem('recommender_cache_v3')
                 window.localStorage.removeItem('recommender_ignored')
+                window.localStorage.removeItem('recommender_ignored_meta')
+                window.localStorage.removeItem('gv_view_mode')
             } catch {
                 // ignore
             }
@@ -844,6 +847,18 @@ async function setupMockSupabase(page, options = {}) {
     await page.route('https://cdn.sheetjs.com/**', (route) =>
         route.fulfill({ status: 200, contentType: 'application/javascript', body: 'window.XLSX = window.XLSX || {};' })
     )
+    await page.route('https://api.mymemory.translated.net/**', (route) => {
+        const u = new URL(route.request().url())
+        const q = u.searchParams.get('q') || ''
+        route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ responseData: { translatedText: q }, responseStatus: 200 }),
+        })
+    })
+    await page.route('https://www.cheapshark.com/**', (route) =>
+        route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) })
+    )
     await page.route('https://fonts.googleapis.com/**', (route) =>
         route.fulfill({ status: 200, contentType: 'text/css', body: '' })
     )
@@ -876,6 +891,132 @@ async function setupMockSupabase(page, options = {}) {
             }
         }
         throw lastErr
+    })
+
+    // Mock coerente por título para /proxy/rawg/details (pode ser sobrescrito por rotas específicas nos testes)
+    const buildRichDetailsForTitle = (rawName) => {
+        const name = String(rawName || '').trim()
+        const lower = name.toLowerCase()
+        const makeShots = (slug) => [
+            { image: `https://shots.mock.local/${slug}-1.svg` },
+            { image: `https://shots.mock.local/${slug}-2.svg` },
+            { image: `https://shots.mock.local/${slug}-3.svg` },
+            { image: `https://shots.mock.local/${slug}-4.svg` },
+        ]
+        if (lower.includes('celeste')) {
+            return {
+                name: 'Celeste',
+                description_raw:
+                    'Ajude Madeline a enfrentar seus demônios internos em sua jornada até o topo da Montanha Celeste, um jogo de plataforma de precisão feito à mão com mais de 700 telas desafiadoras.',
+                released: '2018-01-25',
+                developers: [{ name: 'Extremely OK Games' }],
+                publishers: [{ name: 'Maddy Makes Games' }],
+                esrb_rating: { name: 'Everyone 10+' },
+                rating: 4.5,
+                genres: [{ name: 'Platformer' }, { name: 'Indie' }],
+                tags: [{ name: 'Precision Platformer' }, { name: 'Pixel Art' }, { name: 'Great Soundtrack' }],
+                short_screenshots: makeShots('celeste'),
+            }
+        }
+        if (lower.includes('#blud') || lower.includes('blud')) {
+            return {
+                name: '#BLUD',
+                description_raw:
+                    'Salve seus amigos, enfrente o apocalipse vampírico e sobreviva aos horrores do treino de hóquei em um dungeon crawler desenhado à mão com estética de desenho animado dos anos 90.',
+                released: '2024-06-18',
+                developers: [{ name: 'Exit 73 Studios' }],
+                publishers: [{ name: 'Humble Games' }],
+                esrb_rating: { name: 'Teen' },
+                rating: 4.3,
+                genres: [{ name: 'Action' }, { name: 'Adventure' }, { name: 'Indie' }],
+                tags: [{ name: 'Hand-Drawn' }, { name: 'Dungeon Crawler' }, { name: 'Vampires' }],
+                short_screenshots: makeShots('blud'),
+            }
+        }
+        if (lower.includes('bloodborne')) {
+            return {
+                name: 'Bloodborne',
+                description_raw:
+                    'Cace seus pesadelos na cidade gótica de Yharnam, tomada por uma praga ancestral, combinando combate agressivo, atmosfera opressora e exploração interconectada.',
+                released: '2015-03-24',
+                developers: [{ name: 'FromSoftware' }],
+                publishers: [{ name: 'Sony Computer Entertainment' }],
+                esrb_rating: { name: 'Mature' },
+                rating: 4.7,
+                genres: [{ name: 'Action' }, { name: 'RPG' }],
+                tags: [{ name: 'Souls-like' }, { name: 'Gothic Horror' }, { name: 'Dark Fantasy' }],
+                short_screenshots: makeShots('bloodborne'),
+            }
+        }
+        if (lower.includes('hollow knight')) {
+            return {
+                name: 'Hollow Knight',
+                description_raw:
+                    'Forje seu próprio caminho em Hollow Knight, uma aventura de ação clássica em 2D através de um vasto reino subterrâneo interconectado de insetos e heróis.',
+                released: '2017-02-24',
+                developers: [{ name: 'Team Cherry' }],
+                publishers: [{ name: 'Team Cherry' }],
+                esrb_rating: { name: 'Everyone 10+' },
+                rating: 4.6,
+                genres: [{ name: 'Metroidvania' }, { name: 'Action' }, { name: 'Indie' }],
+                tags: [{ name: 'Atmospheric' }, { name: 'Hand-Drawn' }, { name: 'Difficult' }],
+                short_screenshots: makeShots('hollow'),
+            }
+        }
+        if (lower.includes('elden ring')) {
+            return {
+                name: 'Elden Ring',
+                description_raw:
+                    'Erga-se, Maculado, e seja guiado pela graça para portar o poder do Anel Prístino e se tornar um Lorde Prístino nas Terras Intermédias.',
+                released: '2022-02-25',
+                developers: [{ name: 'FromSoftware' }],
+                publishers: [{ name: 'Bandai Namco' }],
+                esrb_rating: { name: 'Mature' },
+                rating: 4.6,
+                genres: [{ name: 'Action' }, { name: 'RPG' }],
+                tags: [{ name: 'Open World' }, { name: 'Souls-like' }, { name: 'Dark Fantasy' }],
+                short_screenshots: makeShots('elden'),
+            }
+        }
+        return {
+            name: name || 'Jogo do Acervo',
+            description_raw: `Exploração completa e desafios marcantes em ${name || 'seu acervo GameVault'}, com visual atmosférico e progressão memorável.`,
+            released: '2023-09-14',
+            developers: [{ name: 'GameVault Studio' }],
+            publishers: [{ name: 'Vault Interactive' }],
+            esrb_rating: { name: 'Teen' },
+            rating: 4.4,
+            genres: [{ name: 'Action' }, { name: 'Adventure' }],
+            tags: [{ name: 'Singleplayer' }, { name: 'Story Rich' }],
+            short_screenshots: makeShots('generic'),
+        }
+    }
+
+    await page.route('https://shots.mock.local/**', (route) => {
+        const url = route.request().url()
+        const palette = url.includes('celeste')
+            ? ['#3b0764', '#0f172a', '#f472b6', 'MOUNT CELESTE']
+            : url.includes('blud')
+                ? ['#4c0519', '#111827', '#f43f5e', '#BLUD ARENA']
+                : url.includes('bloodborne')
+                    ? ['#3f0d12', '#0b0a12', '#f59e0b', 'YHARNAM NIGHT']
+                    : ['#172554', '#0b1020', '#22d3ee', 'GAMEVAULT HD']
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${palette[0]}"/><stop offset="100%" stop-color="${palette[1]}"/></linearGradient></defs><rect width="640" height="360" fill="url(#g)"/><circle cx="490" cy="110" r="130" fill="${palette[2]}" opacity="0.32"/><text x="36" y="314" fill="rgba(255,255,255,0.88)" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="700">${palette[3]}</text></svg>`
+        route.fulfill({ status: 200, contentType: 'image/svg+xml', body: svg })
+    })
+
+    await page.route('**/proxy/rawg/details', async (route) => {
+        let gameName = ''
+        try {
+            gameName = route.request().postDataJSON()?.gameName || ''
+        } catch {
+            gameName = ''
+        }
+        await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ details: { trailers: [], ...buildRichDetailsForTitle(gameName) } }),
+        })
     })
 
     return { db, tracker }

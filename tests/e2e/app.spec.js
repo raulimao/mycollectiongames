@@ -908,13 +908,6 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
                 body: JSON.stringify({ videoId: 'dQw4w9WgXcQ', videoIds: ['dQw4w9WgXcQ'] }),
             })
         })
-        await page.route('**/proxy/rawg/details', async (route) => {
-            await route.fulfill({
-                status: 200,
-                contentType: 'application/json',
-                body: JSON.stringify({ details: { name: 'Hollow Knight', trailers: [], short_screenshots: [] } }),
-            })
-        })
         await page.route('https://www.youtube.com/iframe_api', (route) =>
             route.fulfill({ status: 200, contentType: 'application/javascript', body: '' })
         )
@@ -946,6 +939,29 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
 
         await page.keyboard.press('Escape')
         await expect(page.locator('#gameTVModal')).toHaveCount(0)
+
+        // Fase 15.1 v4: Vitrine 3D Espacial no Modo Visitante exibe sinopse real do Celeste com 0 R$, 0 R$/h, 0 notes e 0 #showcaseStatusSelect
+        await page.click('#viewModeToggle [data-view-mode="showcase"]')
+        await expect(page.locator('#gamesContainer')).toHaveClass(/is-showcase-mode/)
+        await expect(page.locator('#showcaseStage')).toBeVisible()
+        await expect(page.locator('#showcaseDossier')).toBeVisible()
+        await expect(page.locator('#showcaseBgCanvas')).toBeVisible()
+        await expect(page.locator('#summaryStrip')).toBeHidden()
+        await expect(page.locator('.showcase-card-3d')).toHaveCount(2)
+        await expect(page.locator('#showcaseSynopsis')).toContainText('Madeline', { timeout: 6000 })
+        await expect(page.locator('#showcaseEyebrowLine')).toContainText('Extremely OK Games')
+        await expect(page.locator('#showcaseStatusSelect')).toHaveCount(0)
+        await expect(page.locator('#showcaseDossier .showcase-status-badge')).toBeVisible()
+        await expect(page.locator('#showcaseDossier')).not.toContainText('R$')
+        await expect(page.locator('#showcaseDossier')).not.toContainText('/h')
+        await expect(page.locator('#showcaseDossier')).not.toContainText('123,45')
+        await expect(page.locator('#showcaseDossier')).not.toContainText('89,90')
+        await expect(page.locator('#showcaseDossier')).not.toContainText('Nota privada secreta da Alice')
+        await expect(page.locator('#showcaseNoteBlock')).toBeHidden()
+        await expect(page.locator('#showcaseStage')).not.toContainText(/CAP[IÍ]TULO/i)
+        await page.click('#viewModeToggle [data-view-mode="grid"]')
+        await expect(page.locator('#showcaseStage')).toHaveCount(0)
+        await expect(page.locator('#gamesContainer')).not.toHaveClass(/is-showcase-mode/)
 
         expect(pageErrors).toEqual([])
         expect(consoleErrors).toEqual([])
@@ -1027,6 +1043,39 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             await page.goto('http://localhost:5500/')
             await expect(page.locator('#globalLoader')).toHaveClass(/hidden/, { timeout: 15000 })
             await expect(page.locator('#appContainer')).toBeVisible()
+            await expect(page.locator('.game-card')).toHaveCount(3)
+
+            // Fase 15.1 v4: Vitrine 3D Espacial no Mobile (390x844 e 360x800): 0px overflow, hint touch, sem corte de badges, strip de screenshots e botões >= 44px
+            await page.click('#viewModeToggle [data-view-mode="showcase"]')
+            await expect(page.locator('#gamesContainer')).toHaveClass(/is-showcase-mode/)
+            await expect(page.locator('#showcaseStage')).toBeVisible()
+            await expect(page.locator('#showcaseBgCanvas')).toBeVisible()
+            await expect(page.locator('.showcase-card-3d')).toHaveCount(3)
+            await expect(page.locator('#showcaseHint')).toContainText('Arraste para navegar')
+            const firstMobileTitle = await page.locator('#showcaseHudTitle').innerText()
+            const showcaseMobileMetrics = await page.evaluate(() => {
+                const dossier = document.getElementById('showcaseDossier')
+                const dRect = dossier.getBoundingClientRect()
+                const badges = [...dossier.querySelectorAll('.showcase-status-select, .showcase-status-badge, .showcase-highlight-badge')]
+                const anyClippedRight = badges.some((el) => el.getBoundingClientRect().right > dRect.right + 1.5)
+                const btns = [...dossier.querySelectorAll('.showcase-hud-btn')].filter(
+                    (b) => getComputedStyle(b).display !== 'none'
+                )
+                const minBtnHeight = btns.reduce((m, b) => Math.min(m, Math.round(b.getBoundingClientRect().height)), 999)
+                return {
+                    scrollWidth: document.documentElement.scrollWidth,
+                    innerWidth: window.innerWidth,
+                    anyClippedRight,
+                    minBtnHeight,
+                }
+            })
+            expect(showcaseMobileMetrics.scrollWidth).toBeLessThanOrEqual(showcaseMobileMetrics.innerWidth)
+            expect(showcaseMobileMetrics.anyClippedRight).toBe(false)
+            expect(showcaseMobileMetrics.minBtnHeight).toBeGreaterThanOrEqual(44)
+            await page.click('[data-showcase-nav="next"]')
+            await expect(page.locator('#showcaseHudTitle')).not.toHaveText(firstMobileTitle, { timeout: 6000 })
+            await page.click('#viewModeToggle [data-view-mode="grid"]')
+            await expect(page.locator('#showcaseStage')).toHaveCount(0)
             await expect(page.locator('.game-card')).toHaveCount(3)
 
             // 8a. Zero overflow horizontal na Coleção + Header compacto (<= 60px) + 1º card acima da dobra em 2 colunas
@@ -1622,6 +1671,335 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             })
             expect(mobileLayout.fabBottom).toBeLessThanOrEqual(mobileLayout.navTop)
             expect(mobileLayout.scrollWidth).toBeLessThanOrEqual(mobileLayout.innerWidth)
+
+            expect(pageErrors).toEqual([])
+            expect(consoleErrors).toEqual([])
+            expect(cspViolations).toEqual([])
+            await context.close()
+        }
+    })
+
+    test('10. Vitrine 3D Espacial v4 (1440px e Ultrawide 2560px): Topbar íntegra, hierarquia PS5 Hub, Modo Cinema H, Warp R, Scrubber Preview, troca rápida de status, anti-flood e Ctrl+K', async ({
+        browser,
+    }) => {
+        const attachRuntimeGuards = (page) => {
+            const pageErrors = []
+            const consoleErrors = []
+            const cspViolations = []
+            page.on('pageerror', (err) => pageErrors.push(err.message))
+            page.on('console', (msg) => {
+                if (msg.type() === 'error') {
+                    const txt = msg.text()
+                    consoleErrors.push(txt)
+                    if (txt.toLowerCase().includes('content security policy')) {
+                        cspViolations.push(txt)
+                    }
+                }
+            })
+            return { pageErrors, consoleErrors, cspViolations }
+        }
+
+        const makeLandscapeSvgDataUri = (label) =>
+            `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
+                `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360"><rect width="640" height="360" fill="#1e1b4b"/><text x="40" y="200" fill="#fff" font-size="48" font-family="Arial">${label}</text></svg>`
+            )}`
+        const makePortraitSvgDataUri = (label) =>
+            `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
+                `<svg xmlns="http://www.w3.org/2000/svg" width="360" height="480" viewBox="0 0 360 480"><rect width="360" height="480" fill="#172554"/><text x="30" y="260" fill="#fff" font-size="36" font-family="Arial">${label}</text></svg>`
+            )}`
+
+        const userId = 'user-e2e-1'
+        const platforms = ['PlayStation 5', 'Nintendo Switch', 'PC', 'Xbox Series X/S']
+        const collectionGames = Array.from({ length: 30 }, (_, idx) => {
+            const num = String(idx + 1).padStart(2, '0')
+            return {
+                id: `showcase-game-${num}`,
+                user_id: userId,
+                title: `Spatial Odyssey ${num}`,
+                platform: platforms[idx % platforms.length],
+                status: idx === 0 ? 'Jogando' : idx % 4 === 0 ? 'Platinado' : 'Zerado',
+                price_paid: 179.9 + idx * 5,
+                price_sold: 0,
+                hours_played: idx === 0 ? 18 : 0,
+                notes: idx === 0 ? 'Edição de colecionador autografada.' : '',
+                metacritic: idx === 0 ? 91 : 82 + (idx % 16),
+                image_url: idx === 0 ? makeLandscapeSvgDataUri('#BLUD HORIZONTAL') : makePortraitSvgDataUri(`ODYSSEY ${num}`),
+                tags: ['Genre:Action', 'Genre:RPG', 'hltb:main:28h', 'hltb:extras:42h', 'FÍSICO', 'COMPLETO'],
+                created_at: `2026-01-${String((idx % 28) + 1).padStart(2, '0')}T12:00:00Z`,
+            }
+        })
+
+        // --- 10A. Desktop 1440x900 ---
+        {
+            const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+            const page = await context.newPage()
+            const { pageErrors, consoleErrors, cspViolations } = attachRuntimeGuards(page)
+
+            const detailsRequested = []
+            const { tracker } = await setupMockSupabase(page, { replaceGames: collectionGames })
+            await page.route('**/proxy/rawg/details', async (route) => {
+                const body = route.request().postDataJSON() || {}
+                const name = body.gameName || 'Unknown'
+                detailsRequested.push(name)
+                await route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        details: {
+                            name,
+                            description_raw: `<p>Sinopse editorial hidratada de ${name} &amp; aventura espacial épica.</p>`,
+                            released: '2024-06-18',
+                            developers: [{ name: 'Vault Studio' }],
+                            publishers: [{ name: 'Vault Publishing' }],
+                            esrb_rating: { name: 'Teen' },
+                            rating: 4.6,
+                            genres: [{ name: 'Action' }, { name: 'Sci-Fi' }],
+                            tags: [{ name: 'Atmospheric' }, { name: 'Story Rich' }],
+                            short_screenshots: [
+                                { image: `https://shots.local/${encodeURIComponent(name)}-1.png` },
+                                { image: `https://shots.local/${encodeURIComponent(name)}-2.png` },
+                                { image: `https://shots.local/${encodeURIComponent(name)}-3.png` },
+                                { image: `https://shots.local/${encodeURIComponent(name)}-4.png` },
+                            ],
+                        },
+                    }),
+                })
+            })
+            await page.route('https://shots.local/**', (route) =>
+                route.fulfill({
+                    status: 200,
+                    contentType: 'image/png',
+                    body: Buffer.from(
+                        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+                        'base64'
+                    ),
+                })
+            )
+            await page.route('**/proxy/youtube', (route) =>
+                route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({ videoId: 'dQw4w9WgXcQ', videoIds: ['dQw4w9WgXcQ'] }),
+                })
+            )
+            await page.route('**/proxy/hltb', (route) =>
+                route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({ mainStory: 28, mainExtras: 42, completionist: 64 }),
+                })
+            )
+            await page.route('https://www.cheapshark.com/**', (route) =>
+                route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) })
+            )
+            await page.route('https://www.youtube.com/iframe_api', (route) =>
+                route.fulfill({ status: 200, contentType: 'application/javascript', body: '' })
+            )
+
+            await page.goto('http://localhost:5500/')
+            await expect(page.locator('#globalLoader')).toHaveClass(/hidden/, { timeout: 15000 })
+            await expect(page.locator('#appContainer')).toBeVisible()
+            await expect(page.locator('.game-card')).toHaveCount(16)
+
+            // Valida correção Topbar 1440px: #searchInput com largura >= 170px (fim do "Busc" cortado)
+            const searchWidth = await page.evaluate(() =>
+                Math.round(document.getElementById('searchInput')?.getBoundingClientRect().width || 0)
+            )
+            expect(searchWidth).toBeGreaterThanOrEqual(170)
+
+            // Alterna para Vitrine 3D Espacial v4 full-bleed
+            await page.click('#viewModeToggle [data-view-mode="showcase"]')
+            await expect(page.locator('#gamesContainer')).toHaveClass(/is-showcase-mode/)
+            await expect(page.locator('#showcaseStage')).toBeVisible()
+            await expect(page.locator('#showcaseDossier')).toBeVisible()
+            await expect(page.locator('#showcaseBgCanvas')).toBeVisible()
+            await expect(page.locator('#summaryStrip')).toBeHidden()
+            await expect(page.locator('#showcaseStage')).not.toContainText(/CAP[IÍ]TULO/i)
+
+            const persistedMode = await page.evaluate(() => localStorage.getItem('gv_view_mode'))
+            expect(persistedMode).toBe('showcase')
+
+            // Hidratação debounced da sinopse, publisher, ESRB, Custo/h, horas restantes, nota e 4 screenshots clicáveis
+            await expect(page.locator('#showcaseSynopsis')).toContainText(
+                'Sinopse editorial hidratada de Spatial Odyssey 01 & aventura espacial épica.',
+                { timeout: 6000 }
+            )
+            await expect(page.locator('#showcaseEyebrowLine')).toContainText('Vault Studio')
+            await expect(page.locator('#showcaseEyebrowLine')).toContainText('Vault Publishing')
+            await expect(page.locator('#showcaseEyebrowLine')).toContainText('Teen')
+            await expect(page.locator('#showcaseHudMetrics')).toHaveClass(/showcase-metrics-grid/)
+            await expect(page.locator('#showcaseHudMetrics')).toContainText('R$ 6,42/h')
+            await expect(page.locator('#showcaseRemainingLabel')).toContainText('Faltam ~10h para fechar a história')
+            await expect(page.locator('#showcaseNoteBlock')).toContainText('Edição de colecionador autografada.')
+            await expect(page.locator('#showcaseMediaStrip .showcase-media-thumb')).toHaveCount(4)
+            await expect(page.locator('#showcaseNextHint')).toContainText('A seguir: Spatial Odyssey 02')
+
+            // Clicar na 2ª miniatura de screenshot atualiza o backdrop e marca aria-pressed="true"
+            const secondThumb = page.locator('#showcaseMediaStrip .showcase-media-thumb').nth(1)
+            await secondThumb.click()
+            await expect(secondThumb).toHaveAttribute('aria-pressed', 'true')
+            await expect(page.locator('#showcaseBackdropImg')).toHaveAttribute('src', /Spatial%20Odyssey%2001-2\.png/)
+
+            // Modo Cinema (H): ativa .is-cinema-mode, alterna foto com ArrowRight e sai com Escape
+            await page.keyboard.press('h')
+            await expect(page.locator('#showcaseStage')).toHaveClass(/is-cinema-mode/)
+            await expect(page.locator('#showcaseCinemaCaption')).toContainText('Foto 2 / 4')
+            await page.keyboard.press('ArrowRight')
+            await expect(page.locator('#showcaseCinemaCaption')).toContainText('Foto 3 / 4')
+            await page.keyboard.press('Escape')
+            await expect(page.locator('#showcaseStage')).not.toHaveClass(/is-cinema-mode/)
+
+            // Troca Rápida de Status (#showcaseStatusSelect) envia PATCH games sem desmontar Vitrine
+            await page.selectOption('#showcaseStatusSelect', 'Platinado')
+            await expect.poll(
+                () => tracker.mutations.filter((m) => m.method === 'PATCH' && m.table === 'games').length,
+                { timeout: 6000 }
+            ).toBeGreaterThanOrEqual(1)
+            await expect(page.locator('#showcaseStage')).toBeVisible()
+            await expect(page.locator('#showcaseStatusSelect')).toHaveValue('Platinado')
+
+            // Tooltip de Preview no Trilho (#showcaseRailPreview) ao passar o mouse em #showcaseRailTrack
+            const railBox = await page.locator('#showcaseRailTrack').boundingBox()
+            await page.mouse.move(railBox.x + railBox.width / 2, railBox.y + railBox.height * 0.5)
+            await expect(page.locator('#showcaseRailPreview')).toBeVisible()
+            await expect(page.locator('#showcaseRailPreview')).toContainText(/#\d{2} · Spatial Odyssey/)
+            await page.mouse.move(20, 20)
+
+            // Virtualização real, legenda em todas as capas, sem caixa fechada e .is-landscape-art no 1º card
+            const initialMetrics = await page.evaluate(() => {
+                const cards = [...document.querySelectorAll('.showcase-card-3d')]
+                const firstCard = cards[0]
+                const dossierStyle = getComputedStyle(document.getElementById('showcaseDossier'))
+                const allHaveCaption = cards.every((c) => {
+                    const cap = c.querySelector('.showcase-card-caption-title')
+                    return Boolean(cap && cap.textContent.trim().length > 0)
+                })
+                return {
+                    cardCount: cards.length,
+                    counter: document.getElementById('showcaseCounter')?.textContent?.trim(),
+                    title: document.getElementById('showcaseHudTitle')?.textContent?.trim(),
+                    allHaveCaption,
+                    firstIsLandscape: Boolean(firstCard && firstCard.classList.contains('is-landscape-art')),
+                    dossierBorderTop: dossierStyle.borderTopWidth,
+                    has3dTransform: Boolean(
+                        firstCard &&
+                            (firstCard.style.transform.includes('translate3d') ||
+                                getComputedStyle(firstCard).transform.includes('matrix3d'))
+                    ),
+                }
+            })
+            expect(initialMetrics.cardCount).toBeGreaterThanOrEqual(5)
+            expect(initialMetrics.cardCount).toBeLessThanOrEqual(10)
+            expect(initialMetrics.counter).toBe('01 / 30')
+            expect(initialMetrics.title).toBe('Spatial Odyssey 01')
+            expect(initialMetrics.allHaveCaption).toBe(true)
+            expect(initialMetrics.firstIsLandscape).toBe(true)
+            expect(initialMetrics.dossierBorderTop).toBe('0px')
+            expect(initialMetrics.has3dTransform).toBe(true)
+
+            // Performance anti-flood: 4x ArrowDown rápidos não disparam 4 fetches intermediários
+            const countBeforeBurst = detailsRequested.length
+            await page.keyboard.press('ArrowDown')
+            await page.waitForTimeout(40)
+            await page.keyboard.press('ArrowDown')
+            await page.waitForTimeout(40)
+            await page.keyboard.press('ArrowDown')
+            await page.waitForTimeout(40)
+            await page.keyboard.press('ArrowDown')
+            await expect(page.locator('#showcaseHudTitle')).toHaveText('Spatial Odyssey 05', { timeout: 6000 })
+            await expect(page.locator('#showcaseSynopsis')).toContainText('Spatial Odyssey 05', { timeout: 6000 })
+            expect(detailsRequested.length - countBeforeBurst).toBeLessThanOrEqual(2)
+
+            // Warp Aleatório (#btnShowcaseRandom) muda para outro jogo válido
+            const beforeRandomTitle = await page.locator('#showcaseHudTitle').innerText()
+            await page.click('#btnShowcaseRandom')
+            await expect(page.locator('#showcaseHudTitle')).not.toHaveText(beforeRandomTitle, { timeout: 6000 })
+
+            // Voo 3D por wheel atualiza foco
+            const beforeWheelTitle = await page.locator('#showcaseHudTitle').innerText()
+            const stageBox = await page.locator('#showcaseStage').boundingBox()
+            await page.mouse.move(stageBox.x + stageBox.width * 0.72, stageBox.y + stageBox.height / 2)
+            await page.mouse.wheel(0, 620)
+            await expect(page.locator('#showcaseHudTitle')).not.toHaveText(beforeWheelTitle, { timeout: 6000 })
+            await page.waitForTimeout(350)
+
+            // Clique em capa distante no túnel faz a câmera voar até ela (seleção e clique atômicos para evitar reciclagem mid-flight)
+            const distantCardIndex = await page.evaluate(() => {
+                const focused = document.querySelector('.showcase-card-3d.is-focused')
+                const focusedIdx = Number(focused?.dataset.gameIndex ?? 0)
+                const cards = [...document.querySelectorAll('.showcase-card-3d')]
+                const candidate =
+                    cards.find((el) => Number(el.dataset.gameIndex) - focusedIdx >= 2) ||
+                    cards.find((el) => Math.abs(Number(el.dataset.gameIndex) - focusedIdx) >= 2)
+                if (!candidate) return null
+                const idx = Number(candidate.dataset.gameIndex)
+                candidate.click()
+                return idx
+            })
+            expect(distantCardIndex).not.toBeNull()
+            const expectedDistantTitle = `Spatial Odyssey ${String(distantCardIndex + 1).padStart(2, '0')}`
+            await expect(page.locator('#showcaseHudTitle')).toHaveText(expectedDistantTitle, { timeout: 8000 })
+
+            // Testar 'Abrir Ficha' e 'Ver na Game TV' no Dossiê
+            await page.click('#showcaseDossier [data-showcase-action="open-details"]')
+            await expect(page.locator('#gameDetailModal')).not.toHaveClass(/hidden/)
+            await expect(page.locator('#detailTitle')).toContainText(expectedDistantTitle, { ignoreCase: true })
+            await page.keyboard.press('Escape')
+            await expect(page.locator('#gameDetailModal')).toHaveClass(/hidden/)
+
+            await page.click('#showcaseDossier [data-showcase-action="open-tv"]')
+            await expect(page.locator('#gameTVModal')).toBeVisible({ timeout: 10000 })
+            await page.keyboard.press('Escape')
+            await expect(page.locator('#gameTVModal')).toHaveCount(0)
+
+            // Retornar para Grade via Command Palette (Ctrl+K) restaura #summaryStrip e limpa palco 3D
+            await page.keyboard.press('Control+k')
+            await expect(page.locator('#commandPaletteModal')).toBeVisible()
+            await page.fill('#commandPaletteInput', 'Vitrine')
+            await page.click('#commandPaletteList [data-cmd-id="action-toggle-view-mode"]')
+            await expect(page.locator('#showcaseStage')).toHaveCount(0)
+            await expect(page.locator('#gamesContainer')).not.toHaveClass(/is-showcase-mode/)
+            await expect(page.locator('#summaryStrip')).toBeVisible()
+            await expect(page.locator('.game-card')).toHaveCount(16)
+            expect(await page.evaluate(() => localStorage.getItem('gv_view_mode'))).toBe('grid')
+
+            expect(pageErrors).toEqual([])
+            expect(consoleErrors).toEqual([])
+            expect(cspViolations).toEqual([])
+            await context.close()
+        }
+
+        // --- 10B. Ultrawide 2560x1080 (Composição balanceada sem caixa fechada nem vão de 750px) ---
+        {
+            const context = await browser.newContext({ viewport: { width: 2560, height: 1080 } })
+            const page = await context.newPage()
+            const { pageErrors, consoleErrors, cspViolations } = attachRuntimeGuards(page)
+
+            await setupMockSupabase(page, { replaceGames: collectionGames })
+            await page.goto('http://localhost:5500/')
+            await expect(page.locator('#globalLoader')).toHaveClass(/hidden/, { timeout: 15000 })
+            await expect(page.locator('#appContainer')).toBeVisible()
+
+            await page.click('#viewModeToggle [data-view-mode="showcase"]')
+            await expect(page.locator('#showcaseStage')).toBeVisible()
+            await expect(page.locator('#showcaseCounter')).toHaveText('01 / 30')
+            const uwMetrics = await page.evaluate(() => {
+                const stage = document.getElementById('showcaseStage')
+                const dossierRect = document.getElementById('showcaseDossier')?.getBoundingClientRect()
+                const focusedRect = document.querySelector('.showcase-card-3d.is-focused')?.getBoundingClientRect()
+                return {
+                    stageWidth: Math.round(stage?.getBoundingClientRect().width || 0),
+                    cardCount: document.querySelectorAll('.showcase-card-3d').length,
+                    hasChapterText: /CAP[IÍ]TULO/i.test(stage?.textContent || ''),
+                    dossierRight: Math.round(dossierRect?.right || 0),
+                    focusedLeft: Math.round(focusedRect?.left || 0),
+                }
+            })
+            expect(uwMetrics.stageWidth).toBeGreaterThanOrEqual(2200)
+            expect(uwMetrics.cardCount).toBeLessThanOrEqual(10)
+            expect(uwMetrics.hasChapterText).toBe(false)
+            expect(uwMetrics.focusedLeft).toBeGreaterThan(uwMetrics.dossierRight)
+            expect(uwMetrics.focusedLeft - uwMetrics.dossierRight).toBeLessThanOrEqual(520)
 
             expect(pageErrors).toEqual([])
             expect(consoleErrors).toEqual([])

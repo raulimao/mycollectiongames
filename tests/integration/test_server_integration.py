@@ -277,3 +277,20 @@ def test_discover_css_served_with_revalidation():
     assert b"@layer components" in body
 
 
+def test_showcase_assets_served_with_revalidation():
+    expected_assets = (
+        ("/css/showcase.css", "text/css", b"@layer components"),
+        ("/js/utils/showcaseHelpers.js", "javascript", b"buildShowcaseItemModel"),
+        ("/js/modules/ui/showcase.js", "javascript", b"mountShowcaseView"),
+    )
+    for path, mime_sub, marker in expected_assets:
+        req = urllib.request.Request(f"http://localhost:{TEST_PORT}{path}", method="GET")
+        res = urllib.request.urlopen(req, timeout=5)
+        assert res.status == 200, f"{path} retornou {res.status}"
+        assert mime_sub in (res.headers.get("Content-Type") or "").lower()
+        assert "no-cache" in (res.headers.get("Cache-Control") or "").lower()
+        etag = res.headers.get("ETag") or ""
+        assert etag.startswith('"') and etag.endswith('"') and len(etag) >= 10
+        assert marker in res.read()
+
+

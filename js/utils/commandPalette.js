@@ -92,6 +92,16 @@ const BASE_ACTIONS = [
         ownerOnly: false,
     },
     {
+        id: 'action-toggle-view-mode',
+        group: 'action',
+        title: 'Alternar Vitrine Cinemática / Grade',
+        subtitle: 'Trocar entre grade clássica e Vitrine Cinemática',
+        icon: 'fa-solid fa-film',
+        keywords: 'vitrine cinematica grade showcase grid visualizacao scroll',
+        action: { type: 'toggle-view-mode' },
+        ownerOnly: false,
+    },
+    {
         id: 'action-analytics',
         group: 'action',
         title: 'Analytics & Gráficos',
