@@ -327,15 +327,45 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await page.click('#tvEPGChannelList .epg-channel-row[data-tv-channel="MIX"]')
         await expect(page.locator('#tvDiscoveryPill')).toBeHidden({ timeout: 10000 })
 
+        // Fase 18.1: zero autoZapTimeout (fim da trava de 5min), histórico real prev <-> next e Media Session ativa
+        const engineChecks = await page.evaluate(() => ({
+            hasAutoZap: window.gameTV.hasActiveTimer('autoZapTimeout'),
+            msAlbum: navigator.mediaSession?.metadata?.album || null,
+            msTitle: navigator.mediaSession?.metadata?.title || null,
+            msState: navigator.mediaSession?.playbackState || null,
+        }))
+        expect(engineChecks.hasAutoZap).toBe(false)
+        if (engineChecks.msAlbum !== null) {
+            expect(engineChecks.msAlbum).toBe('GameVault TV')
+            expect(engineChecks.msTitle).toBeTruthy()
+        }
+
+        // Navegação fiel prev() -> next() via cursor real goHistoryForward()
+        const beforeBackTitle = (await page.locator('#tvContextTitle').textContent()).trim()
+        await page.click('.tv-transport-bar [data-tv-action="prev"]')
+        await expect(page.locator('#tvContextTitle')).not.toHaveText(beforeBackTitle, { timeout: 6000 })
+        await page.click('.tv-transport-bar [data-tv-action="next"]')
+        await expect(page.locator('#tvContextTitle')).toHaveText(beforeBackTitle, { timeout: 6000 })
+
         await page.evaluate(() => {
             const mount = document.getElementById('tvMediaMount')
             if (mount) mount.dataset.pipSentinel = 'preserved'
         })
 
-        // Ativa Mini-Player PiP: preserva #tvMediaMount sem recarregar e permite clicar na coleção atrás
+        // Ativa Mini-Player PiP: preserva #tvMediaMount sem recarregar, exibe botão Anterior (SVG), suporta snap nos 4 cantos e permite clicar na coleção atrás
         await page.click('#btnTransportPiP')
         await expect(page.locator('#gameTVModal')).toHaveClass(/is-pip-mode/)
+        await expect(page.locator('#btnPipPrev')).toBeVisible()
+        await expect(page.locator('#btnPipPrev svg')).toHaveCount(1)
         expect(await page.evaluate(() => document.getElementById('tvMediaMount')?.dataset.pipSentinel)).toBe('preserved')
+
+        // Snap de canto persistente em localStorage['gv_pip_corner']
+        await page.evaluate(() => window.gameTV.setPipCorner('top-left'))
+        await expect(page.locator('#gameTVModal')).toHaveAttribute('data-pip-corner', 'top-left')
+        expect(await page.evaluate(() => localStorage.getItem('gv_pip_corner'))).toBe('top-left')
+        await page.evaluate(() => window.gameTV.setPipCorner('bottom-right'))
+        await expect(page.locator('#gameTVModal')).toHaveAttribute('data-pip-corner', 'bottom-right')
+
         await page.click('#desktopSidebar button.tab-btn[data-tab="wishlist"]')
         await expect(page.locator('#desktopSidebar button.tab-btn[data-tab="wishlist"]')).toHaveClass(/active/)
         await page.click('#desktopSidebar button.tab-btn[data-tab="collection"]')
@@ -464,6 +494,9 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
                 body: JSON.stringify({ videoId: 'dQw4w9WgXcQ', videoIds: ['dQw4w9WgXcQ'] }),
             })
         })
+        await page.route('https://www.youtube.com/iframe_api', (route) =>
+            route.fulfill({ status: 200, contentType: 'application/javascript', body: '' }),
+        )
         await page.route('**/proxy/hltb', async (route) => {
             await route.fulfill({
                 status: 200,
@@ -504,12 +537,15 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await expect(page.locator('#detailLightbox')).toHaveClass(/hidden/)
         await expect(detailModal).not.toHaveClass(/hidden/)
 
-        // YouTube sob demanda ao clicar em "Gameplay" + teardown completo ao voltar para "Galeria"
+        // YouTube sob demanda ao clicar em "Gameplay" + botão #btnDetailVideoPiP (oculto na Galeria, visível com vídeo) + teardown completo ao voltar para "Galeria"
+        await expect(page.locator('#btnDetailVideoPiP')).toBeHidden()
         await page.click('#detailMediaTabs .dm-media-tab[data-media-tab="gameplay"]')
         await expect(detailModal.locator('iframe[src*="youtube.com/embed"]')).toHaveCount(1, { timeout: 6000 })
+        await expect(page.locator('#btnDetailVideoPiP')).toBeVisible()
         expect(youtubeCalls).toBeGreaterThanOrEqual(1)
         await page.click('#detailMediaTabs .dm-media-tab[data-media-tab="gallery"]')
         await expect(detailModal.locator('iframe')).toHaveCount(0)
+        await expect(page.locator('#btnDetailVideoPiP')).toBeHidden()
 
         // Separação de tags no Nintendo Switch: 'Lacrado' em Colecionismo e ruído 'Steam Achievements' filtrado
         await expect(page.locator('#detailTagsContainer [data-tag-group="collectibles"]')).toContainText('Lacrado')
@@ -526,9 +562,17 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             )
             .toBe(true)
 
-        // 2º Escape fecha o #gameDetailModal
-        await page.keyboard.press('Escape')
+        // Fase 18.1: PiP Global a partir do #gameDetailModal — transfere Gameplay para Mini-Player sem nova busca YouTube e fecha a ficha
+        await page.click('#detailMediaTabs .dm-media-tab[data-media-tab="gameplay"]')
+        await expect(page.locator('#btnDetailVideoPiP')).toBeVisible({ timeout: 6000 })
+        const ytCallsBeforeDetailPiP = youtubeCalls
+        await page.click('#btnDetailVideoPiP')
         await expect(detailModal).toHaveClass(/hidden/)
+        await expect(page.locator('#gameTVModal')).toHaveClass(/is-pip-mode/)
+        await expect(page.locator('#tvPipTitle')).toContainText('The Legend of Zelda: Tears of the Kingdom')
+        expect(youtubeCalls).toBe(ytCallsBeforeDetailPiP)
+        await page.click('#btnPipClose')
+        await expect(page.locator('#gameTVModal')).toHaveCount(0)
 
         // 2b. Ir para aba Desejados -> Metroid (sem HLTB prévio): editar preço-alvo E testar editor HLTB inline
         await page.click('button.tab-btn[data-tab="wishlist"]')
@@ -1772,7 +1816,31 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             expect(mobileDiscMetrics.disH).toBeGreaterThanOrEqual(44)
             expect(mobileDiscMetrics.selH).toBeGreaterThanOrEqual(44)
 
-            await page.click('#btnCloseGameTV')
+            // Fase 18.1 Mobile: Mini-Player PiP desbloqueado no Mobile, acima da #mobileBottomNav e com 0px overflow
+            await page.evaluate(() => window.gameTV.togglePiP(true))
+            await expect(page.locator('#gameTVModal')).toHaveClass(/is-pip-mode/)
+            await expect(page.locator('#btnPipPrev')).toBeVisible()
+            const mobilePipMetrics = await page.evaluate(() => {
+                const pip = document.getElementById('gameTVModal').getBoundingClientRect()
+                const nav = document.getElementById('mobileBottomNav').getBoundingClientRect()
+                const prevBtn = document.getElementById('btnPipPrev').getBoundingClientRect()
+                return {
+                    left: Math.round(pip.left),
+                    right: Math.round(pip.right),
+                    bottom: Math.round(pip.bottom),
+                    navTop: Math.round(nav.top),
+                    vw: window.innerWidth,
+                    prevH: Math.round(prevBtn.height),
+                    docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+                }
+            })
+            expect(mobilePipMetrics.left).toBeGreaterThanOrEqual(0)
+            expect(mobilePipMetrics.right).toBeLessThanOrEqual(mobilePipMetrics.vw + 1)
+            expect(mobilePipMetrics.bottom).toBeLessThanOrEqual(mobilePipMetrics.navTop + 2)
+            expect(mobilePipMetrics.prevH).toBeGreaterThanOrEqual(40)
+            expect(mobilePipMetrics.docOverflow).toBeLessThanOrEqual(0)
+
+            await page.click('#btnPipClose')
             await expect(page.locator('#gameTVModal')).toHaveCount(0)
 
             // 8g2. Bottom Nav -> Sheet 'Mais' -> abrir #feedbackModal (Bottom Sheet sem overflow nem botão esticado)

@@ -4,15 +4,17 @@
  * Streaming Hub 2026: Desktop Theater, Mini-Player PiP e Mobile App-Like unificados.
  */
 
-import { ALL_TV_CHANNELS, normalizeGameTitleKey } from '../utils/tvHelpers.js'
+import { TV_CHANNELS, ALL_TV_CHANNELS, normalizeGameTitleKey } from '../utils/tvHelpers.js'
 import { sanitizeUrl } from '../utils/sanitize.js'
 import { appStore } from './store.js'
 import { openGameDetails, showToast } from './ui.js'
 import {
     tvState,
     clearAllTimers,
+    hasNamedTimer,
     recordHistoryEntry,
     goHistoryBack,
+    goHistoryForward,
     jumpToHistoryIndex,
     resetSessionOnClose,
     clearVideoPlaylist,
@@ -20,6 +22,15 @@ import {
     setDiscoveryFormat as persistDiscoveryFormat,
 } from './tv/state.js'
 import { suspendAudio } from './tv/audio.js'
+import { initTVMediaSession, clearTVMediaSession } from './tv/mediaSession.js'
+import {
+    openDocumentPiP,
+    closeDocumentPiP,
+    isDocumentPiPActive,
+    isDocumentPiPSupported,
+    normalizePipCorner,
+    savePipCorner,
+} from './pipManager.js'
 import {
     ensureYouTubeAPI,
     destroyYouTubePlayer,
@@ -27,6 +38,7 @@ import {
     applyMuteStateToActivePlayer,
     setPausedState,
     seekActivePlayer,
+    seekActivePlayerByDelta,
     readIsCurrentlyPaused,
     promoteGameToPlaying,
     removeGameFromDiscoveryPools,
@@ -69,9 +81,12 @@ const handleTVKeydown = (e) => {
 
     const keyMap = {
         Space: () => window.gameTV.togglePlayPause(),
+        MediaPlayPause: () => window.gameTV.togglePlayPause(),
         k: () => window.gameTV.togglePlayPause(),
         ArrowRight: () => window.gameTV.next(),
+        MediaTrackNext: () => window.gameTV.next(),
         ArrowLeft: () => window.gameTV.prev(),
+        MediaTrackPrevious: () => window.gameTV.prev(),
         ArrowUp: () => cycleChannel(-1),
         ArrowDown: () => cycleChannel(1),
         m: () => window.gameTV.toggleMute(),
@@ -85,7 +100,7 @@ const handleTVKeydown = (e) => {
     if (handler) {
         e.preventDefault()
         handler()
-    } else if ((e.key === 'p' || e.key === 'P') && window.innerWidth > 767) {
+    } else if (e.key === 'p' || e.key === 'P') {
         e.preventDefault()
         window.gameTV.togglePiP()
     }
@@ -102,6 +117,8 @@ const setGlobalListeners = (attach) => {
 
 const teardownSession = () => {
     setGlobalListeners(false)
+    clearTVMediaSession()
+    closeDocumentPiP()
     exitNativeFullscreenSafe()
     destroyYouTubePlayer()
     clearAllTimers()
@@ -115,9 +132,17 @@ const mountTVSession = () => {
     refreshEPGSchedule()
     setGlobalListeners(true)
     const api = window.gameTV
+    initTVMediaSession({
+        onPlay: () => setPausedState(false),
+        onPause: () => setPausedState(true),
+        onNext: () => api.next(),
+        onPrev: () => api.prev(),
+        onSeekBy: (deltaSec) => seekActivePlayerByDelta(deltaSec),
+    })
     tvState.tvBox = mountTVShell({
         onClose: () => api.close(),
-        onTogglePiP: () => api.togglePiP(),
+        onTogglePiP: (force, opts) => api.togglePiP(force, opts),
+        onOpenDocPiP: () => api.openFloatingPiPWindow(),
         onToggleRail: () => api.toggleRail(),
         onToggleFullscreen: (force) => api.togglePlayerFullscreen(force),
         onPrev: () => api.prev(),
@@ -254,6 +279,12 @@ window.gameTV = {
     next: () => {
         if (!tvState.tvBox) return
         if (isVideoPlaylistActive()) return playPlaylistStep(1)
+        const forward = goHistoryForward()
+        if (forward) {
+            tvState.currentZapSessionId += 1
+            renderTVResult(forward)
+            return
+        }
         const sched = tvState.epgSchedule[tvState.currentTVChannel]
         let nextGame = sched?.nextGame || null
         if (nextGame && nextGame.title === tvState.currentActiveResult?.game?.title) nextGame = null
@@ -280,12 +311,114 @@ window.gameTV = {
         applyMuteStateToActivePlayer()
         tvState.tvBox.flashFeedback(tvState.isTVMuted ? 'fa-solid fa-volume-xmark' : 'fa-solid fa-volume-high')
     },
-    togglePiP: (forceState) => {
-        if (!tvState.tvBox || window.innerWidth <= 767) return
-        if (tvState.isPlayerMaximized) window.gameTV.togglePlayerFullscreen(false)
-        tvState.isPiPMode = typeof forceState === 'boolean' ? forceState : !tvState.isPiPMode
-        tvState.tvBox.syncPiP()
+    openFloatingPiPWindow: async () => {
+        if (!tvState.tvBox || window.innerWidth <= 767 || !isDocumentPiPSupported()) {
+            return { ok: false, reason: 'unsupported' }
+        }
+        const mediaMount = tvState.tvBox.body?.querySelector('#tvMediaMount')
+        if (!mediaMount) return { ok: false, reason: 'missing-mount' }
+
+        const active = tvState.currentActiveResult
+        const channelMeta = ALL_TV_CHANNELS[tvState.currentTVChannel] || TV_CHANNELS.MIX
+        const pipTitle = active?.game?.title
+            ? `${channelMeta.num} • ${active.game.title}`
+            : 'GameVault TV'
+
+        const res = await openDocumentPiP({
+            contentEl: mediaMount,
+            title: pipTitle,
+            isPaused: readIsCurrentlyPaused(),
+            onPrev: () => window.gameTV.prev(),
+            onPlayPause: () => window.gameTV.togglePlayPause(),
+            onNext: () => window.gameTV.next(),
+            onReturn: () => {
+                tvState.isDocPiPActive = false
+                tvState.isPiPMode = false
+                tvState.tvBox?.syncPiP()
+            },
+            onClose: () => {
+                tvState.isDocPiPActive = false
+                tvState.tvBox?.syncPiP()
+            },
+        })
+
+        if (res.ok) {
+            tvState.isDocPiPActive = true
+            tvState.isPiPMode = true
+            tvState.tvBox?.syncPiP()
+        }
+        return res
     },
+    togglePiP: (forceState, options = {}) => {
+        if (!tvState.tvBox) return
+        if (tvState.isPlayerMaximized) window.gameTV.togglePlayerFullscreen(false)
+        const nextPiP = typeof forceState === 'boolean' ? forceState : !tvState.isPiPMode
+
+        if (!nextPiP) {
+            if (isDocumentPiPActive()) closeDocumentPiP()
+            tvState.isDocPiPActive = false
+            tvState.isPiPMode = false
+            tvState.tvBox.syncPiP()
+            return
+        }
+
+        // Camada 2 imediata (Desktop + Mobile arrastável) com opção de promoção para Camada 1 (Document PiP)
+        tvState.isPiPMode = true
+        tvState.tvBox.syncPiP()
+        if (options.preferDocumentPiP && window.innerWidth > 767 && isDocumentPiPSupported()) {
+            window.gameTV.openFloatingPiPWindow().catch(() => {})
+        }
+    },
+    setPipCorner: (corner) => {
+        const normalized = savePipCorner(normalizePipCorner(corner))
+        tvState.pipCorner = normalized
+        tvState.tvBox?.syncPiP()
+        return normalized
+    },
+    openVideoInPiP: async ({ game, format = 'GAMEPLAY', videoId = null, trailerUrl = null, preferDocumentPiP = false } = {}) => {
+        if (!game) return { ok: false, reason: 'missing-game' }
+        clearVideoPlaylist()
+        tvState.currentTVChannel = ALL_TV_CHANNELS[format] ? format : 'MIX'
+        tvState.prefetchedItem = null
+
+        if (!tvState.tvBox) {
+            mountTVSession()
+        }
+
+        if (trailerUrl) {
+            const directResult = {
+                game,
+                format: 'TRAILER',
+                type: 'rawg',
+                url: trailerUrl,
+                isSameGameZap: true,
+            }
+            tvState.currentZapSessionId += 1
+            recordHistoryEntry(directResult)
+            renderTVResult(directResult)
+        } else if (videoId) {
+            const cleanId = String(videoId).replace(/[^a-zA-Z0-9_-]/g, '')
+            const directResult = {
+                game,
+                format,
+                type: 'youtube',
+                id: cleanId,
+                url: `https://www.youtube.com/embed/${cleanId}?autoplay=1&controls=0&fs=1&modestbranding=1&enablejsapi=1&disablekb=1&rel=0&iv_load_policy=3`,
+                candidateIds: [cleanId],
+                currentCandidateIdx: 0,
+                isSameGameZap: true,
+            }
+            tvState.currentZapSessionId += 1
+            recordHistoryEntry(directResult)
+            renderTVResult(directResult)
+        } else {
+            await playNext(game, false, { sameGameMode: true, forcedFormat: format })
+        }
+
+        window.gameTV.togglePiP(true, { preferDocumentPiP })
+        return { ok: true, mode: tvState.isDocPiPActive ? 'document-pip' : 'mini-player' }
+    },
+    hasActiveTimer: (key) => hasNamedTimer(key),
     toggleRail: (forceCollapsed) => {
         if (!tvState.tvBox) return
         tvState.isRailCollapsed = typeof forceCollapsed === 'boolean' ? forceCollapsed : !tvState.isRailCollapsed

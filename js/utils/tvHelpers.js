@@ -343,8 +343,9 @@ export const buildDiverseEPGSchedule = (
 }
 
 /**
- * Detecta reinício silencioso de reprodução (comum em YouTube Shorts embeds que
- * entram em loop sem disparar YT.PlayerState.ENDED), ignorando seeks manuais recentes.
+ * Detecta reinício silencioso de reprodução apenas em vídeos curtos (<= 180s,
+ * como YouTube Shorts que entram em loop sem disparar YT.PlayerState.ENDED).
+ * Vídeos longos (> 180s) NUNCA disparam wraparound automático.
  */
 export const detectPlaybackLoopWrap = ({
     prevTime = 0,
@@ -356,7 +357,7 @@ export const detectPlaybackLoopWrap = ({
     const dur = Number(duration)
     const prev = Number(prevTime)
     const curr = Number(currentTime)
-    if (!Number.isFinite(dur) || dur < 5 || !Number.isFinite(prev) || !Number.isFinite(curr)) {
+    if (!Number.isFinite(dur) || dur < 5 || dur > 180 || !Number.isFinite(prev) || !Number.isFinite(curr)) {
         return false
     }
 

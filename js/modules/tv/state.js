@@ -10,6 +10,7 @@ import {
     stepHistoryForward,
     normalizeDiscoveryFormatFilter,
 } from '../../utils/tvHelpers.js'
+import { loadSavedPipCorner } from '../pipManager.js'
 
 const DISCOVERY_FORMAT_STORAGE_KEY = 'gv_tv_discovery_format'
 
@@ -44,6 +45,8 @@ export const tvState = {
     isTVPaused: false,
     isPlayerMaximized: false,
     isPiPMode: false,
+    isDocPiPActive: false,
+    pipCorner: loadSavedPipCorner(),
     isRailCollapsed: false,
     activeRailTab: 'channels',
     upNextGames: [],
@@ -104,6 +107,8 @@ export const clearNamedTimer = (key) => {
         activeIntervals.delete(entry.id)
     }
 }
+
+export const hasNamedTimer = (key) => Boolean(key && namedTimers.has(key))
 
 export const clearAllTimers = () => {
     activeTimeouts.forEach((id) => clearTimeout(id))
@@ -171,6 +176,7 @@ export const resetSessionOnClose = () => {
     tvState.currentActiveResult = null
     tvState.isPlayerMaximized = false
     tvState.isPiPMode = false
+    tvState.isDocPiPActive = false
     tvState.isRailCollapsed = false
     tvState.activeRailTab = 'channels'
     tvState.upNextGames = []

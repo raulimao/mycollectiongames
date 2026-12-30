@@ -1392,7 +1392,7 @@
         border-radius: var(--radius-sm);
     }
 
-    /* --- MINI-PLAYER PiP (Canto Inferior Direito — Coleção Navegável!) --- */
+    /* --- MINI-PLAYER PiP (Arrastável com Snap nos 4 Cantos — Coleção Navegável!) --- */
     .tv-hub-overlay.is-pip-mode {
         inset: auto 20px 20px auto;
         width: 380px;
@@ -1403,6 +1403,27 @@
         -webkit-backdrop-filter: none;
         pointer-events: none;
         z-index: 1200;
+    }
+
+    .tv-hub-overlay.is-pip-mode[data-pip-corner='bottom-left'] {
+        inset: auto auto 20px 20px;
+    }
+
+    .tv-hub-overlay.is-pip-mode[data-pip-corner='top-right'] {
+        inset: 76px 20px auto auto;
+    }
+
+    .tv-hub-overlay.is-pip-mode[data-pip-corner='top-left'] {
+        inset: 76px auto auto 20px;
+    }
+
+    .tv-hub-overlay.is-pip-mode.is-pip-dragging {
+        transition: none;
+    }
+
+    .tv-hub-overlay.is-pip-mode.is-doc-pip-active .tv-video-stage,
+    .tv-hub-overlay.is-pip-mode.is-doc-pip-active .tv-progress-bar {
+        display: none;
     }
 
     .tv-hub-overlay.is-pip-mode .tv-hub-shell {
@@ -1442,10 +1463,16 @@
         align-items: center;
         justify-content: space-between;
         gap: 8px;
-        height: 44px;
+        height: 46px;
         padding: 0 10px;
         background: var(--surface-1);
         border-top: 1px solid var(--border-subtle);
+        cursor: grab;
+        touch-action: none;
+    }
+
+    .tv-hub-overlay.is-pip-dragging .tv-pip-bar {
+        cursor: grabbing;
     }
 
     .tv-hub-overlay.is-pip-mode .tv-pip-bar {
@@ -1875,6 +1902,80 @@
         .tv-hub-overlay.is-player-maximized .tv-stage-fs-btn,
         .tv-hub-overlay.is-player-maximized .tv-mobile-bottom-bar {
             display: none;
+        }
+
+        /* --- MINI-PLAYER PiP MOBILE (Acima da #mobileBottomNav, arrastável, 0px overflow) --- */
+        .tv-hub-overlay.is-pip-mode {
+            inset: auto 10px calc(74px + env(safe-area-inset-bottom, 0px)) auto;
+            width: min(260px, calc(100vw - 20px));
+            height: auto;
+            padding: 0;
+            background: transparent;
+            pointer-events: none;
+            z-index: 1600;
+        }
+
+        .tv-hub-overlay.is-pip-mode[data-pip-corner='bottom-left'] {
+            inset: auto auto calc(74px + env(safe-area-inset-bottom, 0px)) 10px;
+        }
+
+        .tv-hub-overlay.is-pip-mode[data-pip-corner='top-right'] {
+            inset: calc(64px + env(safe-area-inset-top, 0px)) 10px auto auto;
+        }
+
+        .tv-hub-overlay.is-pip-mode[data-pip-corner='top-left'] {
+            inset: calc(64px + env(safe-area-inset-top, 0px)) auto auto 10px;
+        }
+
+        .tv-hub-overlay.is-pip-mode .tv-hub-shell {
+            width: 100%;
+            max-width: 100%;
+            height: auto;
+            border-radius: var(--radius-md);
+            border: 1px solid var(--border-strong);
+            box-shadow: 0 16px 40px oklch(0% 0 0 / 0.78);
+        }
+
+        .tv-hub-overlay.is-pip-mode .tv-hub-main {
+            overflow: hidden;
+        }
+
+        .tv-hub-overlay.is-pip-mode .tv-video-stage {
+            width: 100%;
+            height: 146px;
+            min-height: 146px;
+            aspect-ratio: 16 / 9;
+        }
+
+        .tv-hub-overlay.is-pip-mode .tv-mobile-bottom-bar,
+        .tv-hub-overlay.is-pip-mode .tv-stage-fs-btn,
+        .tv-hub-overlay.is-pip-mode .tv-pip-doc-btn {
+            display: none;
+        }
+
+        .tv-hub-overlay.is-pip-mode .tv-pip-bar {
+            display: flex;
+            min-height: 46px;
+            height: auto;
+            padding: 4px 6px;
+            gap: 4px;
+        }
+
+        .tv-hub-overlay.is-pip-mode .tv-pip-title {
+            display: none;
+        }
+
+        .tv-hub-overlay.is-pip-mode .tv-pip-controls {
+            width: 100%;
+            justify-content: space-between;
+            gap: 4px;
+        }
+
+        .tv-hub-overlay.is-pip-mode .tv-pip-btn {
+            width: 40px;
+            height: 40px;
+            min-width: 40px;
+            min-height: 40px;
         }
     }
 }

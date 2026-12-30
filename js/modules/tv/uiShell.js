@@ -19,6 +19,16 @@ import {
 import { parseCardHLTBAndVisibleTags } from '../../utils/hltbStats.js'
 import { DEFAULT_GAME_COVER_DATA_URI, createModalFocusManager } from '../../utils/uiHelpers.js'
 import { tvState, registerTimeout, registerInterval, clearNamedTimer, getHistoryItems, isVideoPlaylistActive } from './state.js'
+import { attachDraggablePip, isDocumentPiPSupported, normalizePipCorner } from '../pipManager.js'
+
+const PIP_BAR_SVG = Object.freeze({
+    prev: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="19 20 9 12 19 4 19 20" fill="currentColor" stroke="none"/><line x1="5" y1="19" x2="5" y2="5"/></svg>',
+    pause: '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>',
+    next: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 4 15 12 5 20 5 4" fill="currentColor" stroke="none"/><line x1="19" y1="5" x2="19" y2="19"/></svg>',
+    docPip: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="11" y="11" width="9" height="7" rx="1.2" fill="currentColor" stroke="none"/></svg>',
+    expand: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
+    close: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
+})
 
 const tvFocusManager = createModalFocusManager()
 
@@ -306,20 +316,28 @@ const buildShellTemplate = () => `
                     </button>
                 </div>
 
-                <div class="tv-pip-bar">
+                <div id="tvPipBar" class="tv-pip-bar" title="Arraste para fixar em qualquer canto">
                     <span id="tvPipTitle" class="tv-pip-title">GAME TV</span>
                     <div class="tv-pip-controls">
-                        <button type="button" class="tv-pip-btn is-primary" data-tv-action="play-pause" aria-label="Play ou Pausar" title="Play/Pausar">
-                            <i class="fa-solid fa-pause tv-playpause-icon"></i>
+                        <button type="button" id="btnPipPrev" class="tv-pip-btn" data-tv-action="prev" aria-label="Vídeo anterior" title="Anterior">
+                            ${PIP_BAR_SVG.prev}
                         </button>
-                        <button type="button" class="tv-pip-btn" data-tv-action="next" aria-label="Próximo" title="Próximo">
-                            <i class="fa-solid fa-forward-step"></i>
+                        <button type="button" id="btnPipPlayPause" class="tv-pip-btn is-primary" data-tv-action="play-pause" aria-label="Play ou Pausar" title="Play/Pausar">
+                            <span class="tv-playpause-icon" data-tv-svg-toggle="playpause">${PIP_BAR_SVG.pause}</span>
                         </button>
-                        <button type="button" class="tv-pip-btn" data-tv-action="toggle-pip" aria-label="Expandir para Theater" title="Expandir">
-                            <i class="fa-solid fa-up-right-and-down-left-from-center"></i>
+                        <button type="button" id="btnPipNext" class="tv-pip-btn" data-tv-action="next" aria-label="Próximo vídeo" title="Próximo">
+                            ${PIP_BAR_SVG.next}
                         </button>
-                        <button type="button" class="tv-pip-btn" data-tv-action="close" aria-label="Fechar Game TV" title="Fechar">
-                            <i class="fa-solid fa-xmark"></i>
+                        ${
+                            isDocumentPiPSupported()
+                                ? `<button type="button" id="btnPipPopout" class="tv-pip-btn tv-pip-doc-btn" data-tv-action="open-doc-pip" aria-label="Destacar janela PiP" title="Destacar janela flutuante">${PIP_BAR_SVG.docPip}</button>`
+                                : ''
+                        }
+                        <button type="button" id="btnPipExpand" class="tv-pip-btn" data-tv-action="toggle-pip" aria-label="Expandir para Theater" title="Expandir">
+                            ${PIP_BAR_SVG.expand}
+                        </button>
+                        <button type="button" id="btnPipClose" class="tv-pip-btn" data-tv-action="close" aria-label="Fechar Game TV" title="Fechar">
+                            ${PIP_BAR_SVG.close}
                         </button>
                     </div>
                 </div>
@@ -597,12 +615,22 @@ export const mountTVShell = (callbacks) => {
     const overlay = document.createElement('div')
     overlay.id = 'gameTVModal'
     overlay.className = 'tv-hub-overlay'
+    overlay.dataset.pipCorner = normalizePipCorner(tvState.pipCorner)
     overlay.setAttribute('role', 'dialog')
     overlay.setAttribute('aria-modal', 'true')
     overlay.setAttribute('aria-label', 'Game TV')
     overlay.innerHTML = buildShellTemplate()
     document.body.appendChild(overlay)
     document.body.style.overflow = 'hidden'
+
+    const pipBarEl = overlay.querySelector('#tvPipBar')
+    const detachDrag = attachDraggablePip({
+        containerEl: overlay,
+        handleEl: pipBarEl,
+        onCornerChange: (corner) => {
+            tvState.pipCorner = corner
+        },
+    })
 
     const stageEl = overlay.querySelector('#tvVideoStage')
 
@@ -655,7 +683,8 @@ export const mountTVShell = (callbacks) => {
 
         const action = btn.dataset.tvAction
         if (action === 'close') callbacks.onClose()
-        else if (action === 'toggle-pip') callbacks.onTogglePiP()
+        else if (action === 'toggle-pip') callbacks.onTogglePiP(undefined, { fromUserGesture: true })
+        else if (action === 'open-doc-pip') callbacks.onOpenDocPiP?.()
         else if (action === 'toggle-rail') callbacks.onToggleRail()
         else if (action === 'toggle-fullscreen') callbacks.onToggleFullscreen()
         else if (action === 'exit-fullscreen') callbacks.onToggleFullscreen(false)
@@ -719,8 +748,11 @@ export const mountTVShell = (callbacks) => {
     }
 
     const syncPiP = () => {
-        const isPiP = Boolean(tvState.isPiPMode) && window.innerWidth > 767
+        const isPiP = Boolean(tvState.isPiPMode)
+        const isDocPiP = Boolean(tvState.isDocPiPActive)
+        overlay.dataset.pipCorner = normalizePipCorner(tvState.pipCorner)
         overlay.classList.toggle('is-pip-mode', isPiP)
+        overlay.classList.toggle('is-doc-pip-active', isDocPiP)
         overlay.setAttribute('aria-modal', isPiP ? 'false' : 'true')
         document.body.style.overflow = isPiP ? '' : 'hidden'
         overlay.querySelector('#btnTransportPiP')?.classList.toggle('is-active', isPiP)
@@ -1203,6 +1235,7 @@ export const mountTVShell = (callbacks) => {
     }
 
     const unmount = () => {
+        detachDrag()
         overlay.remove()
         document.body.style.overflow = ''
         tvFocusManager.restoreFocus(overlay)

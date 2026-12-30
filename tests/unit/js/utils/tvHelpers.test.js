@@ -283,6 +283,28 @@ describe('tvHelpers — Rebranding Autoral & Velocidade Legível do Ticker', () 
             }),
         ).toBe(false)
 
+        // Vídeo longo (> 180s) NUNCA deve disparar wraparound automático mesmo se voltar perto do início
+        expect(
+            detectPlaybackLoopWrap({
+                prevTime: 3598,
+                currentTime: 1.0,
+                duration: 3600,
+                manualSeekAt: 0,
+                now: 10000,
+            }),
+        ).toBe(false)
+
+        // Short escapado (<= 180s, ex.: 45s) continua detectando loop silencioso
+        expect(
+            detectPlaybackLoopWrap({
+                prevTime: 44.5,
+                currentTime: 0.5,
+                duration: 45,
+                manualSeekAt: 0,
+                now: 10000,
+            }),
+        ).toBe(true)
+
         // Duração inválida ou muito curta (< 5s) retorna false
         expect(
             detectPlaybackLoopWrap({

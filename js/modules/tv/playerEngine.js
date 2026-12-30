@@ -39,10 +39,13 @@ import {
 } from './state.js'
 import { pickNextLofiTrack, playAmbientLofiFallbackChord, playStaticNoise, playBumperChord } from './audio.js'
 import { fetchDiscoveryPool } from './discovery.js'
+import { syncTVMediaSession } from './mediaSession.js'
+import { updateDocumentPiPUI } from '../pipManager.js'
 import { showToast } from '../ui/modals.js'
 
 const YT_IFRAME_API_URL = 'https://www.youtube.com/iframe_api'
 const MAX_LOFI_ERROR_RETRIES = 3
+const STARTUP_STALL_TIMEOUT_MS = 15000
 
 export const ensureYouTubeAPI = () => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return Promise.resolve()
@@ -558,13 +561,20 @@ export const syncPlayPauseIcons = () => {
     const root = tvState.tvBox?.body
     if (!root) return
     root.querySelectorAll('#tvPlayPauseIcon, .tv-playpause-icon').forEach((icon) => {
-        icon.className = tvState.isTVPaused
-            ? 'fa-solid fa-play tv-playpause-icon'
-            : 'fa-solid fa-pause tv-playpause-icon'
+        if (icon.tagName.toLowerCase() === 'span' && icon.dataset.tvSvgToggle === 'playpause') {
+            icon.innerHTML = tvState.isTVPaused
+                ? '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>'
+                : '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>'
+        } else {
+            icon.className = tvState.isTVPaused
+                ? 'fa-solid fa-play tv-playpause-icon'
+                : 'fa-solid fa-pause tv-playpause-icon'
+        }
     })
     root.querySelectorAll('#tvPlayPauseLabel, .tv-playpause-label').forEach((label) => {
         label.textContent = tvState.isTVPaused ? 'Play' : 'Pausar'
     })
+    updateDocumentPiPUI({ isPaused: tvState.isTVPaused })
 }
 
 export const applyMuteStateToActivePlayer = () => {
@@ -588,6 +598,7 @@ export const setPausedState = (shouldPause) => {
     if (!tvState.tvBox || !tvState.tvBox.body) return
     tvState.isTVPaused = Boolean(shouldPause)
     syncPlayPauseIcons()
+    syncTVMediaSession({ isPlaying: !tvState.isTVPaused })
 
     const galleryStage = tvState.tvBox.body.querySelector('#tvGalleryStage')
     if (galleryStage) {
@@ -778,6 +789,46 @@ export const mountNormalYouTubePlayer = (result, onEnded) => {
         origin: window.location.origin,
     }
 
+    let playbackStarted = false
+    const recoverFromBrokenEmbed = (targetPlayer = null) => {
+        clearNamedTimer('startupStallTimeout')
+        if (isVideoPlaylistActive()) {
+            const nextSession = markPlaylistVideoFailed(tvState.videoPlaylist, result.id)
+            if (nextSession) {
+                setVideoPlaylist(nextSession)
+                const nextResult = buildPlaylistResult(nextSession)
+                if (nextResult) {
+                    tvState.currentZapSessionId += 1
+                    recordHistoryEntry(nextResult)
+                    renderTVResult(nextResult)
+                    return
+                }
+            }
+            clearVideoPlaylist()
+            showToast('Vídeos desta playlist indisponíveis para incorporação. Voltando ao canal.', 'warning')
+            if (tvState.tvBox) playNext()
+            return
+        }
+
+        if (
+            targetPlayer &&
+            typeof targetPlayer.loadVideoById === 'function' &&
+            Array.isArray(result.candidateIds) &&
+            typeof result.currentCandidateIdx === 'number' &&
+            result.currentCandidateIdx + 1 < result.candidateIds.length
+        ) {
+            result.currentCandidateIdx += 1
+            result.id = result.candidateIds[result.currentCandidateIdx]
+            try {
+                targetPlayer.loadVideoById(result.id)
+                return
+            } catch {
+                // Se falhar ao trocar ID, avança para o próximo jogo
+            }
+        }
+        if (tvState.tvBox) onEnded()
+    }
+
     const initYT = () => {
         if (!tvState.tvBox || !tvState.tvBox.body || !tvState.tvBox.body.querySelector('#tvIframePlayer')) return
 
@@ -791,69 +842,40 @@ export const mountNormalYouTubePlayer = (result, onEnded) => {
                     onReady: (event) => {
                         applyIframeFullscreenAttrs()
                         applyMuteStateToActivePlayer()
-                        const duration = event.target.getDuration()
-                        if (duration > 900 && result.format === 'GAMEPLAY') {
-                            const randomStart = Math.floor(duration * 0.05 + Math.random() * (duration * 0.75))
-                            try {
-                                event.target.seekTo(randomStart, true)
-                            } catch {
-                                // Ignora erro de seek inicial
-                            }
+                        // Watchdog estritamente de arranque inicial (cancelado no 1º PLAYING/PAUSED — NUNCA corta vídeo longo!)
+                        if (!playbackStarted) {
+                            registerTimeout(
+                                () => {
+                                    if (!playbackStarted && tvState.tvBox && !tvState.isTVPaused) {
+                                        recoverFromBrokenEmbed(event.target)
+                                    }
+                                },
+                                STARTUP_STALL_TIMEOUT_MS,
+                                'startupStallTimeout',
+                            )
                         }
-
-                        registerTimeout(
-                            () => {
-                                if (tvState.tvBox && !tvState.isTVPaused) onEnded()
-                            },
-                            300000,
-                            'autoZapTimeout',
-                        )
                     },
                     onStateChange: (event) => {
                         if (event.data === window.YT.PlayerState.ENDED) {
+                            playbackStarted = true
+                            clearNamedTimer('startupStallTimeout')
                             if (tvState.tvBox) onEnded()
                         } else if (event.data === window.YT.PlayerState.PAUSED) {
+                            playbackStarted = true
+                            clearNamedTimer('startupStallTimeout')
                             tvState.isTVPaused = true
                             syncPlayPauseIcons()
+                            syncTVMediaSession({ isPlaying: false })
                         } else if (event.data === window.YT.PlayerState.PLAYING) {
+                            playbackStarted = true
+                            clearNamedTimer('startupStallTimeout')
                             tvState.isTVPaused = false
                             syncPlayPauseIcons()
+                            syncTVMediaSession({ isPlaying: true })
                         }
                     },
                     onError: (event) => {
-                        if (isVideoPlaylistActive()) {
-                            const nextSession = markPlaylistVideoFailed(tvState.videoPlaylist, result.id)
-                            if (nextSession) {
-                                setVideoPlaylist(nextSession)
-                                const nextResult = buildPlaylistResult(nextSession)
-                                if (nextResult) {
-                                    tvState.currentZapSessionId += 1
-                                    recordHistoryEntry(nextResult)
-                                    renderTVResult(nextResult)
-                                    return
-                                }
-                            }
-                            clearVideoPlaylist()
-                            showToast('Vídeos desta playlist indisponíveis para incorporação. Voltando ao canal.', 'warning')
-                            if (tvState.tvBox) playNext()
-                            return
-                        }
-
-                        if (
-                            Array.isArray(result.candidateIds) &&
-                            typeof result.currentCandidateIdx === 'number' &&
-                            result.currentCandidateIdx + 1 < result.candidateIds.length
-                        ) {
-                            result.currentCandidateIdx += 1
-                            result.id = result.candidateIds[result.currentCandidateIdx]
-                            try {
-                                event.target.loadVideoById(result.id)
-                                return
-                            } catch {
-                                // Se falhar ao trocar ID, avança para o próximo jogo
-                            }
-                        }
-                        if (tvState.tvBox) onEnded()
+                        recoverFromBrokenEmbed(event.target)
                     },
                 },
             })
@@ -993,10 +1015,12 @@ export const attachMediaRuntime = (result, onEnded) => {
             videoEl.addEventListener('pause', () => {
                 tvState.isTVPaused = true
                 syncPlayPauseIcons()
+                syncTVMediaSession({ isPlaying: false })
             })
             videoEl.addEventListener('play', () => {
                 tvState.isTVPaused = false
                 syncPlayPauseIcons()
+                syncTVMediaSession({ isPlaying: true })
             })
         }
     } else if (result.type === 'youtube') {
@@ -1084,6 +1108,32 @@ export const seekActivePlayer = (pct) => {
     }
 }
 
+export const seekActivePlayerByDelta = (deltaSeconds = 0) => {
+    const delta = Number(deltaSeconds) || 0
+    if (!delta) return
+    tvState.lastManualSeekAt = Date.now()
+    if (tvState.currentActiveResult?.type === 'artwork' && tvState.galleryState) {
+        const gs = tvState.galleryState
+        const nextSec = Math.max(0, Math.min(gs.totalDurationSec - 1, gs.elapsedSec + delta))
+        seekActivePlayer(gs.totalDurationSec > 0 ? nextSec / gs.totalDurationSec : 0)
+        return
+    }
+    if (window.tvPlayer && window.tvPlayer.getCurrentTime && window.tvPlayer.getDuration && window.tvPlayer.seekTo) {
+        try {
+            const curr = window.tvPlayer.getCurrentTime() || 0
+            const dur = window.tvPlayer.getDuration() || 0
+            if (dur > 0) window.tvPlayer.seekTo(Math.max(0, Math.min(dur - 1, curr + delta)), true)
+        } catch {
+            // Player ainda carregando
+        }
+    } else {
+        const videoEl = tvState.tvBox?.body?.querySelector('#tvVideoPlayer')
+        if (videoEl && videoEl.duration > 0) {
+            videoEl.currentTime = Math.max(0, Math.min(videoEl.duration - 1, videoEl.currentTime + delta))
+        }
+    }
+}
+
 export const readIsCurrentlyPaused = () => {
     if (tvState.currentActiveResult?.type === 'artwork') {
         return Boolean(tvState.isTVPaused)
@@ -1141,6 +1191,20 @@ export const renderTVResult = (result) => {
 
     refreshEPGSchedule(result.game)
     shell.renderMediaAndContext(result)
+
+    const channelMeta = ALL_TV_CHANNELS[tvState.currentTVChannel] || TV_CHANNELS.MIX
+    syncTVMediaSession({
+        title: result.game?.title || 'GameVault TV',
+        channelLabel: `${channelMeta.num} • ${channelMeta.label}`,
+        formatLabel: result.format || '',
+        coverUrl: result.slides?.[0]?.url || result.game?.image_url || '',
+        isPlaying: true,
+    })
+    updateDocumentPiPUI({
+        title: `${channelMeta.num} • ${result.game?.title || 'GameVault TV'}`,
+        isPaused: false,
+    })
+
     attachMediaRuntime(result, () => {
         if (isVideoPlaylistActive()) {
             playPlaylistStep(1)

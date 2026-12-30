@@ -30,6 +30,7 @@ import {
     normalizeDetailCacheKey,
 } from '../../utils/gameDetailHelpers.js'
 import { modalFocusManager, showToast } from './modals.js'
+import { launchGlobalVideoPiP } from '../pipManager.js'
 
 const DETAILS_CACHE_TTL_MIN = 1440 // 24h
 const SYNOPSIS_COLLAPSE_THRESHOLD = 360
@@ -49,6 +50,7 @@ const ICON_SVG = Object.freeze({
     search: '<svg class="dm-svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
     play: '<svg class="dm-svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>',
     clock: '<svg class="dm-svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>',
+    pip: '<svg class="dm-svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="11" y="11" width="9" height="7" rx="1.2" fill="currentColor" stroke="none"/></svg>',
 })
 
 const MEDIA_TABS = [
@@ -66,6 +68,8 @@ const detailState = {
     galleryImages: [],
     activeGalleryIndex: 0,
     trailerUrl: null,
+    activeVideoId: null,
+    activeVideoType: null,
     lightboxOpen: false,
     hltbEditorOpen: false,
     synopsisExpanded: false,
@@ -109,8 +113,18 @@ const patchGameInStore = (gameId, patch) => {
 
 // --- TEARDOWN DE VÍDEO & LIGHTBOX (ZERO ÁUDIO FANTASMA) ---
 
+const syncDetailVideoPiPButton = () => {
+    const pipBtn = document.getElementById('btnDetailVideoPiP')
+    if (!pipBtn) return
+    const canShow = detailState.activeMediaTab !== 'gallery' && Boolean(detailState.activeVideoType)
+    pipBtn.classList.toggle('hidden', !canShow)
+}
+
 const teardownActiveVideo = () => {
     videoRequestGuard.invalidate()
+    detailState.activeVideoId = null
+    detailState.activeVideoType = null
+    syncDetailVideoPiPButton()
     if (detailState.activeVideoAbort) {
         detailState.activeVideoAbort.abort()
         detailState.activeVideoAbort = null
@@ -303,6 +317,9 @@ const loadVideoForTab = async (tabKey) => {
     detailState.activeVideoAbort = controller
 
     if (tabKey === 'trailer' && detailState.trailerUrl) {
+        detailState.activeVideoType = 'rawg'
+        detailState.activeVideoId = null
+        syncDetailVideoPiPButton()
         videoMount.innerHTML = `
             <div class="dm-video-frame">
                 <video controls autoplay playsinline class="dm-native-video">
@@ -337,6 +354,10 @@ const loadVideoForTab = async (tabKey) => {
 
         const cleanVideoId = String(data?.videoId || '').replace(/[^a-zA-Z0-9_-]/g, '')
         if (!cleanVideoId) throw new Error('Video not found')
+
+        detailState.activeVideoType = 'youtube'
+        detailState.activeVideoId = cleanVideoId
+        syncDetailVideoPiPButton()
 
         const embedUrl = `https://www.youtube.com/embed/${encodeURIComponent(cleanVideoId)}?autoplay=1&controls=1&modestbranding=1&rel=0`
         videoMount.innerHTML = `
@@ -900,6 +921,16 @@ const ensureModalDelegation = (modal) => {
             } else {
                 window.gameTV?.toggle?.()
             }
+        } else if (action === 'open-video-pip' && game && detailState.activeVideoType) {
+            const payload = {
+                game,
+                format: detailState.activeMediaTab,
+                videoId: detailState.activeVideoType === 'youtube' ? detailState.activeVideoId : null,
+                trailerUrl: detailState.activeVideoType === 'rawg' ? detailState.trailerUrl : null,
+                isShared: detailState.isShared,
+            }
+            closeGameDetailModal()
+            launchGlobalVideoPiP(payload)
         } else if (action === 'open-lightbox') {
             openLightbox(detailState.activeGalleryIndex)
         } else if (action === 'select-thumb') {
@@ -1018,8 +1049,19 @@ const buildDetailShellMarkup = (game, canEdit) => {
             <div class="dm-body">
                 <div id="detailMain" class="dm-main-col">
                     <section class="dm-media-section" aria-label="Galeria e Vídeos">
-                        <div id="detailMediaTabs" class="dm-media-tabs" role="tablist">
-                            ${tabsHtml}
+                        <div class="dm-media-tabs-row">
+                            <div id="detailMediaTabs" class="dm-media-tabs" role="tablist">
+                                ${tabsHtml}
+                            </div>
+                            <button type="button"
+                                    id="btnDetailVideoPiP"
+                                    class="dm-media-pip-btn hidden"
+                                    data-detail-action="open-video-pip"
+                                    title="Continuar vídeo em Mini-Player (PiP)"
+                                    aria-label="Continuar vídeo em Mini-Player">
+                                ${ICON_SVG.pip}
+                                <span>PiP</span>
+                            </button>
                         </div>
 
                         <div id="detailGalleryPanel" class="dm-gallery-panel">
