@@ -69,6 +69,7 @@ export const createModalFocusManager = () => {
             const target = modalEl.querySelector(initialFocusSelector)
             if (target && typeof target.focus === 'function') {
                 window.requestAnimationFrame(() => {
+                    if (!modalEl.isConnected || modalEl.classList.contains('hidden')) return
                     try {
                         target.focus({ preventScroll: true })
                     } catch {

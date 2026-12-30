@@ -12,7 +12,7 @@ COPY requirements-prod.txt ./
 RUN pip install --no-cache-dir -r requirements-prod.txt
 
 # Copia explicitamente apenas os artefatos de runtime (defense in depth)
-COPY server.py index.html manifest.json ./
+COPY server.py index.html tv-pip-host.html manifest.json ./
 COPY css ./css
 COPY js ./js
 COPY icons ./icons

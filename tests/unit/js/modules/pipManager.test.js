@@ -5,6 +5,9 @@ import {
     openDocumentPiP,
     closeDocumentPiP,
     isDocumentPiPActive,
+    getDocumentPiPMode,
+    updateDocumentPiPVideo,
+    controlDocumentPiPPlayer,
     launchGlobalVideoPiP,
 } from '../../../../js/modules/pipManager.js'
 
@@ -134,5 +137,120 @@ describe('pipManager.js — PiP Global em 2 Camadas (Fase 18.1)', () => {
             trailerUrl: null,
             isShared: true,
         })
+    })
+
+    test('Micro-Patch 18.2b (YouTube Same-Origin Host): monta /tv-pip-host.html sem mover nó para about:blank, troca vídeo ao vivo e devolve currentTime exato no pagehide', async () => {
+        const host = document.createElement('div')
+        host.id = 'tvVideoStage'
+        const playerNode = document.createElement('div')
+        playerNode.id = 'tvMediaMount'
+        host.appendChild(playerNode)
+        document.body.appendChild(host)
+
+        const pipDoc = document.implementation.createHTMLDocument('GameVault PiP')
+        const pagehideListeners = []
+        const mockPipWindow = {
+            document: pipDoc,
+            closed: false,
+            addEventListener: jest.fn((evt, cb) => {
+                if (evt === 'pagehide') pagehideListeners.push(cb)
+            }),
+            close: jest.fn(() => {
+                mockPipWindow.closed = true
+                pagehideListeners.forEach((cb) => cb())
+            }),
+        }
+
+        window.documentPictureInPicture = {
+            requestWindow: jest.fn(async () => mockPipWindow),
+        }
+
+        const mockHostApi = {
+            loadVideo: jest.fn(),
+            play: jest.fn(),
+            pause: jest.fn(),
+            setMuted: jest.fn(),
+            seekBy: jest.fn(),
+            getCurrentTime: jest.fn(() => 287),
+            destroy: jest.fn(),
+            setCallbacks: jest.fn(),
+        }
+
+        const onClose = jest.fn()
+        const onReturn = jest.fn()
+
+        const result = await openDocumentPiP({
+            contentEl: playerNode,
+            youtube: {
+                videoId: 'ytDemoMain01',
+                startSeconds: 142,
+                muted: false,
+                paused: false,
+            },
+            title: 'CH 101 • Elden Ring',
+            isPaused: false,
+            onReturn,
+            onClose,
+        })
+
+        expect(result.ok).toBe(true)
+        expect(result.mode).toBe('youtube-host')
+        expect(getDocumentPiPMode()).toBe('youtube-host')
+
+        // O #tvMediaMount NÃO foi movido para about:blank (permanece na aba principal evitando Erro 153)
+        expect(host.querySelector('#tvMediaMount')).toBe(playerNode)
+
+        // Um iframe same-origin /tv-pip-host.html foi montado com referrerpolicy correto
+        const hostFrame = pipDoc.getElementById('docPipHostFrame')
+        expect(hostFrame).not.toBeNull()
+        expect(hostFrame.getAttribute('src')).toContain('/tv-pip-host.html?')
+        expect(hostFrame.getAttribute('src')).toContain('videoId=ytDemoMain01')
+        expect(hostFrame.getAttribute('src')).toContain('start=142')
+        expect(hostFrame.getAttribute('referrerpolicy')).toBe('strict-origin-when-cross-origin')
+
+        // Simula o host same-origin carregado expondo window.__gvPipHost
+        Object.defineProperty(hostFrame, 'contentWindow', {
+            configurable: true,
+            value: { __gvPipHost: mockHostApi },
+        })
+        hostFrame.dispatchEvent(new Event('load'))
+        expect(mockHostApi.setCallbacks).toHaveBeenCalledTimes(1)
+
+        // Trocar vídeo no Document PiP mantém a janela aberta e chama loadVideo no host
+        const updated = updateDocumentPiPVideo({
+            videoId: 'ytNextVid02',
+            title: 'CH 101 • Super Mario Odyssey',
+            startSeconds: 0,
+            muted: true,
+            paused: false,
+        })
+        expect(updated).toBe(true)
+        expect(pipDoc.getElementById('docPipTitle').textContent).toBe('CH 101 • Super Mario Odyssey')
+        expect(mockHostApi.loadVideo).toHaveBeenCalledWith({
+            videoId: 'ytNextVid02',
+            startSeconds: 0,
+            muted: true,
+            paused: false,
+        })
+
+        // Controles Play/Pause/Mute/Seek são encaminhados ao host sem acordar o player principal
+        controlDocumentPiPPlayer('pause')
+        controlDocumentPiPPlayer('play')
+        controlDocumentPiPPlayer('mute')
+        controlDocumentPiPPlayer('unmute')
+        controlDocumentPiPPlayer('seekBy', 15)
+        expect(mockHostApi.pause).toHaveBeenCalledTimes(1)
+        expect(mockHostApi.play).toHaveBeenCalledTimes(1)
+        expect(mockHostApi.setMuted).toHaveBeenNthCalledWith(1, true)
+        expect(mockHostApi.setMuted).toHaveBeenNthCalledWith(2, false)
+        expect(mockHostApi.seekBy).toHaveBeenCalledWith(15)
+
+        // Fechar/Expandir lê currentTime exato (287s), destrói o host e devolve controle via onClose
+        pipDoc.querySelector('[data-doc-pip-action="return"]').click()
+        expect(mockHostApi.destroy).toHaveBeenCalledTimes(1)
+        expect(onReturn).toHaveBeenCalledWith(expect.objectContaining({ resumeTime: 287, mode: 'youtube-host' }))
+        expect(onClose).toHaveBeenCalledWith(expect.objectContaining({ resumeTime: 287, mode: 'youtube-host' }))
+        expect(isDocumentPiPActive()).toBe(false)
+        expect(getDocumentPiPMode()).toBeNull()
     })
 })

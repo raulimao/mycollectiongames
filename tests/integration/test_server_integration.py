@@ -343,3 +343,49 @@ def test_gametv_media_session_and_pip_assets_served_with_revalidation():
         assert marker in res.read()
 
 
+def test_tv_pip_host_assets_and_referrer_policy():
+    # 1. Raiz / deve manter Referrer-Policy strict-origin-when-cross-origin + X-Frame-Options DENY
+    root_req = urllib.request.Request(f"http://localhost:{TEST_PORT}/", method="GET")
+    root_res = urllib.request.urlopen(root_req, timeout=5)
+    assert root_res.status == 200
+    assert root_res.headers.get("Referrer-Policy") == "strict-origin-when-cross-origin"
+    assert root_res.headers.get("X-Frame-Options") == "DENY"
+    assert "frame-ancestors 'none'" in (root_res.headers.get("Content-Security-Policy") or "")
+
+    # 2. /tv-pip-host.html deve ser servido em same-origin com Referrer-Policy correto, SAMEORIGIN/frame-ancestors 'self' e zero script inline
+    host_req = urllib.request.Request(
+        f"http://localhost:{TEST_PORT}/tv-pip-host.html?videoId=dQw4w9WgXcQ&start=42",
+        method="GET",
+    )
+    host_res = urllib.request.urlopen(host_req, timeout=5)
+    assert host_res.status == 200
+    assert "text/html" in (host_res.headers.get("Content-Type") or "").lower()
+    assert host_res.headers.get("Referrer-Policy") == "strict-origin-when-cross-origin"
+    assert host_res.headers.get("X-Frame-Options") == "SAMEORIGIN"
+    assert "frame-ancestors 'self'" in (host_res.headers.get("Content-Security-Policy") or "")
+    assert "no-cache" in (host_res.headers.get("Cache-Control") or "").lower()
+    host_etag = host_res.headers.get("ETag") or ""
+    assert host_etag.startswith('"') and host_etag.endswith('"') and len(host_etag) >= 10
+    host_html = host_res.read().decode("utf-8")
+    assert 'name="referrer" content="strict-origin-when-cross-origin"' in host_html
+    assert "/js/modules/tv/pipHost.js" in host_html
+    assert "onclick=" not in host_html
+    assert "style=" not in host_html
+
+    # 3. /js/modules/tv/pipHost.js e /css/pip-host.css servidos com no-cache + ETag
+    for path, mime_sub, marker in (
+        ("/js/modules/tv/pipHost.js", "javascript", b"buildYouTubeEmbedUrl"),
+        ("/css/pip-host.css", "text/css", b".pip-host-root"),
+    ):
+        req = urllib.request.Request(f"http://localhost:{TEST_PORT}{path}", method="GET")
+        res = urllib.request.urlopen(req, timeout=5)
+        assert res.status == 200, f"{path} retornou {res.status}"
+        assert mime_sub in (res.headers.get("Content-Type") or "").lower()
+        assert "no-cache" in (res.headers.get("Cache-Control") or "").lower()
+        assert res.headers.get("Referrer-Policy") == "strict-origin-when-cross-origin"
+        etag = res.headers.get("ETag") or ""
+        assert etag.startswith('"') and etag.endswith('"') and len(etag) >= 10
+        assert marker in res.read()
+
+
+

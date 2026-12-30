@@ -1,7 +1,7 @@
 /**
- * Game TV — Facade Público (`window.gameTV`)
- * Orquestra `js/modules/tv/{state,audio,playerEngine,discovery,uiShell}.js`
- * Streaming Hub 2026: Desktop Theater, Mini-Player PiP e Mobile App-Like unificados.
+ * Game TV 2.0 — Facade Público (`window.gameTV`)
+ * Orquestra `js/modules/tv/{state,audio,playerEngine,discovery,uiShell,mediaSession}.js`
+ * + `js/modules/pipManager.js` (Cinema Imersivo Full-Bleed, Drawer + Busca Rápida, Modo Rádio e PiP Global 2 Camadas).
  */
 
 import { TV_CHANNELS, ALL_TV_CHANNELS, normalizeGameTitleKey } from '../utils/tvHelpers.js'
@@ -20,6 +20,7 @@ import {
     clearVideoPlaylist,
     isVideoPlaylistActive,
     setDiscoveryFormat as persistDiscoveryFormat,
+    setTickerVisiblePref,
 } from './tv/state.js'
 import { suspendAudio } from './tv/audio.js'
 import { initTVMediaSession, clearTVMediaSession } from './tv/mediaSession.js'
@@ -40,6 +41,12 @@ import {
     seekActivePlayer,
     seekActivePlayerByDelta,
     readIsCurrentlyPaused,
+    getMainPlayerCurrentTime,
+    pauseMainPlayerSilently,
+    resumeMainPlayerAfterDocPiP,
+    handleDocPiPHostStateChange,
+    handleDocPiPHostTimeUpdate,
+    handleDocPiPHostError,
     promoteGameToPlaying,
     removeGameFromDiscoveryPools,
     isDiscoveryChannel,
@@ -79,6 +86,14 @@ const handleTVKeydown = (e) => {
     if (['input', 'textarea', 'select'].includes(activeTag) || document.activeElement?.isContentEditable) return
     if (document.querySelectorAll('.modal-overlay:not(.hidden)').length > 0) return
 
+    tvState.tvBox.wakeHud?.()
+
+    if (e.key === '/') {
+        e.preventDefault()
+        window.gameTV.focusSearch()
+        return
+    }
+
     const keyMap = {
         Space: () => window.gameTV.togglePlayPause(),
         MediaPlayPause: () => window.gameTV.togglePlayPause(),
@@ -92,6 +107,7 @@ const handleTVKeydown = (e) => {
         m: () => window.gameTV.toggleMute(),
         f: () => window.gameTV.togglePlayerFullscreen(),
         g: () => window.gameTV.toggleGuide(),
+        a: () => window.gameTV.toggleRadioMode(),
         v: () => window.gameTV.toggleGameVideosModal(),
         h: () => window.gameTV.showHistory(),
         w: () => tvState.currentActiveResult?.isDiscovery && window.gameTV.addCurrentToWishlist(),
@@ -143,7 +159,8 @@ const mountTVSession = () => {
         onClose: () => api.close(),
         onTogglePiP: (force, opts) => api.togglePiP(force, opts),
         onOpenDocPiP: () => api.openFloatingPiPWindow(),
-        onToggleRail: () => api.toggleRail(),
+        onToggleDrawer: (force) => api.toggleDrawer(force),
+        onToggleRadioMode: (force) => api.toggleRadioMode(force),
         onToggleFullscreen: (force) => api.togglePlayerFullscreen(force),
         onPrev: () => api.prev(),
         onNext: () => api.next(),
@@ -152,6 +169,7 @@ const mountTVSession = () => {
         onOpenDetail: () => {
             const game = tvState.currentActiveResult?.game
             if (!game) return
+            if (tvState.isDrawerOpen) api.toggleDrawer(false)
             if (window.innerWidth > 767 && !tvState.isPiPMode) api.togglePiP(true)
             openGameDetails(game, Boolean(appStore.get().isSharedMode))
         },
@@ -178,8 +196,9 @@ const mountTVSession = () => {
         onPlayHistory: (idx) => api.playHistory(idx),
         onFocusChannels: () => {
             api.switchRailTab('channels')
-            tvState.tvBox?.scrollToRail()
+            api.toggleDrawer(true)
         },
+        onQuickSearchPlay: (game, fmt) => api.playCollectionGameInFormat(game, fmt),
         onAddWishlist: () => api.addCurrentToWishlist(),
         onDismissDiscovery: () => api.dismissCurrentDiscovery(),
         onRetryChannel: () => {
@@ -263,11 +282,29 @@ window.gameTV = {
 
         playNext(game, false)
     },
+    playCollectionGameInFormat: (game, format = null) => {
+        if (!game) return
+        clearVideoPlaylist()
+        tvState.prefetchedItem = null
+        if (!tvState.tvBox) mountTVSession()
+        tvState.isDrawerOpen = false
+        tvState.isRailCollapsed = true
+        tvState.tvBox?.syncDrawer()
+        if (format) {
+            playNext(game, false, { sameGameMode: true, forcedFormat: format, activatePlaylist: true })
+        } else {
+            playNext(game, false)
+        }
+    },
     close: () => tvState.tvBox && teardownSession(),
     handleEscape: () => {
         if (!tvState.tvBox) return false
         if (tvState.isPlayerMaximized) {
             window.gameTV.togglePlayerFullscreen(false)
+            return true
+        }
+        if (tvState.isDrawerOpen) {
+            window.gameTV.toggleDrawer(false)
             return true
         }
         if (!tvState.isPiPMode) {
@@ -303,13 +340,18 @@ window.gameTV = {
         if (!tvState.tvBox) return
         const nextPaused = !readIsCurrentlyPaused()
         setPausedState(nextPaused)
-        tvState.tvBox.flashFeedback(nextPaused ? 'fa-solid fa-pause' : 'fa-solid fa-play')
+        tvState.tvBox.flashFeedback(nextPaused ? 'pause' : 'play')
     },
     toggleMute: () => {
         if (!tvState.tvBox) return
         tvState.isTVMuted = !tvState.isTVMuted
         applyMuteStateToActivePlayer()
-        tvState.tvBox.flashFeedback(tvState.isTVMuted ? 'fa-solid fa-volume-xmark' : 'fa-solid fa-volume-high')
+        tvState.tvBox.flashFeedback(tvState.isTVMuted ? 'mute' : 'unmute')
+    },
+    toggleRadioMode: (forceState) => {
+        if (!tvState.tvBox) return
+        tvState.isRadioMode = typeof forceState === 'boolean' ? forceState : !tvState.isRadioMode
+        tvState.tvBox.syncRadioMode()
     },
     openFloatingPiPWindow: async () => {
         if (!tvState.tvBox || window.innerWidth <= 767 || !isDocumentPiPSupported()) {
@@ -323,29 +365,58 @@ window.gameTV = {
         const pipTitle = active?.game?.title
             ? `${channelMeta.num} • ${active.game.title}`
             : 'GameVault TV'
+        const isYouTubeActive = Boolean(active?.type === 'youtube' && active?.id)
+        const wasPaused = readIsCurrentlyPaused()
+        const startSeconds = isYouTubeActive ? getMainPlayerCurrentTime() : 0
 
+        if (isYouTubeActive) {
+            pauseMainPlayerSilently()
+        }
+
+        let returnedToCinema = false
         const res = await openDocumentPiP({
             contentEl: mediaMount,
+            youtube: isYouTubeActive
+                ? {
+                      videoId: active.id,
+                      startSeconds,
+                      muted: Boolean(tvState.isTVMuted),
+                      paused: wasPaused,
+                  }
+                : null,
             title: pipTitle,
-            isPaused: readIsCurrentlyPaused(),
+            isPaused: wasPaused,
             onPrev: () => window.gameTV.prev(),
             onPlayPause: () => window.gameTV.togglePlayPause(),
             onNext: () => window.gameTV.next(),
+            onHostStateChange: (stateCode) => handleDocPiPHostStateChange(stateCode),
+            onHostTimeUpdate: (curr, dur) => handleDocPiPHostTimeUpdate(curr, dur),
+            onHostError: () => handleDocPiPHostError(),
             onReturn: () => {
+                returnedToCinema = true
                 tvState.isDocPiPActive = false
                 tvState.isPiPMode = false
                 tvState.tvBox?.syncPiP()
             },
-            onClose: () => {
+            onClose: (closeInfo = {}) => {
                 tvState.isDocPiPActive = false
+                if (returnedToCinema) tvState.isPiPMode = false
                 tvState.tvBox?.syncPiP()
+                if (closeInfo?.mode === 'youtube-host') {
+                    resumeMainPlayerAfterDocPiP(closeInfo.resumeTime, closeInfo.wasPaused)
+                }
             },
         })
 
         if (res.ok) {
             tvState.isDocPiPActive = true
             tvState.isPiPMode = true
+            tvState.isDrawerOpen = false
+            tvState.isRailCollapsed = true
+            tvState.tvBox?.syncDrawer()
             tvState.tvBox?.syncPiP()
+        } else if (isYouTubeActive && !wasPaused) {
+            resumeMainPlayerAfterDocPiP(startSeconds, false)
         }
         return res
     },
@@ -362,7 +433,9 @@ window.gameTV = {
             return
         }
 
-        // Camada 2 imediata (Desktop + Mobile arrastável) com opção de promoção para Camada 1 (Document PiP)
+        tvState.isDrawerOpen = false
+        tvState.isRailCollapsed = true
+        tvState.tvBox.syncDrawer()
         tvState.isPiPMode = true
         tvState.tvBox.syncPiP()
         if (options.preferDocumentPiP && window.innerWidth > 767 && isDocumentPiPSupported()) {
@@ -419,24 +492,37 @@ window.gameTV = {
         return { ok: true, mode: tvState.isDocPiPActive ? 'document-pip' : 'mini-player' }
     },
     hasActiveTimer: (key) => hasNamedTimer(key),
-    toggleRail: (forceCollapsed) => {
+    toggleDrawer: (forceOpen) => {
         if (!tvState.tvBox) return
-        tvState.isRailCollapsed = typeof forceCollapsed === 'boolean' ? forceCollapsed : !tvState.isRailCollapsed
-        tvState.tvBox.syncRailCollapsed()
+        const nextOpen = typeof forceOpen === 'boolean' ? forceOpen : !tvState.isDrawerOpen
+        tvState.isDrawerOpen = nextOpen
+        tvState.isRailCollapsed = !nextOpen
+        tvState.tvBox.syncDrawer()
+    },
+    toggleRail: (forceCollapsed) => {
+        if (typeof forceCollapsed === 'boolean') {
+            window.gameTV.toggleDrawer(!forceCollapsed)
+        } else {
+            window.gameTV.toggleDrawer()
+        }
+    },
+    focusSearch: () => {
+        if (!tvState.tvBox) return
+        window.gameTV.toggleDrawer(true)
+        tvState.tvBox.focusSearchInput?.()
     },
     switchRailTab: (tabKey) => {
         if (!tvState.tvBox || !tabKey) return
         tvState.activeRailTab = tabKey
-        if (tvState.isRailCollapsed && window.innerWidth > 767) {
-            tvState.isRailCollapsed = false
-            tvState.tvBox.syncRailCollapsed()
-        }
         tvState.tvBox.renderRail()
+        if (!tvState.isDrawerOpen) {
+            window.gameTV.toggleDrawer(true)
+        }
     },
     toggleGuide: () => {
         if (!tvState.tvBox) return
-        if (window.innerWidth > 767 && !tvState.isRailCollapsed && tvState.activeRailTab === 'channels') {
-            return window.gameTV.toggleRail(true)
+        if (tvState.isDrawerOpen && tvState.activeRailTab === 'channels') {
+            return window.gameTV.toggleDrawer(false)
         }
         window.gameTV.switchRailTab('channels')
     },
@@ -444,7 +530,7 @@ window.gameTV = {
     showHistory: () => window.gameTV.switchRailTab('history'),
     toggleTicker: () => {
         if (!tvState.tvBox) return
-        tvState.isTickerVisible = !tvState.isTickerVisible
+        setTickerVisiblePref(!tvState.isTickerVisible)
         tvState.tvBox.renderTicker()
     },
     togglePlayerFullscreen: (forceState) => {
@@ -454,6 +540,11 @@ window.gameTV = {
         if (nextState && tvState.isPiPMode) {
             tvState.isPiPMode = false
             shell.syncPiP()
+        }
+        if (nextState && tvState.isDrawerOpen) {
+            tvState.isDrawerOpen = false
+            tvState.isRailCollapsed = true
+            shell.syncDrawer()
         }
         tvState.isPlayerMaximized = nextState
         shell.syncFullscreen()
@@ -473,8 +564,12 @@ window.gameTV = {
         if (isDiscoveryChannel(channelName)) {
             tvState.lastDiscoveryChannel = channelName
         }
+        if (window.innerWidth <= 767 && tvState.isDrawerOpen) {
+            tvState.isDrawerOpen = false
+            tvState.isRailCollapsed = true
+            tvState.tvBox.syncDrawer()
+        }
         tvState.prefetchedItem = null
-        if (window.innerWidth <= 767) tvState.tvBox.scrollToStage?.()
         playNext(scheduledGame, true)
     },
     setDiscoveryFormat: (filterKey) => {
@@ -535,6 +630,9 @@ window.gameTV = {
     playUpNextGame: (index) => {
         if (!tvState.tvBox || !tvState.upNextGames?.[index]) return
         clearVideoPlaylist()
+        tvState.isDrawerOpen = false
+        tvState.isRailCollapsed = true
+        tvState.tvBox.syncDrawer()
         playNext(tvState.upNextGames[index], false)
     },
     playGameInFormat: (formatName) =>

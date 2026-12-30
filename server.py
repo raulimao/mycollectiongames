@@ -93,6 +93,7 @@ SECURITY_CSP: str = (
     "https://api.mymemory.translated.net https://howlongtobeat.com "
     "https://cdn.jsdelivr.net http://localhost:5500 http://127.0.0.1:5500"
 )
+PIP_HOST_CSP: str = SECURITY_CSP.replace("frame-ancestors 'none';", "frame-ancestors 'self';")
 
 YOUTUBE_CACHE: dict[str, tuple[list[str], float]] = {}
 YOUTUBE_CACHE_TTL: int = 86400  # 24 horas
@@ -134,6 +135,7 @@ _RAWG_KEY_WARNING_EMITTED: bool = False
 ALLOWED_STATIC_FILES: frozenset[str] = frozenset(
     {
         "index.html",
+        "tv-pip-host.html",
         "favicon.ico",
         "robots.txt",
         "manifest.json",
@@ -1140,6 +1142,7 @@ class ThreadedTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
 class GameVaultHandler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         self._cors_origin: str | None = None
+        self._allow_sameorigin_frame: bool = False
         kwargs.setdefault("directory", str(PROJECT_ROOT))
         super().__init__(*args, **kwargs)
 
@@ -1197,6 +1200,7 @@ class GameVaultHandler(http.server.SimpleHTTPRequestHandler):
 
     def _serve_static_file(self, candidate: Path, *, head_only: bool = False) -> None:
         """Serve arquivo estático validado com ETag SHA-256, Cache-Control seguro e 304 Not Modified."""
+        self._allow_sameorigin_frame = candidate.name == "tv-pip-host.html"
         try:
             content = candidate.read_bytes()
             stat_res = candidate.stat()
@@ -1482,10 +1486,13 @@ class GameVaultHandler(http.server.SimpleHTTPRequestHandler):
 
     def end_headers(self) -> None:
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("X-Frame-Options", "SAMEORIGIN" if self._allow_sameorigin_frame else "DENY")
         self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
         self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-        self.send_header("Content-Security-Policy", SECURITY_CSP)
+        self.send_header(
+            "Content-Security-Policy",
+            PIP_HOST_CSP if self._allow_sameorigin_frame else SECURITY_CSP,
+        )
         if self._cors_origin:
             self.send_header("Access-Control-Allow-Origin", self._cors_origin)
             self.send_header("Vary", "Origin")

@@ -40,7 +40,14 @@ import {
 import { pickNextLofiTrack, playAmbientLofiFallbackChord, playStaticNoise, playBumperChord } from './audio.js'
 import { fetchDiscoveryPool } from './discovery.js'
 import { syncTVMediaSession } from './mediaSession.js'
-import { updateDocumentPiPUI } from '../pipManager.js'
+import {
+    updateDocumentPiPUI,
+    isDocumentPiPActive,
+    getDocumentPiPMode,
+    updateDocumentPiPVideo,
+    controlDocumentPiPPlayer,
+    closeDocumentPiP,
+} from '../pipManager.js'
 import { showToast } from '../ui/modals.js'
 
 const YT_IFRAME_API_URL = 'https://www.youtube.com/iframe_api'
@@ -64,6 +71,7 @@ export const destroyYouTubePlayer = () => {
         }
     }
     window.tvPlayer = null
+    tvState.mainPlayerVideoId = null
 }
 
 export const sanitizeQueryTitle = (title = '') =>
@@ -541,16 +549,25 @@ export const applyIframeFullscreenAttrs = () => {
     iframes.forEach((iframe) => {
         iframe.setAttribute('allow', 'autoplay; fullscreen; encrypted-media; picture-in-picture')
         iframe.setAttribute('allowfullscreen', '')
+        iframe.referrerPolicy = 'strict-origin-when-cross-origin'
+        iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin')
     })
 }
+
+const SVG_PLAY =
+    '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>'
+const SVG_PAUSE =
+    '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>'
+const SVG_VOL_ON =
+    '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>'
+const SVG_VOL_OFF =
+    '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>'
 
 export const syncMuteIcons = () => {
     const root = tvState.tvBox?.body
     if (!root) return
     root.querySelectorAll('#tvMuteIcon, .tv-mute-icon').forEach((icon) => {
-        icon.className = tvState.isTVMuted
-            ? 'fa-solid fa-volume-xmark tv-mute-icon'
-            : 'fa-solid fa-volume-high tv-mute-icon'
+        icon.innerHTML = tvState.isTVMuted ? SVG_VOL_OFF : SVG_VOL_ON
     })
     root.querySelectorAll('#tvMuteLabel, .tv-mute-label').forEach((label) => {
         label.textContent = tvState.isTVMuted ? 'Mudo' : 'Som'
@@ -561,24 +578,45 @@ export const syncPlayPauseIcons = () => {
     const root = tvState.tvBox?.body
     if (!root) return
     root.querySelectorAll('#tvPlayPauseIcon, .tv-playpause-icon').forEach((icon) => {
-        if (icon.tagName.toLowerCase() === 'span' && icon.dataset.tvSvgToggle === 'playpause') {
-            icon.innerHTML = tvState.isTVPaused
-                ? '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>'
-                : '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>'
-        } else {
-            icon.className = tvState.isTVPaused
-                ? 'fa-solid fa-play tv-playpause-icon'
-                : 'fa-solid fa-pause tv-playpause-icon'
-        }
+        icon.innerHTML = tvState.isTVPaused ? SVG_PLAY : SVG_PAUSE
     })
     root.querySelectorAll('#tvPlayPauseLabel, .tv-playpause-label').forEach((label) => {
         label.textContent = tvState.isTVPaused ? 'Play' : 'Pausar'
     })
+    tvState.tvBox?.syncRadioPlayingState?.(!tvState.isTVPaused)
     updateDocumentPiPUI({ isPaused: tvState.isTVPaused })
+}
+
+const isYouTubeDocPiPActive = () => isDocumentPiPActive() && getDocumentPiPMode() === 'youtube-host'
+
+export const getMainPlayerCurrentTime = () => {
+    if (window.tvPlayer && typeof window.tvPlayer.getCurrentTime === 'function') {
+        try {
+            const t = Number(window.tvPlayer.getCurrentTime())
+            if (Number.isFinite(t) && t >= 0) return Math.floor(t)
+        } catch {
+            // Player ainda não pronto
+        }
+    }
+    return 0
+}
+
+export const pauseMainPlayerSilently = () => {
+    if (window.tvPlayer && typeof window.tvPlayer.pauseVideo === 'function') {
+        try {
+            window.tvPlayer.pauseVideo()
+        } catch {
+            // Ignora
+        }
+    }
 }
 
 export const applyMuteStateToActivePlayer = () => {
     syncMuteIcons()
+    if (isYouTubeDocPiPActive()) {
+        controlDocumentPiPPlayer(tvState.isTVMuted ? 'mute' : 'unmute')
+        return
+    }
     if (window.tvPlayer && typeof window.tvPlayer.mute === 'function') {
         try {
             if (tvState.isTVMuted) window.tvPlayer.mute()
@@ -599,6 +637,11 @@ export const setPausedState = (shouldPause) => {
     tvState.isTVPaused = Boolean(shouldPause)
     syncPlayPauseIcons()
     syncTVMediaSession({ isPlaying: !tvState.isTVPaused })
+
+    if (isYouTubeDocPiPActive()) {
+        controlDocumentPiPPlayer(tvState.isTVPaused ? 'pause' : 'play')
+        return
+    }
 
     const galleryStage = tvState.tvBox.body.querySelector('#tvGalleryStage')
     if (galleryStage) {
@@ -623,6 +666,110 @@ export const setPausedState = (shouldPause) => {
             // Ignora
         }
     }
+}
+
+export const handleDocPiPHostStateChange = (stateCode) => {
+    if (!tvState.tvBox) return
+    const PS = window.YT?.PlayerState || { ENDED: 0, PLAYING: 1, PAUSED: 2 }
+    if (stateCode === PS.ENDED) {
+        if (isVideoPlaylistActive()) {
+            playPlaylistStep(1)
+            return
+        }
+        playNext()
+    } else if (stateCode === PS.PAUSED) {
+        tvState.isTVPaused = true
+        syncPlayPauseIcons()
+        syncTVMediaSession({ isPlaying: false })
+    } else if (stateCode === PS.PLAYING) {
+        tvState.isTVPaused = false
+        syncPlayPauseIcons()
+        syncTVMediaSession({ isPlaying: true })
+    }
+}
+
+export const handleDocPiPHostTimeUpdate = (currentTime, durationTime) => {
+    if (!tvState.tvBox?.body) return
+    const fill = tvState.tvBox.body.querySelector('#tvProgressFill')
+    const timeEl = tvState.tvBox.body.querySelector('#tvProgressTime')
+    if (fill && durationTime > 0) {
+        fill.style.width = `${Math.min(100, Math.max(0, (currentTime / durationTime) * 100))}%`
+    }
+    if (timeEl && durationTime > 0) {
+        timeEl.textContent = `${formatDurationClock(currentTime)} / ${formatDurationClock(durationTime)}`
+    }
+}
+
+export const handleDocPiPHostError = () => {
+    if (!tvState.tvBox) return
+    const active = tvState.currentActiveResult
+    if (isVideoPlaylistActive() && active?.id) {
+        const nextSession = markPlaylistVideoFailed(tvState.videoPlaylist, active.id)
+        if (nextSession) {
+            setVideoPlaylist(nextSession)
+            const nextResult = buildPlaylistResult(nextSession)
+            if (nextResult) {
+                tvState.currentZapSessionId += 1
+                recordHistoryEntry(nextResult)
+                renderTVResult(nextResult)
+                return
+            }
+        }
+        clearVideoPlaylist()
+        showToast('Vídeos desta playlist indisponíveis para incorporação. Voltando ao canal.', 'warning')
+        playNext()
+        return
+    }
+
+    if (
+        active &&
+        Array.isArray(active.candidateIds) &&
+        typeof active.currentCandidateIdx === 'number' &&
+        active.currentCandidateIdx + 1 < active.candidateIds.length
+    ) {
+        active.currentCandidateIdx += 1
+        active.id = active.candidateIds[active.currentCandidateIdx]
+        const channelMeta = ALL_TV_CHANNELS[tvState.currentTVChannel] || TV_CHANNELS.MIX
+        updateDocumentPiPVideo({
+            videoId: active.id,
+            title: `${channelMeta.num} • ${active.game?.title || 'GameVault TV'}`,
+            startSeconds: 0,
+            muted: Boolean(tvState.isTVMuted),
+            paused: false,
+        })
+        return
+    }
+    playNext()
+}
+
+export const resumeMainPlayerAfterDocPiP = (resumeTime = 0, wasPaused = false) => {
+    if (!tvState.tvBox) return
+    const active = tvState.currentActiveResult
+    if (!active || active.type !== 'youtube' || !active.id) return
+
+    const safeTime = Math.max(0, Math.floor(Number(resumeTime) || 0))
+    const shouldPause = Boolean(wasPaused)
+
+    // Se o player da aba principal ainda existe para o MESMO vídeo, apenas posiciona e retoma
+    if (
+        window.tvPlayer &&
+        typeof window.tvPlayer.seekTo === 'function' &&
+        tvState.mainPlayerVideoId === active.id
+    ) {
+        try {
+            if (safeTime > 0) window.tvPlayer.seekTo(safeTime, true)
+            if (shouldPause) window.tvPlayer.pauseVideo?.()
+            else window.tvPlayer.playVideo?.()
+            tvState.isTVPaused = shouldPause
+            syncPlayPauseIcons()
+            syncTVMediaSession({ isPlaying: !shouldPause })
+            return
+        } catch {
+            // Fallback para remontagem limpa no segundo exato
+        }
+    }
+
+    renderTVResult({ ...active, startSeconds: safeTime, startPaused: shouldPause })
 }
 
 /**
@@ -671,6 +818,7 @@ export const mountArtworkYouTubeAudio = (ostTrackIds = [], onAudioLabelChange = 
                 playerVars: playerVarsCommon,
                 events: {
                     onReady: (event) => {
+                        applyIframeFullscreenAttrs()
                         try {
                             event.target.setVolume(50)
                             if (tvState.isTVMuted) event.target.mute()
@@ -777,7 +925,7 @@ export const playPlaylistStep = (direction = 1) => {
 
 export const mountNormalYouTubePlayer = (result, onEnded) => {
     const playerVarsCommon = {
-        autoplay: 1,
+        autoplay: result.startPaused ? 0 : 1,
         controls: 0,
         fs: 1,
         loop: 0,
@@ -788,6 +936,8 @@ export const mountNormalYouTubePlayer = (result, onEnded) => {
         iv_load_policy: 3,
         origin: window.location.origin,
     }
+    const safeStart = Math.max(0, Math.floor(Number(result.startSeconds) || 0))
+    if (safeStart > 0) playerVarsCommon.start = safeStart
 
     let playbackStarted = false
     const recoverFromBrokenEmbed = (targetPlayer = null) => {
@@ -833,6 +983,7 @@ export const mountNormalYouTubePlayer = (result, onEnded) => {
         if (!tvState.tvBox || !tvState.tvBox.body || !tvState.tvBox.body.querySelector('#tvIframePlayer')) return
 
         if (window.YT && window.YT.Player) {
+            tvState.mainPlayerVideoId = result.id
             window.tvPlayer = new window.YT.Player('tvIframePlayer', {
                 width: '100%',
                 height: '100%',
@@ -842,6 +993,17 @@ export const mountNormalYouTubePlayer = (result, onEnded) => {
                     onReady: (event) => {
                         applyIframeFullscreenAttrs()
                         applyMuteStateToActivePlayer()
+                        if (result.startPaused) {
+                            tvState.isTVPaused = true
+                            syncPlayPauseIcons()
+                            syncTVMediaSession({ isPlaying: false })
+                            try {
+                                event.target.pauseVideo?.()
+                            } catch {
+                                // Ignora
+                            }
+                            return
+                        }
                         // Watchdog estritamente de arranque inicial (cancelado no 1º PLAYING/PAUSED — NUNCA corta vídeo longo!)
                         if (!playbackStarted) {
                             registerTimeout(
@@ -856,6 +1018,7 @@ export const mountNormalYouTubePlayer = (result, onEnded) => {
                         }
                     },
                     onStateChange: (event) => {
+                        if (isYouTubeDocPiPActive()) return
                         if (event.data === window.YT.PlayerState.ENDED) {
                             playbackStarted = true
                             clearNamedTimer('startupStallTimeout')
@@ -875,10 +1038,12 @@ export const mountNormalYouTubePlayer = (result, onEnded) => {
                         }
                     },
                     onError: (event) => {
+                        if (isYouTubeDocPiPActive()) return
                         recoverFromBrokenEmbed(event.target)
                     },
                 },
             })
+            applyIframeFullscreenAttrs()
         } else {
             registerTimeout(initYT, 500, 'ytInitTimeoutNormal')
         }
@@ -1112,6 +1277,10 @@ export const seekActivePlayerByDelta = (deltaSeconds = 0) => {
     const delta = Number(deltaSeconds) || 0
     if (!delta) return
     tvState.lastManualSeekAt = Date.now()
+    if (isYouTubeDocPiPActive()) {
+        controlDocumentPiPPlayer('seekBy', delta)
+        return
+    }
     if (tvState.currentActiveResult?.type === 'artwork' && tvState.galleryState) {
         const gs = tvState.galleryState
         const nextSec = Math.max(0, Math.min(gs.totalDurationSec - 1, gs.elapsedSec + delta))
@@ -1135,7 +1304,7 @@ export const seekActivePlayerByDelta = (deltaSeconds = 0) => {
 }
 
 export const readIsCurrentlyPaused = () => {
-    if (tvState.currentActiveResult?.type === 'artwork') {
+    if (tvState.currentActiveResult?.type === 'artwork' || isYouTubeDocPiPActive()) {
         return Boolean(tvState.isTVPaused)
     }
     let paused = tvState.isTVPaused
@@ -1193,16 +1362,37 @@ export const renderTVResult = (result) => {
     shell.renderMediaAndContext(result)
 
     const channelMeta = ALL_TV_CHANNELS[tvState.currentTVChannel] || TV_CHANNELS.MIX
+    const pipTitle = `${channelMeta.num} • ${result.game?.title || 'GameVault TV'}`
     syncTVMediaSession({
         title: result.game?.title || 'GameVault TV',
         channelLabel: `${channelMeta.num} • ${channelMeta.label}`,
         formatLabel: result.format || '',
         coverUrl: result.slides?.[0]?.url || result.game?.image_url || '',
-        isPlaying: true,
+        isPlaying: !result.startPaused,
     })
+
+    // Se a janela flutuante Document PiP (YouTube host) está aberta:
+    // troca o vídeo direto no host same-origin sem acordar o player da aba principal!
+    if (isYouTubeDocPiPActive()) {
+        if (result.type === 'youtube' && result.id) {
+            tvState.mainPlayerVideoId = null
+            updateDocumentPiPVideo({
+                videoId: result.id,
+                title: pipTitle,
+                startSeconds: Math.max(0, Math.floor(Number(result.startSeconds) || 0)),
+                muted: Boolean(tvState.isTVMuted),
+                paused: Boolean(result.startPaused),
+            })
+            registerTimeout(() => triggerPrefetch(), 2500, 'prefetchTimeout')
+            return
+        }
+        // Novo item é Galeria HD ou MP4 nativo: fecha o host YouTube e devolve ao app
+        closeDocumentPiP()
+    }
+
     updateDocumentPiPUI({
-        title: `${channelMeta.num} • ${result.game?.title || 'GameVault TV'}`,
-        isPaused: false,
+        title: pipTitle,
+        isPaused: Boolean(result.startPaused),
     })
 
     attachMediaRuntime(result, () => {

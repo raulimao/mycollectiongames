@@ -678,6 +678,14 @@ const setupGlobalEvents = () => {
     }
     safeClick('btnGoogle', () => AuthService.signInGoogle())
     safeClick('btnCloseModal', () => toggleModal(false))
+
+    document.querySelectorAll('[data-sidebar-action="gametv"]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            if (window.gameTV && typeof window.gameTV.toggle === 'function') {
+                window.gameTV.toggle()
+            }
+        })
+    })
     safeClick('btnExport', () => exportData())
     safeClick('btnCompare', () => handleCompareClick())
     safeClick('btnSidebarFeedback', () => openFeedbackModal())

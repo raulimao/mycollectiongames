@@ -596,3 +596,111 @@ export const resolveDiscoveryForcedFormat = (filterKey) => {
     const normalized = normalizeDiscoveryFormatFilter(filterKey)
     return DISCOVERY_FORMAT_MAP.get(normalized)?.canonicalFormat ?? null
 }
+
+const normalizeSearchText = (value = '') =>
+    String(value || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim()
+
+/**
+ * Busca rápida de jogos da coleção dentro da Game TV (case/accent-insensitive).
+ * Prioriza match exato -> prefixo de título -> substring de título -> plataforma.
+ */
+export const filterTVGamesByQuery = (games = [], query = '', maxResults = 12) => {
+    if (!Array.isArray(games) || games.length === 0) return []
+    const needle = normalizeSearchText(query)
+    if (!needle) return []
+    const limit = Math.max(1, Math.min(50, Number(maxResults) || 12))
+
+    const scored = []
+    for (let i = 0; i < games.length; i += 1) {
+        const game = games[i]
+        if (!game) continue
+        const titleNorm = normalizeSearchText(game.title || game.name || '')
+        const platNorm = normalizeSearchText(game.platform || '')
+        if (!titleNorm && !platNorm) continue
+
+        let score
+        if (titleNorm === needle) score = 400
+        else if (titleNorm.startsWith(needle)) score = 300
+        else if (titleNorm.includes(needle)) score = 200
+        else if (platNorm.includes(needle)) score = 100
+        else continue
+
+        scored.push({ game, score, idx: i })
+    }
+
+    scored.sort((a, b) => b.score - a.score || a.idx - b.idx)
+    return scored.slice(0, limit).map((item) => item.game)
+}
+
+/**
+ * Determina se o HUD Cinema (topbar + OSD inferior) pode ser ocultado após 3s de inatividade.
+ */
+export const shouldAutoHideTVHud = ({
+    isPlaying = false,
+    isPaused = false,
+    isDrawerOpen = false,
+    isRadioMode = false,
+    isPipMode = false,
+    isPointerOverControls = false,
+    isSearchFocused = false,
+} = {}) =>
+    Boolean(isPlaying) &&
+    !isPaused &&
+    !isDrawerOpen &&
+    !isRadioMode &&
+    !isPipMode &&
+    !isPointerOverControls &&
+    !isSearchFocused
+
+const RADIO_FORMAT_LABELS = {
+    TRAILER: 'Trailer',
+    GAMEPLAY: 'Gameplay',
+    ANÁLISE: 'Análise PT-BR',
+    OST: 'Trilha OST',
+    ARTWORK: 'Galeria HD',
+}
+
+/**
+ * Monta modelo seguro para exibição no Modo Rádio / Ouvir (`.is-radio-mode`).
+ */
+export const buildRadioModeDisplayModel = (currentResult = null, channelMeta = null) => {
+    const ch = channelMeta || TV_CHANNELS.MIX
+    const channelLabel = `${ch.num || 'CH 101'} • ${ch.label || 'VAULT MIX'}`
+
+    if (!currentResult || !currentResult.game) {
+        return {
+            title: 'Sintonizando acervo...',
+            subtitle: ch.desc || 'Programação GameVault',
+            channelLabel,
+            formatLabel: '',
+            coverUrl: '',
+            platform: '',
+            metacritic: null,
+            isDiscovery: Boolean(ch.isDiscovery),
+        }
+    }
+
+    const game = currentResult.game
+    const formatKey = String(currentResult.format || '').toUpperCase()
+    const formatLabel = RADIO_FORMAT_LABELS[formatKey] || currentResult.format || ''
+    const platform = String(game.targetPlatform || game.platform || '').trim()
+    const subtitleParts = [platform, formatLabel].filter(Boolean)
+    const rawCover = String(currentResult.slides?.[0]?.url || game.image_url || '').trim()
+    const coverUrl = /^https?:\/\//i.test(rawCover) || /^data:image\//i.test(rawCover) ? rawCover : ''
+    const mc = Number(game.metacritic)
+
+    return {
+        title: String(game.title || game.name || 'Sem título').trim(),
+        subtitle: subtitleParts.join(' · ') || channelLabel,
+        channelLabel,
+        formatLabel,
+        coverUrl,
+        platform,
+        metacritic: Number.isFinite(mc) && mc > 0 ? Math.round(mc) : null,
+        isDiscovery: Boolean(currentResult.isDiscovery || game.isDiscovery),
+    }
+}

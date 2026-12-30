@@ -13,6 +13,18 @@ import {
 import { loadSavedPipCorner } from '../pipManager.js'
 
 const DISCOVERY_FORMAT_STORAGE_KEY = 'gv_tv_discovery_format'
+const TICKER_STORAGE_KEY = 'gv_tv_ticker_visible'
+
+const loadSavedTickerVisible = () => {
+    try {
+        if (typeof localStorage !== 'undefined') {
+            return localStorage.getItem(TICKER_STORAGE_KEY) === 'true'
+        }
+    } catch {
+        // Ignora ambientes sem localStorage acessível
+    }
+    return false
+}
 
 const loadSavedDiscoveryFormat = () => {
     try {
@@ -46,8 +58,14 @@ export const tvState = {
     isPlayerMaximized: false,
     isPiPMode: false,
     isDocPiPActive: false,
+    mainPlayerVideoId: null,
     pipCorner: loadSavedPipCorner(),
-    isRailCollapsed: false,
+    isDrawerOpen: false,
+    isRailCollapsed: true,
+    isRadioMode: false,
+    isPointerOverControls: false,
+    isSearchFocused: false,
+    quickSearchQuery: '',
     activeRailTab: 'channels',
     upNextGames: [],
     discoveryPools: {},
@@ -57,7 +75,7 @@ export const tvState = {
     videoPlaylist: null,
     enteredNativeFullscreen: false,
     wasAutoPausedByMinimize: false,
-    isTickerVisible: true,
+    isTickerVisible: loadSavedTickerVisible(),
     prefetchedItem: null,
     isPrefetching: false,
     zapCounter: 0,
@@ -170,6 +188,19 @@ export const setDiscoveryFormat = (filterKey) => {
     return normalized
 }
 
+export const setTickerVisiblePref = (visible) => {
+    const next = Boolean(visible)
+    tvState.isTickerVisible = next
+    try {
+        if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(TICKER_STORAGE_KEY, next ? 'true' : 'false')
+        }
+    } catch {
+        // Ignora erro de quota/privacidade
+    }
+    return next
+}
+
 export const resetSessionOnClose = () => {
     tvState.currentZapSessionId += 1
     tvState.prefetchedItem = null
@@ -177,7 +208,13 @@ export const resetSessionOnClose = () => {
     tvState.isPlayerMaximized = false
     tvState.isPiPMode = false
     tvState.isDocPiPActive = false
-    tvState.isRailCollapsed = false
+    tvState.mainPlayerVideoId = null
+    tvState.isDrawerOpen = false
+    tvState.isRailCollapsed = true
+    tvState.isRadioMode = false
+    tvState.isPointerOverControls = false
+    tvState.isSearchFocused = false
+    tvState.quickSearchQuery = ''
     tvState.activeRailTab = 'channels'
     tvState.upNextGames = []
     tvState.discoveryPools = {}

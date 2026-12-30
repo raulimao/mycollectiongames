@@ -200,6 +200,8 @@ export const openCommandPalette = () => {
 export const closeCommandPalette = () => {
     const modal = getPaletteModal()
     if (!modal || modal.classList.contains('hidden')) return
+    const input = document.getElementById('commandPaletteInput')
+    if (input && document.activeElement === input) input.blur()
     modal.classList.add('hidden')
     modalFocusManager.restoreFocus(modal)
 }
@@ -250,6 +252,7 @@ export const initCommandPalette = () => {
                 if (chosen) executeCommandItem(chosen)
             } else if (event.key === 'Escape') {
                 event.preventDefault()
+                event.stopPropagation()
                 closeCommandPalette()
             }
         })

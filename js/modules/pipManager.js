@@ -1,7 +1,10 @@
 /**
- * PiP Global em 2 Camadas (Fase 18.1):
+ * PiP Global em 2 Camadas (Fases 18.1 + Micro-Patch 18.2b):
  * - Camada 1: Document Picture-in-Picture API (`window.documentPictureInPicture`)
- *   para Chrome/Edge Desktop, movendo o nó DOM do player sem recarregar o vídeo.
+ *   para Chrome/Edge Desktop:
+ *   • Vídeos YouTube usam iframe same-origin `/tv-pip-host.html` (Referer HTTP real,
+ *     eliminando YouTube Erro 153) com sincronia bidirecional de controles e `currentTime`.
+ *   • Mídias nativas (`<video>` RAWG / Galeria HD) movem o nó DOM diretamente.
  * - Camada 2: Mini-Player Flutuante Global arrastável com snap nos 4 cantos
  *   (Desktop fallback + Mobile acima da Bottom Nav) e transferência direta de vídeos
  *   a partir do `#gameDetailModal`.
@@ -11,6 +14,8 @@ import { escapeHtml } from '../utils/sanitize.js'
 
 export const PIP_CORNERS = Object.freeze(['bottom-right', 'bottom-left', 'top-right', 'top-left'])
 export const PIP_CORNER_STORAGE_KEY = 'gv_pip_corner'
+
+const VALID_YT_ID_RE = /^[a-zA-Z0-9_-]{6,20}$/
 
 const PIP_SVG = Object.freeze({
     prev: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="19 20 9 12 19 4 19 20" fill="currentColor" stroke="none"/><line x1="5" y1="19" x2="5" y2="5"/></svg>',
@@ -32,9 +37,16 @@ const FORMAT_MAP = Object.freeze({
 
 const docPipState = {
     pipWindow: null,
+    mode: null, // 'youtube-host' | 'dom-node' | null
     contentEl: null,
     originalParent: null,
     originalNextSibling: null,
+    hostFrame: null,
+    hostCallbacks: null,
+    pendingVideoPayload: null,
+    pendingCommands: [],
+    lastKnownTime: 0,
+    lastPaused: false,
     onClose: null,
     restored: false,
 }
@@ -88,30 +100,198 @@ export const isDocumentPiPSupported = () =>
 
 export const isDocumentPiPActive = () => Boolean(docPipState.pipWindow && !docPipState.pipWindow.closed)
 
+export const getDocumentPiPMode = () => (isDocumentPiPActive() ? docPipState.mode : null)
+
+const getHostApi = () => {
+    try {
+        return docPipState.hostFrame?.contentWindow?.__gvPipHost || null
+    } catch {
+        return null
+    }
+}
+
+export const getDocumentPiPCurrentTime = () => {
+    const hostApi = getHostApi()
+    if (hostApi && typeof hostApi.getCurrentTime === 'function') {
+        try {
+            const live = Number(hostApi.getCurrentTime())
+            if (Number.isFinite(live) && live >= 0) {
+                docPipState.lastKnownTime = live
+                return live
+            }
+        } catch {
+            // Usa último tempo conhecido
+        }
+    }
+    return docPipState.lastKnownTime
+}
+
+const buildPipHostSrc = ({ videoId, startSeconds = 0, muted = false, paused = false } = {}) => {
+    const cleanId = String(videoId || '').trim()
+    const params = new URLSearchParams()
+    if (VALID_YT_ID_RE.test(cleanId)) params.set('videoId', cleanId)
+    const safeStart = Math.max(0, Math.floor(Number(startSeconds) || 0))
+    if (safeStart > 0) params.set('start', String(safeStart))
+    if (muted) params.set('muted', '1')
+    if (paused) params.set('paused', '1')
+    const qs = params.toString()
+    const originPrefix =
+        typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null'
+            ? window.location.origin
+            : ''
+    return qs ? `${originPrefix}/tv-pip-host.html?${qs}` : `${originPrefix}/tv-pip-host.html`
+}
+
+const applyHostCommand = (hostApi, command, payload) => {
+    if (!hostApi) return false
+    if (command === 'play') {
+        docPipState.lastPaused = false
+        hostApi.play?.()
+        return true
+    }
+    if (command === 'pause') {
+        docPipState.lastPaused = true
+        hostApi.pause?.()
+        return true
+    }
+    if (command === 'mute') {
+        hostApi.setMuted?.(true)
+        return true
+    }
+    if (command === 'unmute') {
+        hostApi.setMuted?.(false)
+        return true
+    }
+    if (command === 'seekBy') {
+        hostApi.seekBy?.(Number(payload) || 0)
+        return true
+    }
+    return false
+}
+
+const bindLoadedHostApi = () => {
+    const hostApi = getHostApi()
+    if (!hostApi) return false
+
+    hostApi.setCallbacks?.({
+        onStateChange: (stateCode) => {
+            if (stateCode === 1) docPipState.lastPaused = false
+            else if (stateCode === 2) docPipState.lastPaused = true
+            docPipState.hostCallbacks?.onHostStateChange?.(stateCode)
+        },
+        onTimeUpdate: (curr, dur) => {
+            if (Number.isFinite(curr) && curr >= 0) docPipState.lastKnownTime = curr
+            docPipState.hostCallbacks?.onHostTimeUpdate?.(curr, dur)
+        },
+        onError: (code) => {
+            docPipState.hostCallbacks?.onHostError?.(code)
+        },
+    })
+
+    if (docPipState.pendingVideoPayload) {
+        const payload = docPipState.pendingVideoPayload
+        docPipState.pendingVideoPayload = null
+        hostApi.loadVideo?.(payload)
+    }
+
+    while (docPipState.pendingCommands.length > 0) {
+        const [cmd, arg] = docPipState.pendingCommands.shift()
+        applyHostCommand(hostApi, cmd, arg)
+    }
+    return true
+}
+
+export const updateDocumentPiPVideo = ({ videoId, title, startSeconds = 0, muted = false, paused = false } = {}) => {
+    if (!isDocumentPiPActive() || docPipState.mode !== 'youtube-host') return false
+    const cleanId = String(videoId || '').trim()
+    if (!VALID_YT_ID_RE.test(cleanId)) return false
+
+    const safeStart = Math.max(0, Math.floor(Number(startSeconds) || 0))
+    docPipState.lastKnownTime = safeStart
+    docPipState.lastPaused = Boolean(paused)
+
+    if (typeof title === 'string') {
+        updateDocumentPiPUI({ title, isPaused: Boolean(paused) })
+    }
+
+    const payload = {
+        videoId: cleanId,
+        startSeconds: safeStart,
+        muted: Boolean(muted),
+        paused: Boolean(paused),
+    }
+
+    const hostApi = getHostApi()
+    if (hostApi && typeof hostApi.loadVideo === 'function') {
+        hostApi.loadVideo(payload)
+        return true
+    }
+
+    docPipState.pendingVideoPayload = payload
+    return true
+}
+
+export const controlDocumentPiPPlayer = (command, payload = null) => {
+    if (!isDocumentPiPActive() || docPipState.mode !== 'youtube-host') return false
+    const hostApi = getHostApi()
+    if (hostApi) return applyHostCommand(hostApi, command, payload)
+    docPipState.pendingCommands.push([command, payload])
+    return true
+}
+
 const restoreDocumentPiPNode = () => {
     if (docPipState.restored) return
     docPipState.restored = true
 
-    const { contentEl, originalParent, originalNextSibling, onClose } = docPipState
-    if (contentEl && originalParent) {
+    const activeMode = docPipState.mode
+    const resumeTime = activeMode === 'youtube-host' ? getDocumentPiPCurrentTime() : 0
+    const wasPaused = Boolean(docPipState.lastPaused)
+
+    if (activeMode === 'youtube-host') {
+        const hostApi = getHostApi()
         try {
-            if (originalNextSibling && originalNextSibling.parentNode === originalParent) {
-                originalParent.insertBefore(contentEl, originalNextSibling)
-            } else {
-                originalParent.appendChild(contentEl)
-            }
+            hostApi?.destroy?.()
         } catch {
-            // Ignora se o host já foi desmontado
+            // Ignora erro ao destruir host
+        }
+        if (docPipState.hostFrame) {
+            try {
+                docPipState.hostFrame.src = 'about:blank'
+                docPipState.hostFrame.remove()
+            } catch {
+                // Ignora
+            }
+        }
+    } else {
+        const { contentEl, originalParent, originalNextSibling } = docPipState
+        if (contentEl && originalParent) {
+            try {
+                if (originalNextSibling && originalNextSibling.parentNode === originalParent) {
+                    originalParent.insertBefore(contentEl, originalNextSibling)
+                } else {
+                    originalParent.appendChild(contentEl)
+                }
+            } catch {
+                // Ignora se o host já foi desmontado
+            }
         }
     }
 
+    const onCloseCb = docPipState.onClose
     docPipState.pipWindow = null
+    docPipState.mode = null
     docPipState.contentEl = null
     docPipState.originalParent = null
     docPipState.originalNextSibling = null
+    docPipState.hostFrame = null
+    docPipState.hostCallbacks = null
+    docPipState.pendingVideoPayload = null
+    docPipState.pendingCommands = []
+    docPipState.lastKnownTime = 0
+    docPipState.lastPaused = false
     docPipState.onClose = null
 
-    onClose?.()
+    onCloseCb?.({ resumeTime, wasPaused, mode: activeMode })
 }
 
 export const closeDocumentPiP = () => {
@@ -154,7 +334,8 @@ const DOC_PIP_STYLES = `
     }
     .doc-pip-stage > *,
     .doc-pip-stage iframe,
-    .doc-pip-stage video {
+    .doc-pip-stage video,
+    .tv-doc-pip-host {
         position: absolute;
         inset: 0;
         width: 100%;
@@ -216,8 +397,10 @@ export const updateDocumentPiPUI = ({ title, isPaused } = {}) => {
     if (typeof title === 'string') {
         const titleEl = win.document.getElementById('docPipTitle')
         if (titleEl) titleEl.textContent = title
+        win.document.title = `${title} — PiP`
     }
     if (typeof isPaused === 'boolean') {
+        docPipState.lastPaused = isPaused
         const playBtn = win.document.querySelector('[data-doc-pip-action="play-pause"]')
         if (playBtn) {
             playBtn.innerHTML = isPaused ? PIP_SVG.play : PIP_SVG.pause
@@ -227,21 +410,30 @@ export const updateDocumentPiPUI = ({ title, isPaused } = {}) => {
 }
 
 export const openDocumentPiP = async ({
-    contentEl,
+    contentEl = null,
+    youtube = null,
     title = 'GameVault TV',
     isPaused = false,
     onPrev = null,
     onPlayPause = null,
     onNext = null,
     onReturn = null,
+    onHostStateChange = null,
+    onHostTimeUpdate = null,
+    onHostError = null,
     onClose = null,
 } = {}) => {
-    if (!contentEl) return { ok: false, reason: 'missing-content' }
+    const useYouTubeHost = Boolean(youtube && VALID_YT_ID_RE.test(String(youtube.videoId || '').trim()))
+    if (!useYouTubeHost && !contentEl) return { ok: false, reason: 'missing-content' }
     if (!isDocumentPiPSupported()) return { ok: false, reason: 'unsupported' }
 
     if (isDocumentPiPActive()) {
+        if (useYouTubeHost && docPipState.mode === 'youtube-host') {
+            updateDocumentPiPVideo({ ...youtube, title })
+            return { ok: true, mode: 'youtube-host', pipWindow: docPipState.pipWindow }
+        }
         updateDocumentPiPUI({ title, isPaused })
-        return { ok: true, mode: 'document-pip', pipWindow: docPipState.pipWindow }
+        return { ok: true, mode: docPipState.mode || 'document-pip', pipWindow: docPipState.pipWindow }
     }
 
     let pipWindow
@@ -273,14 +465,40 @@ export const openDocumentPiP = async ({
     `
 
     docPipState.pipWindow = pipWindow
-    docPipState.contentEl = contentEl
-    docPipState.originalParent = contentEl.parentNode
-    docPipState.originalNextSibling = contentEl.nextSibling
+    docPipState.mode = useYouTubeHost ? 'youtube-host' : 'dom-node'
+    docPipState.contentEl = useYouTubeHost ? null : contentEl
+    docPipState.originalParent = useYouTubeHost ? null : contentEl.parentNode
+    docPipState.originalNextSibling = useYouTubeHost ? null : contentEl.nextSibling
+    docPipState.hostFrame = null
+    docPipState.hostCallbacks = useYouTubeHost ? { onHostStateChange, onHostTimeUpdate, onHostError } : null
+    docPipState.pendingVideoPayload = null
+    docPipState.pendingCommands = []
+    docPipState.lastKnownTime = useYouTubeHost ? Math.max(0, Math.floor(Number(youtube.startSeconds) || 0)) : 0
+    docPipState.lastPaused = Boolean(isPaused)
     docPipState.onClose = onClose
     docPipState.restored = false
 
     const stage = doc.getElementById('docPipStage')
-    stage.appendChild(contentEl)
+    if (useYouTubeHost) {
+        const hostFrame = doc.createElement('iframe')
+        hostFrame.id = 'docPipHostFrame'
+        hostFrame.className = 'tv-doc-pip-host'
+        hostFrame.title = `${String(title || 'GameVault TV')} — Player`
+        hostFrame.allow = 'autoplay; fullscreen; encrypted-media; picture-in-picture'
+        hostFrame.allowFullscreen = true
+        hostFrame.referrerPolicy = 'strict-origin-when-cross-origin'
+        hostFrame.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin')
+        hostFrame.src = buildPipHostSrc(youtube)
+        hostFrame.addEventListener('load', () => bindLoadedHostApi())
+        pipWindow.addEventListener('message', (event) => {
+            if (typeof window !== 'undefined' && event.origin !== window.location.origin) return
+            if (event.data?.type === 'gv-pip:host-ready') bindLoadedHostApi()
+        })
+        docPipState.hostFrame = hostFrame
+        stage.appendChild(hostFrame)
+    } else {
+        stage.appendChild(contentEl)
+    }
 
     doc.body.addEventListener('click', (event) => {
         const btn = event.target.closest('[data-doc-pip-action]')
@@ -290,7 +508,12 @@ export const openDocumentPiP = async ({
         else if (action === 'play-pause') onPlayPause?.()
         else if (action === 'next') onNext?.()
         else if (action === 'return') {
-            onReturn?.()
+            const snapshot = {
+                resumeTime: docPipState.mode === 'youtube-host' ? getDocumentPiPCurrentTime() : 0,
+                wasPaused: Boolean(docPipState.lastPaused),
+                mode: docPipState.mode,
+            }
+            onReturn?.(snapshot)
             closeDocumentPiP()
         }
     })
@@ -299,7 +522,7 @@ export const openDocumentPiP = async ({
         restoreDocumentPiPNode()
     })
 
-    return { ok: true, mode: 'document-pip', pipWindow }
+    return { ok: true, mode: useYouTubeHost ? 'youtube-host' : 'document-pip', pipWindow }
 }
 
 /**

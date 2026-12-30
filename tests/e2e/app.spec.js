@@ -6,6 +6,7 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         page,
         request,
     }) => {
+        test.setTimeout(60000)
         const healthRes = await request.get('/health')
         expect(healthRes.status()).toBe(200)
         const healthBody = await healthRes.json()
@@ -143,8 +144,10 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await page.keyboard.press('Escape')
         await expect(page.locator('#gameModal')).toHaveClass(/hidden/)
 
-        // 1e. Fase 12.2: Game TV Streaming Hub 2026 (Desktop Theater + Mini-Player PiP + Zero WinBox + 4 abas da Rail)
-        await page.evaluate(() => window.gameTV.toggle())
+        // 1e. Fase 18.2: Game TV 2.0 Cinema Imersivo (100% tela, Drawer fechado, Ticker off, 0 FA, 0 onclick=, Modo Rádio & Busca Rápida)
+        const sidebarTvBtn = page.locator('#desktopSidebar [data-sidebar-action="gametv"]')
+        expect(await sidebarTvBtn.getAttribute('onclick')).toBeNull()
+        await sidebarTvBtn.click()
         await expect(page.locator('#gameTVModal')).toBeVisible({ timeout: 10000 })
         await expect(page.locator('.winbox')).toHaveCount(0)
         expect(requestedUrls.some((u) => u.includes('winbox'))).toBe(false)
@@ -153,11 +156,52 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             .toBe(true)
         await expect(page.locator('#tvContextTitle')).not.toContainText('Sintonizando', { timeout: 10000 })
 
-        // Valida 4 abas da Rail sem destruir o palco de mídia
+        // Telemetria Cinema Imersivo no 1º paint: Drawer fechado, Ticker oculto, 0 FontAwesome, palco >= 85% viewport e <= 12 controles simultâneos
+        await expect(page.locator('#gameTVModal')).not.toHaveClass(/is-drawer-open/)
+        await expect(page.locator('#tvTickerBar')).toHaveClass(/is-hidden/)
+        const cinemaDesktopMetrics = await page.evaluate(() => {
+            const modal = document.getElementById('gameTVModal')
+            const stage = document.getElementById('tvVideoStage')
+            const sr = stage.getBoundingClientRect()
+            const vpArea = window.innerWidth * window.innerHeight
+            const stageAreaPct = Math.round(((sr.width * sr.height) / vpArea) * 100)
+            const faCount = modal.querySelectorAll('.fa-solid, .fa-regular').length
+            const visibleBtns = [...modal.querySelectorAll('button')].filter((b) => {
+                if (b.closest('#tvGalleryHudSlot')) return false
+                const st = getComputedStyle(b)
+                const r = b.getBoundingClientRect()
+                return st.display !== 'none' && st.visibility !== 'hidden' && parseFloat(st.opacity) > 0 && r.width > 0 && r.height > 0
+            }).length
+            return { stageAreaPct, faCount, visibleBtns }
+        })
+        expect(cinemaDesktopMetrics.stageAreaPct).toBeGreaterThanOrEqual(85)
+        expect(cinemaDesktopMetrics.faCount).toBe(0)
+        expect(cinemaDesktopMetrics.visibleBtns).toBeLessThanOrEqual(12)
+
+        // Modo Rádio / Ouvir (.is-radio-mode) preserva #tvMediaMount sem recarregar o player
         await page.evaluate(() => {
             const mount = document.getElementById('tvMediaMount')
             if (mount) mount.dataset.pipSentinel = 'preserved'
         })
+        await page.click('#btnTvRadioMode')
+        await expect(page.locator('#gameTVModal')).toHaveClass(/is-radio-mode/)
+        await expect(page.locator('#tvRadioStage')).toBeVisible()
+        expect(await page.evaluate(() => document.getElementById('tvMediaMount')?.dataset.pipSentinel)).toBe('preserved')
+        await page.keyboard.press('a')
+        await expect(page.locator('#gameTVModal')).not.toHaveClass(/is-radio-mode/)
+
+        // Abre Drawer translúcido (#tvGuideDrawer) e testa Busca Rápida + 4 abas da Rail sem destruir palco de mídia
+        await page.click('#btnTvToggleGuide')
+        await expect(page.locator('#gameTVModal')).toHaveClass(/is-drawer-open/)
+        await page.fill('#tvQuickSearchInput', 'Super Mario')
+        await expect(page.locator('#tvQuickSearchResults')).toBeVisible()
+        await expect(page.locator('#tvQuickSearchResults')).toContainText('Super Mario Odyssey')
+        await page.click('#tvQuickSearchResults [data-tv-action="quick-search-play"]')
+        await expect(page.locator('#gameTVModal')).not.toHaveClass(/is-drawer-open/)
+        await expect(page.locator('#tvContextTitle')).toHaveText('Super Mario Odyssey', { timeout: 10000 })
+
+        await page.click('#btnTvToggleGuide')
+        await expect(page.locator('#gameTVModal')).toHaveClass(/is-drawer-open/)
         await page.click('#tvRailTabs [data-tv-tab="upnext"]')
         await expect(page.locator('#tvUpNextList .tv-queue-item').first()).toBeVisible()
         await page.click('#tvRailTabs [data-tv-tab="videos"]')
@@ -370,15 +414,52 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await expect(page.locator('#desktopSidebar button.tab-btn[data-tab="wishlist"]')).toHaveClass(/active/)
         await page.click('#desktopSidebar button.tab-btn[data-tab="collection"]')
 
-        // Volta para Theater, confirma que Ctrl+K não conflita e fecha com Escape
+        // Volta para Cinema, confirma que Ctrl+K não conflita e valida Escape em 2 níveis (Drawer -> TV)
         await page.click('.tv-pip-bar [data-tv-action="toggle-pip"]')
         await expect(page.locator('#gameTVModal')).not.toHaveClass(/is-pip-mode/)
         await page.keyboard.press('Control+k')
         await expect(page.locator('#commandPaletteModal')).toBeVisible()
         await page.keyboard.press('Escape')
         await expect(page.locator('#commandPaletteModal')).toHaveClass(/hidden/)
+        await page.keyboard.press('g')
+        await expect(page.locator('#gameTVModal')).toHaveClass(/is-drawer-open/)
+        await page.keyboard.press('Escape')
+        await expect(page.locator('#gameTVModal')).not.toHaveClass(/is-drawer-open/)
+        await expect(page.locator('#gameTVModal')).toBeVisible()
         await page.keyboard.press('Escape')
         await expect(page.locator('#gameTVModal')).toHaveCount(0)
+
+        // 1e2. Micro-Patch 18.2b: prova real de rede no /tv-pip-host.html confirmando header HTTP Referer válido ao YouTube Embed (anti-Erro 153)
+        let capturedEmbedReq = null
+        const pipEmbedRouteHandler = async (route) => {
+            const req = route.request()
+            capturedEmbedReq = {
+                url: req.url(),
+                referer: req.headers()['referer'] || '',
+            }
+            await route.fulfill({
+                status: 200,
+                contentType: 'text/html; charset=utf-8',
+                body: '<!doctype html><title>Mock YT Embed</title>',
+            })
+        }
+        await page.route('https://www.youtube.com/embed/**', pipEmbedRouteHandler)
+        await page.evaluate(() => {
+            const hostFrame = document.createElement('iframe')
+            hostFrame.id = 'e2ePipHostProbe'
+            hostFrame.referrerPolicy = 'strict-origin-when-cross-origin'
+            hostFrame.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin')
+            hostFrame.src = '/tv-pip-host.html?videoId=dQw4w9WgXcQ&start=42'
+            document.body.appendChild(hostFrame)
+        })
+        await expect.poll(() => capturedEmbedReq, { timeout: 10000 }).not.toBeNull()
+        console.log(`[E2E-18.2b] YouTube Embed Referer capturado: ${capturedEmbedReq.referer}`)
+        expect(capturedEmbedReq.url).toContain('https://www.youtube.com/embed/dQw4w9WgXcQ')
+        expect(capturedEmbedReq.url).toContain('start=42')
+        expect(capturedEmbedReq.url).toContain('enablejsapi=1')
+        expect(capturedEmbedReq.referer).toMatch(/^https?:\/\/(localhost|127\.0\.0\.1):5500\//)
+        await page.evaluate(() => document.getElementById('e2ePipHostProbe')?.remove())
+        await page.unroute('https://www.youtube.com/embed/**', pipEmbedRouteHandler)
 
         // 1f. Fase 11.2 — Desktop App Shell (1440x900) & Ultrawide (2560x1080)
         await page.setViewportSize({ width: 1440, height: 900 })
@@ -1309,12 +1390,16 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await page.evaluate(() => window.gameTV.togglePiP(false))
 
         // Fase 12.3: Modo Visitante em canal de descoberta mantém + Desejados e Não Tenho Interesse 100% ocultos
+        await page.click('#btnTvToggleGuide')
+        await expect(page.locator('#gameTVModal')).toHaveClass(/is-drawer-open/)
         await page.click('#tvEPGDiscoveryList .epg-channel-row[data-tv-channel="DISCOVER_ELITE"]')
         await expect(page.locator('#tvDiscoveryPill')).toBeVisible({ timeout: 10000 })
         await expect(page.locator('#btnTvAddWishlist')).toHaveCount(0)
         await expect(page.locator('#btnTvDismissDiscovery')).toHaveCount(0)
         await expect(page.locator('#tvDiscoverySlot')).toBeEmpty()
 
+        await page.keyboard.press('Escape')
+        await expect(page.locator('#gameTVModal')).not.toHaveClass(/is-drawer-open/)
         await page.keyboard.press('Escape')
         await expect(page.locator('#gameTVModal')).toHaveCount(0)
 
@@ -1663,10 +1748,12 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             )
             expect(feedOverflow).toBe(true)
 
-            // 8g. Game TV Streaming Hub Mobile aberta da Bottom Nav (1 toque): shell unificado, <= 18 controles, 4 abas, Tela Cheia e CH 106
+            // 8g. Fase 18.2: Game TV 2.0 Cinema Mobile aberta da Bottom Nav (1 toque): Drawer fechado, 0 FA, <= 12 controles, 0 Sair duplicado, Modo Rádio e Bottom Sheet Drawer
             await page.click('#mobileBottomNav [data-mobile-action="gametv"]')
             await expect(page.locator('#gameTVModal')).toBeVisible()
             await expect(page.locator('#tvContextTitle')).not.toContainText('Sintonizando', { timeout: 10000 })
+            await expect(page.locator('#gameTVModal')).not.toHaveClass(/is-drawer-open/)
+            await expect(page.locator('#tvTickerBar')).toHaveClass(/is-hidden/)
 
             const tvMobileMetrics = await page.evaluate(() => {
                 const modal = document.getElementById('gameTVModal')
@@ -1684,11 +1771,12 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
                 const forbiddenFound = ['twitch', 'ign', 'mtv', 'playtv', 'telecine'].filter((b) =>
                     new RegExp(`\\b${b}\\b`, 'i').test(allTvText)
                 )
+                const faCount = modal.querySelectorAll('.fa-solid, .fa-regular').length
                 const visibleControlBtns = [...modal.querySelectorAll('button')].filter((b) => {
-                    if (b.classList.contains('epg-channel-row') || b.closest('#tvDiscoveryFormatChips')) return false
+                    if (b.closest('#tvGalleryHudSlot')) return false
                     const st = getComputedStyle(b)
                     const r = b.getBoundingClientRect()
-                    return st.display !== 'none' && st.visibility !== 'hidden' && r.width > 0 && r.height > 0
+                    return st.display !== 'none' && st.visibility !== 'hidden' && parseFloat(st.opacity) > 0 && r.width > 0 && r.height > 0
                 }).length
                 return {
                     w: Math.round(mr.width),
@@ -1709,6 +1797,7 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
                     discoveryFormatChipCount: document.querySelectorAll('#tvDiscoveryFormatChips .tv-discovery-format-chip').length,
                     stageFsW: Math.round(sfsr.width),
                     stageFsH: Math.round(sfsr.height),
+                    faCount,
                     visibleControlBtns,
                     forbiddenFound,
                 }
@@ -1728,10 +1817,11 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             expect(tvMobileMetrics.discoveryFormatChipCount).toBe(4)
             expect(tvMobileMetrics.stageFsW).toBeGreaterThanOrEqual(44)
             expect(tvMobileMetrics.stageFsH).toBeGreaterThanOrEqual(44)
-            expect(tvMobileMetrics.visibleControlBtns).toBeLessThanOrEqual(18)
+            expect(tvMobileMetrics.faCount).toBe(0)
+            expect(tvMobileMetrics.visibleControlBtns).toBeLessThanOrEqual(12)
             expect(tvMobileMetrics.forbiddenFound).toEqual([])
 
-            // Valida modo Tela Cheia (.is-player-maximized) + botão Sair clicável + restauração limpa
+            // Valida modo Tela Cheia (.is-player-maximized): 0 botão Sair duplicado + #btnExitTvFullscreen clicável + restauração limpa
             await page.click('#btnStageFullscreenTV')
             await expect(page.locator('#gameTVModal')).toHaveClass(/is-player-maximized/)
             const maxMetrics = await page.evaluate(() => {
@@ -1742,6 +1832,17 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
                 const sr = stage.getBoundingClientRect()
                 const er = exitBtn.getBoundingClientRect()
                 const topAtExit = document.elementFromPoint(er.left + er.width / 2, er.top + er.height / 2)
+                const visibleExitCount = [...modal.querySelectorAll('button')].filter((b) => {
+                    const st = getComputedStyle(b)
+                    const r = b.getBoundingClientRect()
+                    return (
+                        st.display !== 'none' &&
+                        st.visibility !== 'hidden' &&
+                        r.width > 0 &&
+                        r.height > 0 &&
+                        /\bsair\b/i.test(b.textContent || '')
+                    )
+                }).length
                 return {
                     modalW: Math.round(mr.width),
                     modalH: Math.round(mr.height),
@@ -1753,6 +1854,7 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
                     exitH: Math.round(er.height),
                     exitInViewport: er.left >= 0 && er.right <= window.innerWidth + 1 && er.top >= 0,
                     exitClickable: Boolean(topAtExit && (topAtExit === exitBtn || exitBtn.contains(topAtExit))),
+                    visibleExitCount,
                 }
             })
             expect(maxMetrics.modalW).toBeGreaterThanOrEqual(maxMetrics.vw - 1)
@@ -1763,22 +1865,35 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             expect(maxMetrics.exitH).toBeGreaterThanOrEqual(44)
             expect(maxMetrics.exitInViewport).toBe(true)
             expect(maxMetrics.exitClickable).toBe(true)
+            expect(maxMetrics.visibleExitCount).toBe(1)
 
             await page.click('#btnExitTvFullscreen')
             await expect(page.locator('#gameTVModal')).not.toHaveClass(/is-player-maximized/)
             await expect(page.locator('#tvMobileChannelsBtn')).toBeVisible()
 
-            // Valida controles de Play/Pause e Som na barra inferior mobile
+            // Valida controles de Play/Pause, Som e Modo Rádio no Mobile
             await page.click('.tv-mobile-bottom-bar [data-tv-action="play-pause"]')
             await expect(page.locator('.tv-mobile-bottom-bar .tv-playpause-label')).toHaveText('Play')
             await page.click('.tv-mobile-bottom-bar [data-tv-action="play-pause"]')
             await expect(page.locator('.tv-mobile-bottom-bar .tv-playpause-label')).toHaveText('Pausar')
-            await page.click('.tv-mobile-bottom-bar [data-tv-action="mute"]')
-            await expect(page.locator('.tv-mobile-bottom-bar .tv-mute-label')).toHaveText('Mudo')
-            await page.click('.tv-mobile-bottom-bar [data-tv-action="mute"]')
-            await expect(page.locator('.tv-mobile-bottom-bar .tv-mute-label')).toHaveText('Som')
+            await page.click('#btnMobileMute')
+            await expect(page.locator('#btnMobileMute .tv-mute-label')).toHaveText('Mudo')
+            await page.click('#btnMobileMute')
+            await expect(page.locator('#btnMobileMute .tv-mute-label')).toHaveText('Som')
+            await page.click('#tvMobileRadioBtn')
+            await expect(page.locator('#gameTVModal')).toHaveClass(/is-radio-mode/)
+            await page.click('#tvMobileRadioBtn')
+            await expect(page.locator('#gameTVModal')).not.toHaveClass(/is-radio-mode/)
 
-            // Valida as 4 abas unificadas no mobile: A Seguir, +Vídeos, Histórico e Canais
+            // Abre Drawer Bottom-Sheet (#tvGuideDrawer) com 0px overflow e valida 4 abas + CH 106 + Descoberta
+            await page.click('#tvMobileChannelsBtn')
+            await expect(page.locator('#gameTVModal')).toHaveClass(/is-drawer-open/)
+            const drawerOverflow = await page.evaluate(() => {
+                const drawer = document.getElementById('tvGuideDrawer')
+                return drawer.scrollWidth <= drawer.clientWidth + 1
+            })
+            expect(drawerOverflow).toBe(true)
+
             await page.click('#tvRailTabs [data-tv-tab="upnext"]')
             await expect(page.locator('#tvUpNextList .tv-queue-item').first()).toBeVisible()
             await page.click('#tvRailTabs [data-tv-tab="videos"]')
@@ -1788,14 +1903,37 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             await page.click('#tvRailTabs [data-tv-tab="channels"]')
             await expect(page.locator('#tvEPGChannelList .epg-channel-row')).toHaveCount(6)
 
-            // Troca de canal para CH 106 (VAULT OST) e confirma atualização ao vivo
+            // Troca de canal para CH 106 (VAULT OST) — fecha o Bottom Sheet no mobile, atualiza ao vivo e valida 0px de colisão do card OST com a barra de progresso
             await page.click('#tvEPGChannelList .epg-channel-row[data-tv-channel="OST"]')
+            await expect(page.locator('#gameTVModal')).not.toHaveClass(/is-drawer-open/)
             await expect(page.locator('#tvChannelPillText')).toContainText('CH 106 • VAULT OST', { timeout: 10000 })
             await expect(page.locator('#tvHubTitle')).toContainText('CH 106')
+            await expect(page.locator('#tvOstLowerThird')).toHaveClass(/is-visible/, { timeout: 6000 })
+            const ostMobileGeom = await page.evaluate(() => {
+                const modal = document.getElementById('gameTVModal')
+                const ost = document.getElementById('tvOstLowerThird').getBoundingClientRect()
+                const progress = document.getElementById('tvProgressBarContainer').getBoundingClientRect()
+                const topbar = document.getElementById('tvCinemaTopbar').getBoundingClientRect()
+                return {
+                    ostTop: Math.round(ost.top),
+                    ostBottom: Math.round(ost.bottom),
+                    ostRight: Math.round(ost.right),
+                    progressTop: Math.round(progress.top),
+                    topbarTop: Math.round(topbar.top),
+                    vw: window.innerWidth,
+                    modalOverflowX: modal.scrollWidth - modal.clientWidth,
+                }
+            })
+            expect(ostMobileGeom.ostBottom).toBeLessThanOrEqual(ostMobileGeom.progressTop - 16)
+            expect(ostMobileGeom.ostRight).toBeLessThanOrEqual(ostMobileGeom.vw + 1)
+            expect(ostMobileGeom.modalOverflowX).toBeLessThanOrEqual(0)
 
-            // Fase 12.3 Mobile: 4 canais de descoberta + #tvDiscoverySlot com alvos touch >= 44px e 0px overflow
+            // Fase 12.3 Mobile: reabre Bottom Sheet, verifica 4 canais de descoberta e sintoniza DISCOVER_ELITE
+            await page.click('#tvMobileChannelsBtn')
+            await expect(page.locator('#gameTVModal')).toHaveClass(/is-drawer-open/)
             await expect(page.locator('#tvEPGDiscoveryList .epg-channel-row')).toHaveCount(4)
             await page.click('#tvEPGDiscoveryList .epg-channel-row[data-tv-channel="DISCOVER_ELITE"]')
+            await expect(page.locator('#gameTVModal')).not.toHaveClass(/is-drawer-open/)
             await expect(page.locator('#tvDiscoveryPill')).toBeVisible({ timeout: 10000 })
             await expect(page.locator('#btnTvAddWishlist')).toBeVisible()
             const mobileDiscMetrics = await page.evaluate(() => {

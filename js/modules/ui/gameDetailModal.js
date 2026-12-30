@@ -359,13 +359,18 @@ const loadVideoForTab = async (tabKey) => {
         detailState.activeVideoId = cleanVideoId
         syncDetailVideoPiPButton()
 
-        const embedUrl = `https://www.youtube.com/embed/${encodeURIComponent(cleanVideoId)}?autoplay=1&controls=1&modestbranding=1&rel=0`
+        const originParam =
+            typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null'
+                ? `&origin=${encodeURIComponent(window.location.origin)}`
+                : ''
+        const embedUrl = `https://www.youtube.com/embed/${encodeURIComponent(cleanVideoId)}?autoplay=1&controls=1&modestbranding=1&rel=0${originParam}`
         videoMount.innerHTML = `
             <div class="dm-video-frame">
                 <iframe
                     class="dm-youtube-iframe"
                     src="${embedUrl}"
                     title="${escapeHtml(`${detailState.activeGame.title} — ${tabCfg.label}`)}"
+                    referrerpolicy="strict-origin-when-cross-origin"
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                     allowfullscreen
                 ></iframe>

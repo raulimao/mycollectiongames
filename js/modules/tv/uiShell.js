@@ -1,8 +1,10 @@
 /**
- * Shell UI Unificado da Game TV — Streaming Hub 2026 (Desktop Theater + Mini-Player PiP + Mobile App-Like)
- * - 100% delegação de eventos via `data-tv-action` (zero handlers inline no HTML)
- * - 100% estilos via `css/tv.css` (zero folhas de estilo injetadas via JS)
- * - Modal nativo: preserva `#tvMediaMount` e `YT.Player` intactos ao alternar PiP, abas da rail ou tela cheia
+ * Shell UI Game TV 2.0 — Cinema Imersivo × Precision Tech (Fase 18.2)
+ * - Palco full-bleed 100vw × 100dvh com HUD flutuante e auto-hide real de 3s
+ * - Drawer lateral translúcido (Desktop) / Bottom Sheet (Mobile) fechado por padrão + Busca Rápida
+ * - Modo Rádio / Ouvir (.is-radio-mode) preservando YT.Player + Media Session sem corte de áudio
+ * - 100% SVGs inline (zero dependência FontAwesome), zero onclick=, zero atributo style estático
+ * - PiP Global em 2 camadas (Document PiP + Mini-Player arrastável Desktop & Mobile)
  */
 
 import { appStore } from '../store.js'
@@ -15,22 +17,62 @@ import {
     computeTickerDurationSeconds,
     buildUpNextQueue,
     normalizeGameTitleKey,
+    filterTVGamesByQuery,
+    shouldAutoHideTVHud,
+    buildRadioModeDisplayModel,
 } from '../../utils/tvHelpers.js'
 import { parseCardHLTBAndVisibleTags } from '../../utils/hltbStats.js'
-import { DEFAULT_GAME_COVER_DATA_URI, createModalFocusManager } from '../../utils/uiHelpers.js'
-import { tvState, registerTimeout, registerInterval, clearNamedTimer, getHistoryItems, isVideoPlaylistActive } from './state.js'
+import { DEFAULT_GAME_COVER_DATA_URI, applySafeImageFallback, createModalFocusManager } from '../../utils/uiHelpers.js'
+import {
+    tvState,
+    registerTimeout,
+    registerInterval,
+    clearNamedTimer,
+    getHistoryItems,
+    isVideoPlaylistActive,
+} from './state.js'
 import { attachDraggablePip, isDocumentPiPSupported, normalizePipCorner } from '../pipManager.js'
-
-const PIP_BAR_SVG = Object.freeze({
-    prev: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="19 20 9 12 19 4 19 20" fill="currentColor" stroke="none"/><line x1="5" y1="19" x2="5" y2="5"/></svg>',
-    pause: '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>',
-    next: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 4 15 12 5 20 5 4" fill="currentColor" stroke="none"/><line x1="19" y1="5" x2="19" y2="19"/></svg>',
-    docPip: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="11" y="11" width="9" height="7" rx="1.2" fill="currentColor" stroke="none"/></svg>',
-    expand: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
-    close: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
-})
+import {
+    getActiveChannelPool,
+    getFilteredPool,
+    isDiscoveryChannel,
+    buildLiveTickerMessages,
+    syncMuteIcons,
+    syncPlayPauseIcons,
+} from './playerEngine.js'
 
 const tvFocusManager = createModalFocusManager()
+const HUD_AUTOHIDE_MS = 3000
+
+const TV_SVG = Object.freeze({
+    prev: '<svg class="tv-svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="19 20 9 12 19 4 19 20" fill="currentColor" stroke="none"/><line x1="5" y1="19" x2="5" y2="5"/></svg>',
+    play: '<svg class="tv-svg" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>',
+    pause: '<svg class="tv-svg" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>',
+    next: '<svg class="tv-svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 4 15 12 5 20 5 4" fill="currentColor" stroke="none"/><line x1="19" y1="5" x2="19" y2="19"/></svg>',
+    volOn: '<svg class="tv-svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>',
+    volOff: '<svg class="tv-svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>',
+    radio: '<svg class="tv-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/></svg>',
+    video: '<svg class="tv-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="15" height="14" rx="2"/><polygon points="22 7 17 12 22 17 22 7"/></svg>',
+    pip: '<svg class="tv-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="11" y="11" width="9" height="7" rx="1.2" fill="currentColor" stroke="none"/></svg>',
+    guide: '<svg class="tv-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/><line x1="7" y1="8" x2="11" y2="8"/><line x1="7" y1="12" x2="11" y2="12"/><line x1="7" y1="16" x2="10" y2="16"/></svg>',
+    fullscreen:
+        '<svg class="tv-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
+    exitFullscreen:
+        '<svg class="tv-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
+    close: '<svg class="tv-svg" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
+    search: '<svg class="tv-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
+    info: '<svg class="tv-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>',
+    heartPlus:
+        '<svg class="tv-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>',
+    check: '<svg class="tv-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>',
+    eyeOff: '<svg class="tv-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>',
+    compass: '<svg class="tv-svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>',
+    chevLeft: '<svg class="tv-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>',
+    chevRight: '<svg class="tv-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>',
+    music: '<svg class="tv-svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>',
+    rotateLeft: '<svg class="tv-svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>',
+    satellite: '<svg class="tv-svg" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10a7.31 7.31 0 0 0 10 10Z"/><path d="m9 15 3-3"/><path d="M17 13a6 6 0 0 0-6-6"/><path d="M21 13A10 10 0 0 0 11 3"/></svg>',
+})
 
 export const syncBottomNavGameTVState = (isOpen) => {
     const btn = document.querySelector('#mobileBottomNav [data-mobile-action="gametv"]')
@@ -50,7 +92,7 @@ export const exitNativeFullscreenSafe = () => {
     try {
         window.screen?.orientation?.unlock?.()
     } catch {
-        // Ignora caso orientation.unlock não seja suportado
+        // Ignora
     }
     tvState.enteredNativeFullscreen = false
 }
@@ -71,7 +113,7 @@ export const requestNativeFullscreenSafe = (targetEl) => {
             Promise.resolve(window.screen.orientation.lock('landscape')).catch(() => {})
         }
     } catch {
-        // Ignora recusa de orientation lock
+        // Ignora
     }
 }
 
@@ -92,13 +134,6 @@ export const handleNativeFullscreenChange = () => {
         }
     }
 }
-import {
-    getActiveChannelPool,
-    isDiscoveryChannel,
-    buildLiveTickerMessages,
-    syncMuteIcons,
-    syncPlayPauseIcons,
-} from './playerEngine.js'
 
 const CANONICAL_PLATFORMS = [
     'PC',
@@ -148,10 +183,10 @@ const getDiscoveryPlatformOptions = (game) => {
 }
 
 const RAIL_TABS = [
-    { key: 'channels', label: 'Canais', icon: 'fa-tower-broadcast' },
-    { key: 'upnext', label: 'A Seguir', icon: 'fa-list-ul' },
-    { key: 'videos', label: '+Vídeos', icon: 'fa-film' },
-    { key: 'history', label: 'Histórico', icon: 'fa-clock-rotate-left' },
+    { key: 'channels', label: 'Canais' },
+    { key: 'upnext', label: 'A Seguir' },
+    { key: 'videos', label: '+Vídeos' },
+    { key: 'history', label: 'Histórico' },
 ]
 
 const SCOPE_CHIPS = [
@@ -162,11 +197,18 @@ const SCOPE_CHIPS = [
 ]
 
 const FORMAT_MODES = [
-    { key: 'TRAILER', label: 'Trailer', icon: 'fa-film' },
-    { key: 'GAMEPLAY', label: 'Gameplay', icon: 'fa-gamepad' },
-    { key: 'ANÁLISE', label: 'Análise', icon: 'fa-brain' },
-    { key: 'OST', label: 'Trilha OST', icon: 'fa-music' },
-    { key: 'ARTWORK', label: 'Galeria HD', icon: 'fa-palette' },
+    { key: 'TRAILER', label: 'Trailer' },
+    { key: 'GAMEPLAY', label: 'Gameplay' },
+    { key: 'ANÁLISE', label: 'Análise' },
+    { key: 'OST', label: 'Trilha OST' },
+    { key: 'ARTWORK', label: 'Galeria HD' },
+]
+
+const QUICK_SEARCH_FORMATS = [
+    { key: 'TRAILER', label: 'Trailer' },
+    { key: 'GAMEPLAY', label: 'Gameplay' },
+    { key: 'ANÁLISE', label: 'Análise' },
+    { key: 'OST', label: 'OST' },
 ]
 
 const FORMAT_LABELS = {
@@ -189,207 +231,261 @@ const resolveGameHltbDisplay = (game) => {
     return '--'
 }
 
+const setSafeImageSrc = (img, rawSrc) => {
+    if (!img) return
+    const safeSrc = sanitizeUrl(rawSrc, DEFAULT_GAME_COVER_DATA_URI)
+    img.onerror = () => applySafeImageFallback(img, DEFAULT_GAME_COVER_DATA_URI)
+    img.src = safeSrc
+}
+
+const hydrateSafeThumbs = (container) => {
+    if (!container) return
+    container.querySelectorAll('img[data-safe-src]').forEach((img) => {
+        setSafeImageSrc(img, img.dataset.safeSrc || '')
+    })
+}
+
 const buildShellTemplate = () => `
     <div class="tv-hub-shell">
-        <div id="tvAmbientGlow" class="tv-ambient-glow" aria-hidden="true"></div>
+        <section class="tv-stage-column">
+            <div id="tvVideoStage" class="tv-video-stage">
+                <div id="tvMediaMount" class="tv-media-mount"></div>
+                <div id="tvStageOverlay"></div>
+                <div id="tvClickShield" class="tv-click-shield" aria-hidden="true"></div>
 
-        <header class="tv-hub-header">
-            <div class="tv-hub-brand">
-                <span class="tv-hub-brand-icon" aria-hidden="true"><i class="fa-solid fa-tv"></i></span>
-                <span id="tvHubTitle" class="tv-hub-title">GAME TV • VAULT HUB</span>
-            </div>
-            <div class="tv-hub-header-actions">
-                <button type="button" id="btnToggleTickerHeader" class="tv-icon-btn tv-desktop-only-btn is-active" data-tv-action="toggle-ticker" title="Mostrar/Ocultar faixa VAULT NEWS" aria-label="Alternar faixa VAULT NEWS">
-                    <i class="fa-solid fa-newspaper"></i><span>Ticker</span>
-                </button>
-                <button type="button" id="btnCloseGameTV" class="tv-close-btn" data-tv-action="close" aria-label="Fechar Game TV" title="Fechar (Esc)">
-                    <i class="fa-solid fa-xmark"></i>
-                </button>
-            </div>
-        </header>
+                <div id="tvRadioStage" class="tv-radio-stage" aria-hidden="true">
+                    <img id="tvRadioBackdropImg" class="tv-radio-backdrop" src="${DEFAULT_GAME_COVER_DATA_URI}" alt="" decoding="async">
+                    <div class="tv-radio-scrim" aria-hidden="true"></div>
+                    <div class="tv-radio-card">
+                        <div class="tv-radio-cover-wrap">
+                            <img id="tvRadioCoverImg" class="tv-radio-cover" src="${DEFAULT_GAME_COVER_DATA_URI}" alt="" decoding="async">
+                        </div>
+                        <div class="tv-radio-info">
+                            <div class="tv-radio-kicker-row">
+                                <span class="tv-radio-badge">MODO RÁDIO · OUVINDO</span>
+                                <span id="tvRadioChannelBadge" class="tv-radio-channel">CH 101 • VAULT MIX</span>
+                            </div>
+                            <h2 id="tvRadioTitle" class="tv-radio-title">Sintonizando acervo...</h2>
+                            <p id="tvRadioSubtitle" class="tv-radio-subtitle"></p>
+                            <div id="tvRadioEq" class="tv-radio-eq" aria-hidden="true">
+                                <span></span><span></span><span></span><span></span><span></span>
+                            </div>
+                            <div class="tv-radio-actions">
+                                <button type="button" class="tv-radio-btn is-primary" data-tv-action="toggle-radio">
+                                    ${TV_SVG.video}<span>Voltar ao Vídeo</span>
+                                </button>
+                                <button type="button" class="tv-radio-btn" data-tv-action="toggle-pip">
+                                    ${TV_SVG.pip}<span>PiP</span>
+                                </button>
+                                <button type="button" class="tv-radio-btn" data-tv-action="toggle-rail">
+                                    ${TV_SVG.guide}<span>Guia</span>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
 
-        <div class="tv-max-topbar">
-            <div class="tv-max-title">
-                <span class="tv-live-dot" aria-hidden="true"></span>
-                <span id="tvMaxGameTitle" class="tv-max-game">GAME TV</span>
-            </div>
-            <button type="button" id="btnExitTvFullscreen" class="tv-max-exit-btn" data-tv-action="exit-fullscreen" aria-label="Sair da tela cheia">
-                <i class="fa-solid fa-compress"></i><span>Sair</span>
-            </button>
-        </div>
-
-        <div class="tv-hub-main">
-            <section class="tv-stage-column">
-                <div id="tvVideoStage" class="tv-video-stage">
-                    <div id="tvMediaMount" class="tv-media-mount"></div>
-                    <div id="tvStageOverlay"></div>
-                    <div id="tvClickShield" class="tv-click-shield" aria-hidden="true"></div>
-
-                    <div id="tvStageHud" class="tv-stage-hud">
+                <header id="tvCinemaTopbar" class="tv-cinema-topbar">
+                    <div class="tv-topbar-left">
                         <div class="tv-channel-pill">
                             <span class="tv-live-dot" aria-hidden="true"></span>
                             <span id="tvChannelPillText">CH 101 • VAULT MIX</span>
                         </div>
                         <span id="tvDiscoveryPill" class="tv-discovery-pill hidden">
-                            <i class="fa-solid fa-compass" aria-hidden="true"></i> DESCOBERTA
+                            ${TV_SVG.compass}<span>DESCOBERTA</span>
                         </span>
+                        <div id="tvPlaylistPillSlot" class="tv-playlist-pill-slot"></div>
+                        <span id="tvHubTitle" class="tv-hub-title">GAME TV • VAULT HUB</span>
                     </div>
 
-                    <button type="button" id="btnStageFullscreenTV" class="tv-stage-fs-btn" data-tv-action="toggle-fullscreen" aria-label="Tela cheia" title="Tela cheia">
-                        <i class="fa-solid fa-expand"></i>
+                    <div class="tv-topbar-actions">
+                        <button type="button" id="btnTvRadioMode" class="tv-hud-btn" data-tv-action="toggle-radio" title="Modo Rádio / Ouvir (A)" aria-label="Modo Rádio" aria-pressed="false">
+                            ${TV_SVG.radio}<span class="tv-hud-btn-label">Rádio</span>
+                        </button>
+                        <button type="button" id="btnTransportPiP" class="tv-hud-btn" data-tv-action="toggle-pip" title="Mini-Player flutuante (P)" aria-label="Mini-Player">
+                            ${TV_SVG.pip}<span class="tv-hud-btn-label">PiP</span>
+                        </button>
+                        <button type="button" id="btnTvToggleGuide" class="tv-hud-btn" data-tv-action="toggle-rail" title="Guia de Canais & Busca (G)" aria-label="Guia e Busca" aria-expanded="false">
+                            ${TV_SVG.guide}<span class="tv-hud-btn-label">Guia</span>
+                        </button>
+                        <button type="button" id="btnStageFullscreenTV" class="tv-hud-btn tv-hud-icon-only" data-tv-action="toggle-fullscreen" title="Tela Cheia (F)" aria-label="Tela Cheia">
+                            ${TV_SVG.fullscreen}
+                        </button>
+                        <button type="button" id="btnCloseGameTV" class="tv-hud-btn tv-hud-close" data-tv-action="close" title="Fechar Game TV (Esc)" aria-label="Fechar Game TV">
+                            ${TV_SVG.close}
+                        </button>
+                    </div>
+                </header>
+
+                <div class="tv-max-topbar">
+                    <div class="tv-max-title">
+                        <span class="tv-live-dot" aria-hidden="true"></span>
+                        <span id="tvMaxGameTitle" class="tv-max-game">GAME TV</span>
+                    </div>
+                    <button type="button" id="btnExitTvFullscreen" class="tv-max-exit-btn" data-tv-action="exit-fullscreen" aria-label="Sair da tela cheia">
+                        ${TV_SVG.exitFullscreen}<span>Sair</span>
                     </button>
+                </div>
 
-                    <div id="tvGalleryHudSlot"></div>
+                <div id="tvGalleryHudSlot"></div>
 
-                    <div id="tvActionFeedback" class="tv-action-feedback" aria-hidden="true"></div>
+                <div id="tvActionFeedback" class="tv-action-feedback" aria-hidden="true"></div>
 
-                    <div id="tvOstLowerThird" class="tv-ost-lower-third" aria-hidden="true">
-                        <div id="tvOstCover" class="tv-ost-cover"></div>
-                        <div class="tv-ost-meta">
-                            <span class="tv-ost-kicker">TRILHA SONORA ORIGINAL</span>
-                            <span id="tvOstTitle" class="tv-ost-title"></span>
-                        </div>
+                <div id="tvOstLowerThird" class="tv-ost-lower-third" aria-hidden="true">
+                    <img id="tvOstCoverImg" class="tv-ost-cover-img" src="${DEFAULT_GAME_COVER_DATA_URI}" alt="" decoding="async">
+                    <div class="tv-ost-meta">
+                        <span class="tv-ost-kicker">TRILHA SONORA ORIGINAL</span>
+                        <span id="tvOstTitle" class="tv-ost-title"></span>
                     </div>
                 </div>
 
-                <div id="tvProgressBarContainer" class="tv-progress-bar" title="Clique para avançar ou retroceder">
-                    <div id="tvProgressFill" class="tv-progress-fill"></div>
-                    <span id="tvProgressTime" class="tv-progress-time"></span>
-                </div>
-
-                <div class="tv-transport-bar">
-                    <div class="tv-transport-group">
-                        <button type="button" class="tv-ctrl-btn" data-tv-action="prev" title="Anterior (←)" aria-label="Vídeo anterior">
-                            <i class="fa-solid fa-backward-step"></i>
-                        </button>
-                        <button type="button" class="tv-ctrl-btn is-primary" data-tv-action="play-pause" title="Play/Pausar (Espaço ou K)" aria-label="Play ou Pausar">
-                            <i id="tvPlayPauseIcon" class="fa-solid fa-pause tv-playpause-icon"></i>
-                            <span id="tvPlayPauseLabel" class="tv-playpause-label">Pausar</span>
-                        </button>
-                        <button type="button" class="tv-ctrl-btn" data-tv-action="next" title="Próximo (→)" aria-label="Próximo vídeo">
-                            <i class="fa-solid fa-forward-step"></i>
-                        </button>
-                        <button type="button" class="tv-ctrl-btn" data-tv-action="mute" title="Som/Mudo (M)" aria-label="Alternar som">
-                            <i id="tvMuteIcon" class="fa-solid fa-volume-high tv-mute-icon"></i>
-                            <span id="tvMuteLabel" class="tv-mute-label">Som</span>
-                        </button>
+                <div id="tvCinemaOsd" class="tv-cinema-osd">
+                    <div id="tvProgressBarContainer" class="tv-progress-bar" title="Clique para avançar ou retroceder">
+                        <div id="tvProgressFill" class="tv-progress-fill"></div>
+                        <span id="tvProgressTime" class="tv-progress-time"></span>
                     </div>
-                    <div class="tv-transport-group">
-                        <button type="button" id="btnTransportPiP" class="tv-ctrl-btn" data-tv-action="toggle-pip" title="Mini-Player flutuante (P)" aria-label="Mini-Player">
-                            <i class="fa-solid fa-window-restore"></i><span>Mini-Player</span>
-                        </button>
-                        <button type="button" id="btnTransportRail" class="tv-ctrl-btn is-active" data-tv-action="toggle-rail" title="Guia Lateral (G)" aria-label="Alternar Guia Lateral">
-                            <i class="fa-solid fa-table-columns"></i><span>Guia</span>
-                        </button>
-                        <button type="button" id="btnTransportFullscreen" class="tv-ctrl-btn" data-tv-action="toggle-fullscreen" title="Tela Cheia (F)" aria-label="Tela Cheia">
-                            <i class="fa-solid fa-expand"></i>
-                        </button>
-                    </div>
-                </div>
 
-                <div class="tv-context-bar">
-                    <div class="tv-context-info">
-                        <div class="tv-context-title-row">
+                    <div class="tv-osd-main">
+                        <div class="tv-osd-info">
                             <h3 id="tvContextTitle" class="tv-context-title">Sintonizando acervo...</h3>
-                            <div id="tvPlaylistPillSlot" class="tv-playlist-pill-slot"></div>
+                            <div id="tvContextMeta" class="tv-context-meta"></div>
                         </div>
-                        <div id="tvContextMeta" class="tv-context-meta"></div>
+
+                        <div class="tv-transport-bar">
+                            <button type="button" class="tv-ctrl-btn" data-tv-action="prev" title="Anterior (←)" aria-label="Vídeo anterior">
+                                ${TV_SVG.prev}
+                            </button>
+                            <button type="button" class="tv-ctrl-btn is-primary" data-tv-action="play-pause" title="Play/Pausar (Espaço ou K)" aria-label="Play ou Pausar">
+                                <span id="tvPlayPauseIcon" class="tv-playpause-icon">${TV_SVG.pause}</span>
+                            </button>
+                            <button type="button" class="tv-ctrl-btn" data-tv-action="next" title="Próximo (→)" aria-label="Próximo vídeo">
+                                ${TV_SVG.next}
+                            </button>
+                            <button type="button" class="tv-ctrl-btn" data-tv-action="mute" title="Som/Mudo (M)" aria-label="Alternar som">
+                                <span id="tvMuteIcon" class="tv-mute-icon">${TV_SVG.volOn}</span>
+                            </button>
+                        </div>
+
+                        <div class="tv-osd-actions">
+                            <div id="tvDiscoverySlot" class="tv-discovery-slot"></div>
+                            <button type="button" id="btnMobileMute" class="tv-action-btn tv-mobile-mute-btn" data-tv-action="mute" aria-label="Som ou Mudo">
+                                <span class="tv-mute-icon">${TV_SVG.volOn}</span><span class="tv-mute-label">Som</span>
+                            </button>
+                            <button type="button" id="btnTvOpenDetail" class="tv-action-btn" data-tv-action="open-detail">
+                                ${TV_SVG.info}<span>Ficha</span>
+                            </button>
+                            <button type="button" id="btnTvQuickPlay" class="tv-action-btn is-success hidden" data-tv-action="quick-play">
+                                ${TV_SVG.play}<span>Jogar Agora</span>
+                            </button>
+                        </div>
                     </div>
-                    <div class="tv-context-actions">
-                        <div id="tvDiscoverySlot" class="tv-discovery-slot"></div>
-                        <button type="button" id="btnTvOpenDetail" class="tv-action-btn" data-tv-action="open-detail">
-                            <i class="fa-solid fa-circle-info"></i><span>Ficha</span>
-                        </button>
-                        <button type="button" id="btnTvQuickPlay" class="tv-action-btn is-success hidden" data-tv-action="quick-play">
-                            <i class="fa-solid fa-play"></i><span>Jogar Agora</span>
+
+                    <div id="tvTickerBar" class="tv-ticker-bar is-hidden">
+                        <span class="tv-ticker-badge">VAULT NEWS</span>
+                        <div class="tv-ticker-viewport">
+                            <div id="tvTickerTrack" class="tv-ticker-track"></div>
+                        </div>
+                        <button type="button" class="tv-ticker-close" data-tv-action="toggle-ticker" aria-label="Ocultar faixa de notícias" title="Ocultar faixa">
+                            ${TV_SVG.close}
                         </button>
                     </div>
                 </div>
+            </div>
 
-                <div id="tvTickerBar" class="tv-ticker-bar">
-                    <span class="tv-ticker-badge">VAULT NEWS</span>
-                    <div class="tv-ticker-viewport">
-                        <div id="tvTickerTrack" class="tv-ticker-track"></div>
-                    </div>
-                    <button type="button" class="tv-ticker-close" data-tv-action="toggle-ticker" aria-label="Ocultar faixa de notícias" title="Ocultar faixa">
-                        <i class="fa-solid fa-xmark"></i>
+            <div id="tvPipBar" class="tv-pip-bar" title="Arraste para fixar em qualquer canto">
+                <span id="tvPipTitle" class="tv-pip-title">GAME TV</span>
+                <div class="tv-pip-controls">
+                    <button type="button" id="btnPipPrev" class="tv-pip-btn" data-tv-action="prev" aria-label="Vídeo anterior" title="Anterior">
+                        ${TV_SVG.prev}
+                    </button>
+                    <button type="button" id="btnPipPlayPause" class="tv-pip-btn is-primary" data-tv-action="play-pause" aria-label="Play ou Pausar" title="Play/Pausar">
+                        <span class="tv-playpause-icon">${TV_SVG.pause}</span>
+                    </button>
+                    <button type="button" id="btnPipNext" class="tv-pip-btn" data-tv-action="next" aria-label="Próximo vídeo" title="Próximo">
+                        ${TV_SVG.next}
+                    </button>
+                    ${
+                        isDocumentPiPSupported()
+                            ? `<button type="button" id="btnPipPopout" class="tv-pip-btn tv-pip-doc-btn" data-tv-action="open-doc-pip" aria-label="Destacar janela PiP" title="Destacar janela flutuante">${TV_SVG.pip}</button>`
+                            : ''
+                    }
+                    <button type="button" id="btnPipExpand" class="tv-pip-btn" data-tv-action="toggle-pip" aria-label="Expandir para Cinema" title="Expandir">
+                        ${TV_SVG.fullscreen}
+                    </button>
+                    <button type="button" id="btnPipClose" class="tv-pip-btn" data-tv-action="close" aria-label="Fechar Game TV" title="Fechar">
+                        ${TV_SVG.close}
                     </button>
                 </div>
+            </div>
+        </section>
 
-                <div id="tvPipBar" class="tv-pip-bar" title="Arraste para fixar em qualquer canto">
-                    <span id="tvPipTitle" class="tv-pip-title">GAME TV</span>
-                    <div class="tv-pip-controls">
-                        <button type="button" id="btnPipPrev" class="tv-pip-btn" data-tv-action="prev" aria-label="Vídeo anterior" title="Anterior">
-                            ${PIP_BAR_SVG.prev}
-                        </button>
-                        <button type="button" id="btnPipPlayPause" class="tv-pip-btn is-primary" data-tv-action="play-pause" aria-label="Play ou Pausar" title="Play/Pausar">
-                            <span class="tv-playpause-icon" data-tv-svg-toggle="playpause">${PIP_BAR_SVG.pause}</span>
-                        </button>
-                        <button type="button" id="btnPipNext" class="tv-pip-btn" data-tv-action="next" aria-label="Próximo vídeo" title="Próximo">
-                            ${PIP_BAR_SVG.next}
-                        </button>
-                        ${
-                            isDocumentPiPSupported()
-                                ? `<button type="button" id="btnPipPopout" class="tv-pip-btn tv-pip-doc-btn" data-tv-action="open-doc-pip" aria-label="Destacar janela PiP" title="Destacar janela flutuante">${PIP_BAR_SVG.docPip}</button>`
-                                : ''
-                        }
-                        <button type="button" id="btnPipExpand" class="tv-pip-btn" data-tv-action="toggle-pip" aria-label="Expandir para Theater" title="Expandir">
-                            ${PIP_BAR_SVG.expand}
-                        </button>
-                        <button type="button" id="btnPipClose" class="tv-pip-btn" data-tv-action="close" aria-label="Fechar Game TV" title="Fechar">
-                            ${PIP_BAR_SVG.close}
-                        </button>
-                    </div>
-                </div>
-            </section>
+        <div id="tvDrawerBackdrop" class="tv-drawer-backdrop" data-tv-action="close-drawer" aria-hidden="true"></div>
 
-            <aside id="tvSideRail" class="tv-side-rail" aria-label="Programação e controles da Game TV">
-                <div id="tvRailTabs" class="tv-rail-tabs" role="tablist">
-                    ${RAIL_TABS.map(
-                        (t) => `
-                        <button type="button" class="tv-rail-tab ${t.key === 'channels' ? 'is-active' : ''}" role="tab" aria-selected="${t.key === 'channels' ? 'true' : 'false'}" data-tv-action="switch-tab" data-tv-tab="${t.key}">
-                            <i class="fa-solid ${t.icon}" aria-hidden="true"></i><span>${t.label}</span>
-                        </button>
-                    `,
-                    ).join('')}
+        <aside id="tvGuideDrawer" class="tv-guide-drawer tv-side-rail" aria-label="Guia de Canais e Busca da Game TV" aria-hidden="true">
+            <div class="tv-drawer-handle" aria-hidden="true"><span></span></div>
+            <div class="tv-drawer-header">
+                <div class="tv-drawer-title-group">
+                    <span class="tv-drawer-kicker">VAULT STREAMING HUB</span>
+                    <strong class="tv-drawer-title">Guia &amp; Busca</strong>
                 </div>
-                <div id="tvRailBody" class="tv-rail-body" role="tabpanel"></div>
-            </aside>
-        </div>
+                <div class="tv-drawer-header-actions">
+                    <button type="button" id="btnToggleTickerDrawer" class="tv-drawer-toggle-btn" data-tv-action="toggle-ticker" aria-pressed="false" title="Exibir faixa VAULT NEWS">
+                        <span>Ticker</span>
+                    </button>
+                    <button type="button" id="btnCloseTvDrawer" class="tv-drawer-close-btn" data-tv-action="close-drawer" aria-label="Fechar Guia">
+                        ${TV_SVG.close}
+                    </button>
+                </div>
+            </div>
+
+            <div class="tv-search-box">
+                <span class="tv-search-icon" aria-hidden="true">${TV_SVG.search}</span>
+                <input type="search" id="tvQuickSearchInput" class="tv-search-input" placeholder="Buscar jogo na coleção para assistir..." autocomplete="off" aria-label="Buscar jogo na coleção">
+            </div>
+            <div id="tvQuickSearchResults" class="tv-quick-search-results hidden" role="region" aria-label="Resultados da busca rápida"></div>
+
+            <div id="tvRailTabs" class="tv-rail-tabs" role="tablist">
+                ${RAIL_TABS.map(
+                    (t) => `
+                    <button type="button" class="tv-rail-tab ${t.key === 'channels' ? 'is-active' : ''}" role="tab" aria-selected="${t.key === 'channels' ? 'true' : 'false'}" data-tv-action="switch-tab" data-tv-tab="${t.key}">
+                        <span>${t.label}</span>
+                    </button>
+                `,
+                ).join('')}
+            </div>
+            <div id="tvRailBody" class="tv-rail-body" role="tabpanel"></div>
+        </aside>
 
         <div class="tv-max-controls">
             <button type="button" class="tv-max-ctrl-btn" data-tv-action="prev" aria-label="Anterior">
-                <i class="fa-solid fa-backward-step"></i><span>Anterior</span>
+                ${TV_SVG.prev}<span>Anterior</span>
             </button>
             <button type="button" class="tv-max-ctrl-btn is-primary" data-tv-action="play-pause" aria-label="Play ou Pausar">
-                <i class="fa-solid fa-pause tv-playpause-icon"></i><span class="tv-playpause-label">Pausar</span>
+                <span class="tv-playpause-icon">${TV_SVG.pause}</span><span class="tv-playpause-label">Pausar</span>
             </button>
             <button type="button" class="tv-max-ctrl-btn" data-tv-action="next" aria-label="Próximo">
-                <i class="fa-solid fa-forward-step"></i><span>Próximo</span>
+                ${TV_SVG.next}<span>Próximo</span>
             </button>
             <button type="button" class="tv-max-ctrl-btn" data-tv-action="mute" aria-label="Som ou Mudo">
-                <i class="fa-solid fa-volume-high tv-mute-icon"></i><span class="tv-mute-label">Som</span>
-            </button>
-            <button type="button" class="tv-max-ctrl-btn" data-tv-action="exit-fullscreen" aria-label="Sair da tela cheia">
-                <i class="fa-solid fa-compress"></i><span>Sair</span>
+                <span class="tv-mute-icon">${TV_SVG.volOn}</span><span class="tv-mute-label">Som</span>
             </button>
         </div>
 
         <nav class="tv-mobile-bottom-bar" aria-label="Controles rápidos Game TV">
             <button type="button" class="tv-mobile-ctrl-btn" data-tv-action="prev" aria-label="Anterior">
-                <i class="fa-solid fa-backward-step"></i><span>Anterior</span>
+                ${TV_SVG.prev}<span>Anterior</span>
             </button>
             <button type="button" class="tv-mobile-ctrl-btn is-primary" data-tv-action="play-pause" aria-label="Play ou Pausar">
-                <i class="fa-solid fa-pause tv-playpause-icon"></i><span class="tv-playpause-label">Pausar</span>
+                <span class="tv-playpause-icon">${TV_SVG.pause}</span><span class="tv-playpause-label">Pausar</span>
             </button>
             <button type="button" class="tv-mobile-ctrl-btn" data-tv-action="next" aria-label="Próximo">
-                <i class="fa-solid fa-forward-step"></i><span>Próximo</span>
+                ${TV_SVG.next}<span>Próximo</span>
             </button>
-            <button type="button" class="tv-mobile-ctrl-btn" data-tv-action="mute" aria-label="Som ou Mudo">
-                <i class="fa-solid fa-volume-high tv-mute-icon"></i><span class="tv-mute-label">Som</span>
+            <button type="button" id="tvMobileRadioBtn" class="tv-mobile-ctrl-btn" data-tv-action="toggle-radio" aria-label="Modo Rádio">
+                ${TV_SVG.radio}<span>Rádio</span>
             </button>
-            <button type="button" id="tvMobileChannelsBtn" class="tv-mobile-ctrl-btn" data-tv-action="focus-channels" aria-label="Canais">
-                <i class="fa-solid fa-tower-broadcast"></i><span>Canais</span>
+            <button type="button" id="tvMobileChannelsBtn" class="tv-mobile-ctrl-btn" data-tv-action="focus-channels" aria-label="Guia e Canais">
+                ${TV_SVG.guide}<span>Guia</span>
             </button>
         </nav>
     </div>
@@ -419,7 +515,6 @@ const renderChannelRow = ([chKey, meta]) => {
             <div class="epg-row-top">
                 <span class="epg-ch-name">
                     <span class="epg-ch-num">${meta.num}</span>
-                    <i class="fa-solid ${meta.icon}" aria-hidden="true"></i>
                     ${escapeHtml(meta.label)}
                 </span>
                 ${badgeHtml}
@@ -485,12 +580,12 @@ const renderUpNextTabHtml = () => {
             const cover = escapeHtml(sanitizeUrl(game.image_url, DEFAULT_GAME_COVER_DATA_URI))
             return `
             <button type="button" class="tv-queue-item" data-tv-action="play-upnext" data-tv-game-index="${idx}">
-                <div class="tv-queue-thumb" style="background-image:url('${cover}')"></div>
+                <img class="tv-queue-thumb" src="${DEFAULT_GAME_COVER_DATA_URI}" data-safe-src="${cover}" alt="" loading="lazy" decoding="async">
                 <div class="tv-queue-body">
                     <span class="tv-queue-title">${safeTitle}</span>
                     <span class="tv-queue-sub">${safePlat} • ${safeStatus}${metaText}</span>
                 </div>
-                <i class="fa-solid fa-play" aria-hidden="true"></i>
+                <span class="tv-queue-play-icon" aria-hidden="true">${TV_SVG.play}</span>
             </button>
         `
         })
@@ -515,11 +610,11 @@ const renderVideosTabHtml = () => {
         ? `
         <div id="tvPlaylistBanner" class="tv-playlist-banner">
             <div class="tv-playlist-banner-info">
-                <span class="tv-playlist-kicker"><i class="fa-solid fa-list-ol" aria-hidden="true"></i> Tocando Playlist</span>
+                <span class="tv-playlist-kicker">Tocando Playlist</span>
                 <span class="tv-playlist-sub">${escapeHtml(FORMAT_LABELS[playlist.format] || playlist.format)} (${playlist.index + 1} / ${playlist.videoIds.length})</span>
             </div>
             <button type="button" id="btnExitPlaylistRail" class="tv-playlist-exit-btn" data-tv-action="exit-playlist">
-                <i class="fa-solid fa-arrow-rotate-left" aria-hidden="true"></i><span>Voltar ao Canal</span>
+                ${TV_SVG.rotateLeft}<span>Voltar ao Canal</span>
             </button>
         </div>
     `
@@ -528,7 +623,7 @@ const renderVideosTabHtml = () => {
     const formatBtns = FORMAT_MODES.map(
         (m) => `
         <button type="button" class="tv-scope-chip ${activeFmt === m.key ? 'active' : ''}" data-tv-action="play-format" data-tv-format="${m.key}">
-            <i class="fa-solid ${m.icon}" aria-hidden="true"></i> ${m.label}
+            ${m.label}
         </button>
     `,
     ).join('')
@@ -557,7 +652,7 @@ const renderVideosTabHtml = () => {
                       const thumbUrl = `https://i.ytimg.com/vi/${encodeURIComponent(vid)}/mqdefault.jpg`
                       return `
                       <button type="button" class="tv-queue-item ${isPlaying ? 'is-active' : ''}" data-tv-action="play-candidate" data-tv-video-id="${escapeHtml(vid)}" aria-current="${isPlaying ? 'true' : 'false'}">
-                          <div class="tv-queue-thumb" style="background-image:url('${thumbUrl}')"></div>
+                          <img class="tv-queue-thumb" src="${DEFAULT_GAME_COVER_DATA_URI}" data-safe-src="${thumbUrl}" alt="" loading="lazy" decoding="async">
                           <div class="tv-queue-body">
                               <span class="tv-queue-title">${escapeHtml(game.title)} #${idx + 1}</span>
                               <span class="tv-queue-sub">${escapeHtml(activeFmt)} • ${stateLabel}</span>
@@ -592,7 +687,7 @@ const renderHistoryTabHtml = () => {
             const cover = escapeHtml(sanitizeUrl(item.game?.image_url, DEFAULT_GAME_COVER_DATA_URI))
             return `
             <button type="button" class="tv-queue-item ${isCurrent ? 'is-active' : ''}" data-tv-action="play-history" data-tv-history-index="${realIdx}">
-                <div class="tv-queue-thumb" style="background-image:url('${cover}')"></div>
+                <img class="tv-queue-thumb" src="${DEFAULT_GAME_COVER_DATA_URI}" data-safe-src="${cover}" alt="" loading="lazy" decoding="async">
                 <div class="tv-queue-body">
                     <span class="tv-queue-title">${escapeHtml(item.game?.title || 'Sem título')}</span>
                     <span class="tv-queue-sub">${escapeHtml(item.format || 'TRAILER')}${isCurrent ? ' • ● ATUAL' : ''}</span>
@@ -623,7 +718,15 @@ export const mountTVShell = (callbacks) => {
     document.body.appendChild(overlay)
     document.body.style.overflow = 'hidden'
 
+    const stageEl = overlay.querySelector('#tvVideoStage')
+    const topbarEl = overlay.querySelector('#tvCinemaTopbar')
+    const osdEl = overlay.querySelector('#tvCinemaOsd')
     const pipBarEl = overlay.querySelector('#tvPipBar')
+    const searchInput = overlay.querySelector('#tvQuickSearchInput')
+    const searchResultsEl = overlay.querySelector('#tvQuickSearchResults')
+
+    let currentSearchMatches = []
+
     const detachDrag = attachDraggablePip({
         containerEl: overlay,
         handleEl: pipBarEl,
@@ -632,25 +735,59 @@ export const mountTVShell = (callbacks) => {
         },
     })
 
-    const stageEl = overlay.querySelector('#tvVideoStage')
-
-    const wakeHud = () => {
-        if (!stageEl) return
-        stageEl.classList.remove('is-hud-idle')
+    const scheduleHudAutoHide = () => {
         clearNamedTimer('hudIdleTimeout')
+        const canHide = shouldAutoHideTVHud({
+            isPlaying: Boolean(tvState.currentActiveResult),
+            isPaused: Boolean(tvState.isTVPaused),
+            isDrawerOpen: Boolean(tvState.isDrawerOpen),
+            isRadioMode: Boolean(tvState.isRadioMode),
+            isPipMode: Boolean(tvState.isPiPMode),
+            isPointerOverControls: Boolean(tvState.isPointerOverControls),
+            isSearchFocused: Boolean(tvState.isSearchFocused),
+        })
+        if (!canHide) {
+            overlay.classList.remove('is-hud-idle')
+            return
+        }
         registerTimeout(
             () => {
-                if (!tvState.isTVPaused && stageEl && !tvState.isPiPMode) {
-                    stageEl.classList.add('is-hud-idle')
-                }
+                const stillCanHide = shouldAutoHideTVHud({
+                    isPlaying: Boolean(tvState.currentActiveResult),
+                    isPaused: Boolean(tvState.isTVPaused),
+                    isDrawerOpen: Boolean(tvState.isDrawerOpen),
+                    isRadioMode: Boolean(tvState.isRadioMode),
+                    isPipMode: Boolean(tvState.isPiPMode),
+                    isPointerOverControls: Boolean(tvState.isPointerOverControls),
+                    isSearchFocused: Boolean(tvState.isSearchFocused),
+                })
+                if (stillCanHide) overlay.classList.add('is-hud-idle')
             },
-            3500,
+            HUD_AUTOHIDE_MS,
             'hudIdleTimeout',
         )
     }
 
+    const wakeHud = () => {
+        overlay.classList.remove('is-hud-idle')
+        scheduleHudAutoHide()
+    }
+
+    ;[topbarEl, osdEl].forEach((bar) => {
+        if (!bar) return
+        bar.addEventListener('pointerenter', () => {
+            tvState.isPointerOverControls = true
+            overlay.classList.remove('is-hud-idle')
+            clearNamedTimer('hudIdleTimeout')
+        })
+        bar.addEventListener('pointerleave', () => {
+            tvState.isPointerOverControls = false
+            scheduleHudAutoHide()
+        })
+    })
+
     if (stageEl) {
-        stageEl.addEventListener('mousemove', wakeHud)
+        stageEl.addEventListener('pointermove', wakeHud)
         stageEl.addEventListener('pointerdown', wakeHud)
         stageEl.addEventListener('focusin', wakeHud)
     }
@@ -671,21 +808,84 @@ export const mountTVShell = (callbacks) => {
         progressBar.addEventListener('click', (e) => callbacks.onSeekProgress(e))
     }
 
-    // Delegação única de cliques para 100% dos controles da Game TV (zero onclick inline)
-    overlay.addEventListener('click', (e) => {
-        if (e.target === overlay && !tvState.isPiPMode && !tvState.isPlayerMaximized) {
-            callbacks.onClose()
+    const renderQuickSearch = (rawQuery) => {
+        if (!searchResultsEl) return
+        tvState.quickSearchQuery = String(rawQuery || '')
+        const clean = tvState.quickSearchQuery.trim()
+        if (!clean) {
+            currentSearchMatches = []
+            searchResultsEl.innerHTML = ''
+            searchResultsEl.classList.add('hidden')
             return
         }
 
+        const pool = getFilteredPool()
+        currentSearchMatches = filterTVGamesByQuery(pool, clean, 10)
+        searchResultsEl.classList.remove('hidden')
+
+        if (currentSearchMatches.length === 0) {
+            searchResultsEl.innerHTML =
+                '<div class="tv-search-empty">Nenhum jogo encontrado na coleção para essa busca.</div>'
+            return
+        }
+
+        searchResultsEl.innerHTML = currentSearchMatches
+            .map((game, idx) => {
+                const safeTitle = escapeHtml(game.title || 'Sem título')
+                const safePlat = escapeHtml(game.platform || 'Vault')
+                const cover = escapeHtml(sanitizeUrl(game.image_url, DEFAULT_GAME_COVER_DATA_URI))
+                const fmtChips = QUICK_SEARCH_FORMATS.map(
+                    (f) => `
+                    <button type="button" class="tv-search-fmt-btn" data-tv-action="quick-search-format" data-search-index="${idx}" data-tv-format="${f.key}">
+                        ${f.label}
+                    </button>
+                `,
+                ).join('')
+                return `
+                <div class="tv-search-result-row">
+                    <button type="button" class="tv-search-result-main" data-tv-action="quick-search-play" data-search-index="${idx}">
+                        <img class="tv-queue-thumb" src="${DEFAULT_GAME_COVER_DATA_URI}" data-safe-src="${cover}" alt="" loading="lazy" decoding="async">
+                        <div class="tv-queue-body">
+                            <span class="tv-queue-title">${safeTitle}</span>
+                            <span class="tv-queue-sub">${safePlat}</span>
+                        </div>
+                        <span class="tv-queue-play-icon" aria-hidden="true">${TV_SVG.play}</span>
+                    </button>
+                    <div class="tv-search-fmt-row">${fmtChips}</div>
+                </div>
+            `
+            })
+            .join('')
+
+        hydrateSafeThumbs(searchResultsEl)
+    }
+
+    if (searchInput) {
+        searchInput.addEventListener('input', (e) => renderQuickSearch(e.target.value))
+        searchInput.addEventListener('focus', () => {
+            tvState.isSearchFocused = true
+            overlay.classList.remove('is-hud-idle')
+            clearNamedTimer('hudIdleTimeout')
+        })
+        searchInput.addEventListener('blur', () => {
+            tvState.isSearchFocused = false
+            scheduleHudAutoHide()
+        })
+    }
+
+    // Delegação única de cliques para 100% dos controles da Game TV (zero onclick inline)
+    overlay.addEventListener('click', (e) => {
         const btn = e.target.closest('[data-tv-action]')
         if (!btn || !overlay.contains(btn)) return
 
+        wakeHud()
         const action = btn.dataset.tvAction
         if (action === 'close') callbacks.onClose()
         else if (action === 'toggle-pip') callbacks.onTogglePiP(undefined, { fromUserGesture: true })
         else if (action === 'open-doc-pip') callbacks.onOpenDocPiP?.()
-        else if (action === 'toggle-rail') callbacks.onToggleRail()
+        else if (action === 'toggle-rail') callbacks.onToggleDrawer()
+        else if (action === 'close-drawer') callbacks.onToggleDrawer(false)
+        else if (action === 'toggle-radio') callbacks.onToggleRadioMode()
         else if (action === 'toggle-fullscreen') callbacks.onToggleFullscreen()
         else if (action === 'exit-fullscreen') callbacks.onToggleFullscreen(false)
         else if (action === 'prev') callbacks.onPrev()
@@ -712,6 +912,21 @@ export const mountTVShell = (callbacks) => {
         else if (action === 'gallery-jump') callbacks.onGalleryJump?.(Number(btn.dataset.tvSlideIndex))
         else if (action === 'exit-playlist') callbacks.onExitPlaylist?.()
         else if (action === 'set-discovery-format') callbacks.onSetDiscoveryFormat?.(btn.dataset.discoveryFormat)
+        else if (action === 'quick-search-play') {
+            const game = currentSearchMatches[Number(btn.dataset.searchIndex)]
+            if (game) {
+                if (searchInput) searchInput.value = ''
+                renderQuickSearch('')
+                callbacks.onQuickSearchPlay?.(game, null)
+            }
+        } else if (action === 'quick-search-format') {
+            const game = currentSearchMatches[Number(btn.dataset.searchIndex)]
+            if (game) {
+                if (searchInput) searchInput.value = ''
+                renderQuickSearch('')
+                callbacks.onQuickSearchPlay?.(game, btn.dataset.tvFormat)
+            }
+        }
     })
 
     const renderTicker = () => {
@@ -720,8 +935,11 @@ export const mountTVShell = (callbacks) => {
         if (!tickerBar || !track) return
 
         tickerBar.classList.toggle('is-hidden', !tvState.isTickerVisible)
-        const tickerBtn = overlay.querySelector('#btnToggleTickerHeader')
-        if (tickerBtn) tickerBtn.classList.toggle('is-active', tvState.isTickerVisible)
+        const drawerToggle = overlay.querySelector('#btnToggleTickerDrawer')
+        if (drawerToggle) {
+            drawerToggle.classList.toggle('is-active', Boolean(tvState.isTickerVisible))
+            drawerToggle.setAttribute('aria-pressed', tvState.isTickerVisible ? 'true' : 'false')
+        }
 
         const msgs = buildLiveTickerMessages()
         const singleChunk = msgs.map((m) => `<span class="tv-ticker-item">${escapeHtml(m)}</span>`).join('')
@@ -745,6 +963,62 @@ export const mountTVShell = (callbacks) => {
         else if (activeTab === 'videos') railBody.innerHTML = renderVideosTabHtml()
         else if (activeTab === 'history') railBody.innerHTML = renderHistoryTabHtml()
         else railBody.innerHTML = renderChannelsTabHtml()
+
+        hydrateSafeThumbs(railBody)
+    }
+
+    const syncDrawer = () => {
+        const open = Boolean(tvState.isDrawerOpen)
+        overlay.classList.toggle('is-drawer-open', open)
+        overlay.classList.toggle('is-rail-collapsed', !open)
+        const drawer = overlay.querySelector('#tvGuideDrawer')
+        if (drawer) drawer.setAttribute('aria-hidden', open ? 'false' : 'true')
+        const guideBtn = overlay.querySelector('#btnTvToggleGuide')
+        if (guideBtn) {
+            guideBtn.classList.toggle('is-active', open)
+            guideBtn.setAttribute('aria-expanded', open ? 'true' : 'false')
+        }
+        overlay.querySelector('#tvMobileChannelsBtn')?.classList.toggle('is-active', open)
+        scheduleHudAutoHide()
+    }
+
+    const syncRadioDisplay = () => {
+        const channelMeta = ALL_TV_CHANNELS[tvState.currentTVChannel] || TV_CHANNELS.MIX
+        const model = buildRadioModeDisplayModel(tvState.currentActiveResult, channelMeta)
+
+        const titleEl = overlay.querySelector('#tvRadioTitle')
+        const subEl = overlay.querySelector('#tvRadioSubtitle')
+        const chEl = overlay.querySelector('#tvRadioChannelBadge')
+        const coverImg = overlay.querySelector('#tvRadioCoverImg')
+        const bgImg = overlay.querySelector('#tvRadioBackdropImg')
+
+        if (titleEl) titleEl.textContent = model.title
+        if (subEl) subEl.textContent = model.subtitle
+        if (chEl) chEl.textContent = model.channelLabel
+        if (coverImg) setSafeImageSrc(coverImg, model.coverUrl)
+        if (bgImg) setSafeImageSrc(bgImg, model.coverUrl)
+    }
+
+    const syncRadioPlayingState = (isPlaying) => {
+        const eq = overlay.querySelector('#tvRadioEq')
+        if (eq) eq.classList.toggle('is-paused', !isPlaying)
+        scheduleHudAutoHide()
+    }
+
+    const syncRadioMode = () => {
+        const isRadio = Boolean(tvState.isRadioMode)
+        overlay.classList.toggle('is-radio-mode', isRadio)
+        const stage = overlay.querySelector('#tvRadioStage')
+        if (stage) stage.setAttribute('aria-hidden', isRadio ? 'false' : 'true')
+        const btn = overlay.querySelector('#btnTvRadioMode')
+        if (btn) {
+            btn.classList.toggle('is-active', isRadio)
+            btn.setAttribute('aria-pressed', isRadio ? 'true' : 'false')
+        }
+        overlay.querySelector('#tvMobileRadioBtn')?.classList.toggle('is-active', isRadio)
+        if (isRadio) syncRadioDisplay()
+        syncRadioPlayingState(!tvState.isTVPaused)
+        scheduleHudAutoHide()
     }
 
     const syncPiP = () => {
@@ -756,12 +1030,7 @@ export const mountTVShell = (callbacks) => {
         overlay.setAttribute('aria-modal', isPiP ? 'false' : 'true')
         document.body.style.overflow = isPiP ? '' : 'hidden'
         overlay.querySelector('#btnTransportPiP')?.classList.toggle('is-active', isPiP)
-    }
-
-    const syncRailCollapsed = () => {
-        const collapsed = Boolean(tvState.isRailCollapsed)
-        overlay.classList.toggle('is-rail-collapsed', collapsed)
-        overlay.querySelector('#btnTransportRail')?.classList.toggle('is-active', !collapsed)
+        scheduleHudAutoHide()
     }
 
     const syncFullscreen = () => {
@@ -769,17 +1038,9 @@ export const mountTVShell = (callbacks) => {
         overlay.classList.toggle('is-player-maximized', isMax)
         const stageBtn = overlay.querySelector('#btnStageFullscreenTV')
         if (stageBtn) {
-            stageBtn.innerHTML = isMax
-                ? '<i class="fa-solid fa-compress"></i>'
-                : '<i class="fa-solid fa-expand"></i>'
+            stageBtn.innerHTML = isMax ? TV_SVG.exitFullscreen : TV_SVG.fullscreen
             stageBtn.setAttribute('aria-label', isMax ? 'Sair da tela cheia' : 'Tela cheia')
-        }
-        const transportBtn = overlay.querySelector('#btnTransportFullscreen')
-        if (transportBtn) {
-            transportBtn.innerHTML = isMax
-                ? '<i class="fa-solid fa-compress"></i>'
-                : '<i class="fa-solid fa-expand"></i>'
-            transportBtn.classList.toggle('is-active', isMax)
+            stageBtn.classList.toggle('is-active', isMax)
         }
     }
 
@@ -799,6 +1060,10 @@ export const mountTVShell = (callbacks) => {
     }
 
     const renderStaticCanvas = () => {
+        const mount = overlay.querySelector('#tvMediaMount')
+        if (mount) mount.innerHTML = ''
+        const galleryHudSlot = overlay.querySelector('#tvGalleryHudSlot')
+        if (galleryHudSlot) galleryHudSlot.innerHTML = ''
         const slot = overlay.querySelector('#tvStageOverlay')
         if (!slot) return
         slot.innerHTML = '<canvas id="tvStaticCanvas" class="tv-static-canvas"></canvas>'
@@ -831,7 +1096,7 @@ export const mountTVShell = (callbacks) => {
         if (!slot) return
         slot.innerHTML = `
             <div class="tv-state-screen">
-                <div class="tv-bumper-logo">[ VAULT NETWORK ]</div>
+                <div class="tv-bumper-logo">VAULT NETWORK</div>
                 <div class="tv-bumper-quote">"${escapeHtml(quote)}"</div>
                 <div class="tv-bumper-next">A SEGUIR NO ${escapeHtml(channelMeta.num)}: ${escapeHtml(nextTitle)}</div>
             </div>
@@ -875,8 +1140,7 @@ export const mountTVShell = (callbacks) => {
         const timeEl = overlay.querySelector('#tvProgressTime')
         if (timeEl) timeEl.textContent = '0:00 / 0:00'
 
-        const glow = overlay.querySelector('#tvAmbientGlow')
-        if (glow) glow.style.backgroundImage = 'none'
+        syncRadioDisplay()
     }
 
     const renderStaticProxyNotice = () => {
@@ -886,7 +1150,7 @@ export const mountTVShell = (callbacks) => {
         if (slot) {
             slot.innerHTML = `
                 <div class="tv-state-screen">
-                    <i class="fa-solid fa-satellite-dish" style="font-size:2rem; color:var(--accent-violet);"></i>
+                    <span class="tv-state-icon is-violet">${TV_SVG.satellite}</span>
                     <strong>SMART PROXY OFFLINE NO GITHUB PAGES</strong>
                     <p class="tv-bumper-quote">A Game TV requer o backend Python (<code>server.py</code>) ativo. Execute localmente via <code>start.bat</code> ou configure o backend remoto em <code>PROXY_BASE</code>.</p>
                 </div>
@@ -916,10 +1180,10 @@ export const mountTVShell = (callbacks) => {
         if (slot) {
             slot.innerHTML = `
                 <div class="tv-state-screen">
-                    <i class="fa-solid fa-compass" style="font-size:2rem; color:var(--accent-cyan);"></i>
+                    <span class="tv-state-icon is-cyan">${TV_SVG.compass}</span>
                     <strong>Nenhuma descoberta inédita disponível agora</strong>
                     <p class="tv-bumper-quote">Todos os candidatos deste canal já estão no seu acervo ou o serviço de descoberta está temporariamente indisponível.</p>
-                    <div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:center;">
+                    <div class="tv-state-actions">
                         <button type="button" class="tv-action-btn is-primary" data-tv-action="retry-channel">Tentar Novamente</button>
                         <button type="button" class="tv-action-btn" data-tv-action="back-to-vault">Voltar ao Meu Cofre</button>
                     </div>
@@ -962,12 +1226,12 @@ export const mountTVShell = (callbacks) => {
                 ${optionsHtml}
             </select>
             <button type="button" id="btnTvAddWishlist" class="tv-action-btn ${alreadyInWishlist ? 'is-added' : 'is-primary'}" data-tv-action="add-wishlist" title="Adicionar aos Desejados (W)" ${alreadyInWishlist ? 'disabled' : ''}>
-                <i class="fa-solid ${alreadyInWishlist ? 'fa-check' : 'fa-heart-circle-plus'}"></i>
-                <span>${alreadyInWishlist ? '✓ Nos Desejados' : '+ Desejados'}</span>
+                ${alreadyInWishlist ? TV_SVG.check : TV_SVG.heartPlus}
+                <span>${alreadyInWishlist ? 'Nos Desejados' : '+ Desejados'}</span>
             </button>
-            <button type="button" id="btnTvDismissDiscovery" class="tv-action-btn is-ghost" data-tv-action="dismiss-discovery" title="Ocultar este jogo das descobertas">
-                <i class="fa-solid fa-eye-slash"></i>
-                <span>Não Tenho Interesse</span>
+            <button type="button" id="btnTvDismissDiscovery" class="tv-action-btn is-ghost" data-tv-action="dismiss-discovery" title="Ocultar este jogo das descobertas" aria-label="Não Tenho Interesse">
+                ${TV_SVG.eyeOff}
+                <span class="tv-dismiss-label">Dispensar</span>
             </button>
         `
     }
@@ -978,21 +1242,21 @@ export const mountTVShell = (callbacks) => {
         if (!btn) return
         if (loading) {
             btn.disabled = true
-            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i><span>Salvando...</span>'
+            btn.innerHTML = '<span>Salvando...</span>'
             return
         }
         if (added) {
             btn.disabled = true
             btn.classList.remove('is-primary')
             btn.classList.add('is-added')
-            btn.innerHTML = '<i class="fa-solid fa-check"></i><span>✓ Nos Desejados</span>'
+            btn.innerHTML = `${TV_SVG.check}<span>Nos Desejados</span>`
             if (select) select.disabled = true
             return
         }
         btn.disabled = false
         btn.classList.add('is-primary')
         btn.classList.remove('is-added')
-        btn.innerHTML = '<i class="fa-solid fa-heart-circle-plus"></i><span>+ Desejados</span>'
+        btn.innerHTML = `${TV_SVG.heartPlus}<span>+ Desejados</span>`
     }
 
     const getSelectedDiscoveryPlatform = () => {
@@ -1029,18 +1293,12 @@ export const mountTVShell = (callbacks) => {
             dot.classList.toggle('is-active', idx === slideIndex)
             dot.setAttribute('aria-current', idx === slideIndex ? 'true' : 'false')
         })
-
-        const glow = overlay.querySelector('#tvAmbientGlow')
-        if (glow) {
-            const safeGlow = sanitizeUrl(slide.url, '')
-            glow.style.backgroundImage = safeGlow ? `url('${encodeURI(safeGlow).replace(/'/g, '%27')}')` : 'none'
-        }
     }
 
     const setGalleryAudioLabel = (labelText) => {
         const badge = overlay.querySelector('#tvGalleryAudioBadge')
         if (badge) {
-            badge.innerHTML = `<i class="fa-solid fa-music" aria-hidden="true"></i> <span>${escapeHtml(labelText || 'Ambient Lo-Fi')}</span>`
+            badge.innerHTML = `${TV_SVG.music}<span>${escapeHtml(labelText || 'Ambient Lo-Fi')}</span>`
         }
     }
 
@@ -1055,7 +1313,7 @@ export const mountTVShell = (callbacks) => {
         slot.innerHTML = `
             <span id="tvPlaylistPill" class="tv-playlist-pill">PLAYLIST ${pl.index + 1}/${pl.videoIds.length}</span>
             <button type="button" id="btnExitPlaylistContext" class="tv-playlist-pill-exit" data-tv-action="exit-playlist" title="Voltar à programação do canal">
-                <i class="fa-solid fa-xmark" aria-hidden="true"></i><span>Voltar ao Canal</span>
+                ${TV_SVG.close}<span>Voltar ao Canal</span>
             </button>
         `
     }
@@ -1073,12 +1331,6 @@ export const mountTVShell = (callbacks) => {
         if (discPill) discPill.classList.toggle('hidden', !isDisc)
 
         setTitle(`${channelMeta.num} • ${result.game.title} (${result.format})`)
-
-        const glow = overlay.querySelector('#tvAmbientGlow')
-        if (glow) {
-            const safeCover = sanitizeUrl(result.slides?.[0]?.url || result.game.image_url, '')
-            glow.style.backgroundImage = safeCover ? `url('${encodeURI(safeCover).replace(/'/g, '%27')}')` : 'none'
-        }
 
         const galleryHudSlot = overlay.querySelector('#tvGalleryHudSlot')
         if (galleryHudSlot) galleryHudSlot.innerHTML = ''
@@ -1112,17 +1364,17 @@ export const mountTVShell = (callbacks) => {
                             <div class="tv-gallery-badges">
                                 <span id="tvGalleryCounter" class="tv-gallery-badge">Foto 1 / ${slides.length}</span>
                                 <span id="tvGalleryAudioBadge" class="tv-gallery-badge is-audio">
-                                    <i class="fa-solid fa-music" aria-hidden="true"></i>
+                                    ${TV_SVG.music}
                                     <span>${escapeHtml(result.audioLabel || 'Ambient Lo-Fi')}</span>
                                 </span>
                             </div>
                             <div class="tv-gallery-controls">
                                 <button type="button" id="btnGalleryPrev" class="tv-gallery-nav-btn" data-tv-action="gallery-prev" aria-label="Foto anterior" title="Foto anterior">
-                                    <i class="fa-solid fa-chevron-left"></i>
+                                    ${TV_SVG.chevLeft}
                                 </button>
                                 <div id="tvGalleryDots" class="tv-gallery-dots">${dotsHtml}</div>
                                 <button type="button" id="btnGalleryNext" class="tv-gallery-nav-btn" data-tv-action="gallery-next" aria-label="Próxima foto" title="Próxima foto">
-                                    <i class="fa-solid fa-chevron-right"></i>
+                                    ${TV_SVG.chevRight}
                                 </button>
                             </div>
                         </div>
@@ -1146,31 +1398,25 @@ export const mountTVShell = (callbacks) => {
         const isShared = Boolean(appStore.get().isSharedMode)
         if (metaEl) {
             const hltbDisplay = resolveGameHltbDisplay(result.game)
-            const chips = isDisc
+            const parts = isDisc
                 ? [
-                      '<span class="tv-meta-chip is-discovery"><i class="fa-solid fa-compass"></i> DESCOBERTA</span>',
-                      `<span class="tv-meta-chip"><i class="fa-solid fa-gamepad"></i> ${escapeHtml(result.game.targetPlatform || result.game.platform || 'Multiplataforma')}</span>`,
-                      `<span class="tv-meta-chip is-format">${escapeHtml(result.format)}</span>`,
+                      escapeHtml(result.game.targetPlatform || result.game.platform || 'Multiplataforma'),
+                      escapeHtml(result.format),
+                      result.game.released ? escapeHtml(String(result.game.released).slice(0, 4)) : '',
+                      Array.isArray(result.game.genres) && result.game.genres.length > 0
+                          ? escapeHtml(result.game.genres.slice(0, 2).join(' · '))
+                          : '',
                   ]
                 : [
-                      `<span class="tv-meta-chip"><i class="fa-solid fa-gamepad"></i> ${escapeHtml(result.game.platform || 'Vault')}</span>`,
-                      `<span class="tv-meta-chip is-format">${escapeHtml(result.format)}</span>`,
-                      `<span class="tv-meta-chip">${escapeHtml(result.game.status || 'Coleção')}</span>`,
+                      escapeHtml(result.game.platform || 'Vault'),
+                      escapeHtml(result.format),
+                      escapeHtml(result.game.status || 'Coleção'),
+                      hltbDisplay !== '--' ? escapeHtml(hltbDisplay) : '',
                   ]
 
-            if (isDisc && result.game.released) {
-                chips.push(`<span class="tv-meta-chip">${escapeHtml(String(result.game.released).slice(0, 4))}</span>`)
-            }
-            if (isDisc && Array.isArray(result.game.genres) && result.game.genres.length > 0) {
-                chips.push(
-                    `<span class="tv-meta-chip">${escapeHtml(result.game.genres.slice(0, 2).join(' • '))}</span>`,
-                )
-            }
+            const textParts = parts.filter(Boolean)
             if (result.game.metacritic) {
-                chips.push(`<span class="tv-meta-chip is-meta">META ${escapeHtml(result.game.metacritic)}</span>`)
-            }
-            if (!isDisc && hltbDisplay !== '--') {
-                chips.push(`<span class="tv-meta-chip"><i class="fa-regular fa-clock"></i> ${escapeHtml(hltbDisplay)}</span>`)
+                textParts.push(`META ${escapeHtml(result.game.metacritic)}`)
             }
             // Privacidade: nunca exibe price_paid em Modo Visitante (?u=...) nem em descobertas
             if (!isDisc && !isShared && Number(result.game.price_paid) > 0) {
@@ -1178,9 +1424,10 @@ export const mountTVShell = (callbacks) => {
                     style: 'currency',
                     currency: 'BRL',
                 })
-                chips.push(`<span class="tv-meta-chip"><i class="fa-solid fa-coins"></i> ${escapeHtml(price)}</span>`)
+                textParts.push(escapeHtml(price))
             }
-            metaEl.innerHTML = chips.join('')
+
+            metaEl.innerHTML = textParts.map((txt) => `<span class="tv-meta-item">${txt}</span>`).join('<span class="tv-meta-sep" aria-hidden="true">·</span>')
         }
 
         const detailBtn = overlay.querySelector('#btnTvOpenDetail')
@@ -1197,13 +1444,12 @@ export const mountTVShell = (callbacks) => {
         const ostCard = overlay.querySelector('#tvOstLowerThird')
         if (ostCard) {
             if (result.format === 'OST') {
-                const coverEl = overlay.querySelector('#tvOstCover')
+                const coverImg = overlay.querySelector('#tvOstCoverImg')
                 const ostTitleEl = overlay.querySelector('#tvOstTitle')
-                const safeCover = sanitizeUrl(result.game.image_url, DEFAULT_GAME_COVER_DATA_URI)
-                if (coverEl) coverEl.style.backgroundImage = `url('${encodeURI(safeCover).replace(/'/g, '%27')}')`
+                if (coverImg) setSafeImageSrc(coverImg, result.game.image_url)
                 if (ostTitleEl) ostTitleEl.textContent = result.game.title
                 ostCard.classList.add('is-visible')
-                registerTimeout(() => ostCard.classList.remove('is-visible'), 7500, 'ostCardHideTimeout')
+                registerTimeout(() => ostCard.classList.remove('is-visible'), 6500, 'ostCardHideTimeout')
             } else {
                 ostCard.classList.remove('is-visible')
             }
@@ -1212,26 +1458,30 @@ export const mountTVShell = (callbacks) => {
         syncMuteIcons()
         syncPlayPauseIcons()
         syncPlaylistUI()
+        syncRadioDisplay()
         renderTicker()
         renderRail()
         wakeHud()
     }
 
-    const flashFeedback = (iconClass) => {
+    const flashFeedback = (type) => {
         const badge = overlay.querySelector('#tvActionFeedback')
         if (!badge) return
-        badge.innerHTML = `<i class="${escapeHtml(iconClass)}"></i>`
+        const svgMap = {
+            play: TV_SVG.play,
+            pause: TV_SVG.pause,
+            mute: TV_SVG.volOff,
+            unmute: TV_SVG.volOn,
+            radio: TV_SVG.radio,
+        }
+        badge.innerHTML = svgMap[type] || TV_SVG.play
         badge.classList.add('is-visible')
-        registerTimeout(() => badge.classList.remove('is-visible'), 450, 'actionFeedbackTimeout')
+        registerTimeout(() => badge.classList.remove('is-visible'), 420, 'actionFeedbackTimeout')
     }
 
-    const scrollToRail = () => {
-        overlay.querySelector('#tvSideRail')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    }
-
-    const scrollToStage = () => {
-        const main = overlay.querySelector('.tv-hub-main')
-        if (main) main.scrollTop = 0
+    const focusSearchInput = () => {
+        searchInput?.focus()
+        searchInput?.select?.()
     }
 
     const unmount = () => {
@@ -1244,6 +1494,8 @@ export const mountTVShell = (callbacks) => {
 
     renderTicker()
     renderRail()
+    syncDrawer()
+    syncRadioMode()
     tvFocusManager.rememberAndFocus(overlay, '#btnCloseGameTV')
     syncBottomNavGameTVState(true)
 
@@ -1256,7 +1508,10 @@ export const mountTVShell = (callbacks) => {
         renderRail,
         renderTicker,
         syncPiP,
-        syncRailCollapsed,
+        syncDrawer,
+        syncRailCollapsed: syncDrawer,
+        syncRadioMode,
+        syncRadioPlayingState,
         syncFullscreen,
         renderStaticCanvas,
         renderBumper,
@@ -1269,8 +1524,10 @@ export const mountTVShell = (callbacks) => {
         setGalleryAudioLabel,
         syncPlaylistUI,
         flashFeedback,
-        scrollToRail,
-        scrollToStage,
+        focusSearchInput,
+        wakeHud,
+        scrollToRail: () => {},
+        scrollToStage: () => {},
         unmount,
     }
 }

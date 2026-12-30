@@ -23,6 +23,9 @@ import {
     DISCOVERY_FORMAT_FILTERS,
     normalizeDiscoveryFormatFilter,
     resolveDiscoveryForcedFormat,
+    filterTVGamesByQuery,
+    shouldAutoHideTVHud,
+    buildRadioModeDisplayModel,
 } from '../../../../js/utils/tvHelpers.js'
 import { tvState, recordHistoryEntry, goHistoryBack } from '../../../../js/modules/tv/state.js'
 
@@ -511,5 +514,82 @@ describe('tvHelpers — Rebranding Autoral & Velocidade Legível do Ticker', () 
         expect(resolveDiscoveryForcedFormat('gameplay')).toBe('GAMEPLAY')
         expect(resolveDiscoveryForcedFormat('trailer')).toBe('TRAILER')
         expect(resolveDiscoveryForcedFormat('desconhecido')).toBeNull()
+    })
+
+    test('filterTVGamesByQuery busca sem acento por título/plataforma, prioriza prefixo e não muta origem', () => {
+        const games = [
+            { id: '1', title: 'Super Mario Odyssey', platform: 'Nintendo Switch', status: 'Coleção' },
+            { id: '2', title: 'Mario Kart 8 Deluxe', platform: 'Nintendo Switch', status: 'Jogando' },
+            { id: '3', title: 'A Plague Tale: Réquiem', platform: 'PlayStation 5', status: 'Backlog' },
+            { id: '4', title: 'Hollow Knight', platform: 'PC', status: 'Platinado' },
+        ]
+        const snapshot = [...games]
+
+        // Prefixo 'Mario Kart' vem antes de substring 'Super Mario'
+        const resMario = filterTVGamesByQuery(games, 'mario')
+        expect(resMario.map((g) => g.title)).toEqual(['Mario Kart 8 Deluxe', 'Super Mario Odyssey'])
+
+        // Accent-insensitive ('requiem' encontra 'Réquiem')
+        expect(filterTVGamesByQuery(games, 'requiem').map((g) => g.id)).toEqual(['3'])
+
+        // Busca por plataforma
+        expect(filterTVGamesByQuery(games, 'playstation').map((g) => g.id)).toEqual(['3'])
+
+        // Limite maxResults e query vazia retornam []
+        expect(filterTVGamesByQuery(games, 'nintendo', 1)).toHaveLength(1)
+        expect(filterTVGamesByQuery(games, '   ')).toEqual([])
+        expect(games).toEqual(snapshot)
+    })
+
+    test('shouldAutoHideTVHud retorna true somente em reprodução cinema limpa', () => {
+        const cleanCinema = {
+            isPlaying: true,
+            isPaused: false,
+            isDrawerOpen: false,
+            isRadioMode: false,
+            isPipMode: false,
+            isPointerOverControls: false,
+            isSearchFocused: false,
+        }
+        expect(shouldAutoHideTVHud(cleanCinema)).toBe(true)
+        expect(shouldAutoHideTVHud({ ...cleanCinema, isPlaying: false })).toBe(false)
+        expect(shouldAutoHideTVHud({ ...cleanCinema, isPaused: true })).toBe(false)
+        expect(shouldAutoHideTVHud({ ...cleanCinema, isDrawerOpen: true })).toBe(false)
+        expect(shouldAutoHideTVHud({ ...cleanCinema, isRadioMode: true })).toBe(false)
+        expect(shouldAutoHideTVHud({ ...cleanCinema, isPipMode: true })).toBe(false)
+        expect(shouldAutoHideTVHud({ ...cleanCinema, isPointerOverControls: true })).toBe(false)
+        expect(shouldAutoHideTVHud({ ...cleanCinema, isSearchFocused: true })).toBe(false)
+    })
+
+    test('buildRadioModeDisplayModel extrai metadados seguros para o Modo Rádio / Ouvir', () => {
+        const model = buildRadioModeDisplayModel(
+            {
+                game: {
+                    title: 'Chrono Trigger',
+                    platform: 'Super Nintendo',
+                    metacritic: 95,
+                    image_url: 'https://cdn.example.com/chrono.jpg',
+                },
+                format: 'OST',
+                isDiscovery: false,
+            },
+            TV_CHANNELS.OST,
+        )
+        expect(model).toEqual({
+            title: 'Chrono Trigger',
+            subtitle: 'Super Nintendo · Trilha OST',
+            channelLabel: 'CH 106 • VAULT OST',
+            formatLabel: 'Trilha OST',
+            coverUrl: 'https://cdn.example.com/chrono.jpg',
+            platform: 'Super Nintendo',
+            metacritic: 95,
+            isDiscovery: false,
+        })
+
+        // Fallback seguro quando sem mídia ativa
+        const emptyModel = buildRadioModeDisplayModel(null, TV_CHANNELS.MIX)
+        expect(emptyModel.title).toBe('Sintonizando acervo...')
+        expect(emptyModel.channelLabel).toBe('CH 101 • VAULT MIX')
+        expect(emptyModel.coverUrl).toBe('')
     })
 })
