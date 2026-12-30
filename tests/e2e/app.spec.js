@@ -418,7 +418,7 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await page.keyboard.press('Enter')
         await expect(cmdModal).toHaveClass(/hidden/)
         await expect(page.locator('#gameDetailModal')).not.toHaveClass(/hidden/)
-        await expect(page.locator('#detailTitle')).toContainText('SUPER MARIO ODYSSEY')
+        await expect(page.locator('#detailTitle')).toContainText(/Super Mario Odyssey/i)
         await page.keyboard.press('Escape')
         await expect(page.locator('#gameDetailModal')).toHaveClass(/hidden/)
 
@@ -448,25 +448,95 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         expect(tracker.interceptedRequests.length).toBe(tracker.supabaseRequests.length)
     })
 
-    test('2. Coleção & Preço-Alvo: editar preço-alvo em Desejados envia PATCH price_paid e atualiza UI', async ({
+    test('2. Coleção, Novo #gameDetailModal & Preço-Alvo: Galeria HD + Lightbox (Esc 2 níveis), vídeo sob demanda, tags limpas, HLTB inline, status e PATCH price_paid', async ({
         page,
     }) => {
         const pageErrors = []
         page.on('pageerror', (err) => pageErrors.push(err.message))
 
         const { tracker } = await setupMockSupabase(page)
+        let youtubeCalls = 0
+        await page.route('**/proxy/youtube', async (route) => {
+            youtubeCalls += 1
+            await route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify({ videoId: 'dQw4w9WgXcQ', videoIds: ['dQw4w9WgXcQ'] }),
+            })
+        })
+        await page.route('**/proxy/hltb', async (route) => {
+            await route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify({
+                    results: [
+                        { game_name: 'Metroid Prime 4: Beyond', comp_main: 14, comp_plus: 22, comp_100: 34 },
+                    ],
+                }),
+            })
+        })
+
         await page.goto('/')
         await expect(page.locator('#globalLoader')).toHaveClass(/hidden/, { timeout: 15000 })
         await expect(page.locator('#appContainer')).toBeVisible()
 
-        // Ir para aba Desejados
+        // 2a. Abrir Zelda (Nintendo Switch) na Coleção: Galeria ativa sem autoplay YouTube, Lightbox + 2-level Escape, tags limpas e R$/h + Notas
+        const zeldaCard = page.locator('.game-card', { hasText: 'The Legend of Zelda: Tears of the Kingdom' })
+        await expect(zeldaCard).toBeVisible()
+        await zeldaCard.click()
+
+        const detailModal = page.locator('#gameDetailModal')
+        await expect(detailModal).not.toHaveClass(/hidden/)
+        await expect(page.locator('#detailTitle')).toHaveText('The Legend of Zelda: Tears of the Kingdom')
+        await expect(page.locator('#detailMediaTabs .dm-media-tab[data-media-tab="gallery"]')).toHaveClass(/is-active/)
+        await expect(detailModal.locator('iframe')).toHaveCount(0)
+        expect(youtubeCalls).toBe(0)
+
+        // Screenshots HD carregam na galeria e Lightbox abre + ArrowRight + Escape 2 níveis
+        await expect(page.locator('#detailGalleryThumbs .dm-thumb-btn').first()).toBeVisible({ timeout: 6000 })
+        await page.click('#btnDetailExpandGallery')
+        await expect(page.locator('#detailLightbox')).not.toHaveClass(/hidden/)
+        await expect(page.locator('#detailLightboxCounter')).toContainText('1 /')
+        await page.keyboard.press('ArrowRight')
+        await expect(page.locator('#detailLightboxCounter')).toContainText('2 /')
+        // 1º Escape fecha apenas o Lightbox (mantém #gameDetailModal aberto)
+        await page.keyboard.press('Escape')
+        await expect(page.locator('#detailLightbox')).toHaveClass(/hidden/)
+        await expect(detailModal).not.toHaveClass(/hidden/)
+
+        // YouTube sob demanda ao clicar em "Gameplay" + teardown completo ao voltar para "Galeria"
+        await page.click('#detailMediaTabs .dm-media-tab[data-media-tab="gameplay"]')
+        await expect(detailModal.locator('iframe[src*="youtube.com/embed"]')).toHaveCount(1, { timeout: 6000 })
+        expect(youtubeCalls).toBeGreaterThanOrEqual(1)
+        await page.click('#detailMediaTabs .dm-media-tab[data-media-tab="gallery"]')
+        await expect(detailModal.locator('iframe')).toHaveCount(0)
+
+        // Separação de tags no Nintendo Switch: 'Lacrado' em Colecionismo e ruído 'Steam Achievements' filtrado
+        await expect(page.locator('#detailTagsContainer [data-tag-group="collectibles"]')).toContainText('Lacrado')
+        await expect(detailModal).not.toContainText('Steam Achievements')
+
+        // Painel No Cofre acionável: R$, R$/h, Notas Pessoais e troca rápida de status via PATCH
+        await expect(page.locator('#detailSidebar')).toContainText('299,90')
+        await expect(page.locator('#detailSidebar')).toContainText('/h')
+        await expect(page.locator('#detailNotesText')).toHaveText('Edição física colecionador do Switch')
+        await page.selectOption('#detailStatusSelect', 'Platinado')
+        await expect
+            .poll(() =>
+                tracker.mutations.some((m) => m.method === 'PATCH' && m.table === 'games' && m.body?.status === 'Platinado'),
+            )
+            .toBe(true)
+
+        // 2º Escape fecha o #gameDetailModal
+        await page.keyboard.press('Escape')
+        await expect(detailModal).toHaveClass(/hidden/)
+
+        // 2b. Ir para aba Desejados -> Metroid (sem HLTB prévio): editar preço-alvo E testar editor HLTB inline
         await page.click('button.tab-btn[data-tab="wishlist"]')
         const metroidCard = page.locator('.game-card', { hasText: 'Metroid Prime 4: Beyond' })
         await expect(metroidCard).toBeVisible()
 
-        // Abrir detalhes e clicar no preço-alvo editável
         await metroidCard.click()
-        await expect(page.locator('#gameDetailModal')).not.toHaveClass(/hidden/)
+        await expect(detailModal).not.toHaveClass(/hidden/)
         await expect(page.locator('#btnEditTargetPrice')).toBeVisible()
         await page.click('#btnEditTargetPrice')
 
@@ -478,8 +548,19 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await expect(page.locator('#targetPricePromptModal')).toHaveClass(/hidden/)
         await expect(page.locator('#detailPrice')).toContainText('199,50')
 
+        // Editor HLTB inline sempre acessível mesmo sem HLTB prévio (sem sub-modal empilhado)
+        await expect(page.locator('#btnEditHLTBInline')).toBeVisible()
+        await page.click('#btnEditHLTBInline')
+        await expect(page.locator('#detailHltbEditor')).toBeVisible()
+        await page.fill('#detailHltbMain', '15')
+        await page.click('#btnDetailHltbSave')
+        await expect(page.locator('#detailHltbEditor')).toHaveCount(0)
+        await expect(page.locator('#detailSidebar')).toContainText('15h')
+
         // Confirma mutação PATCH em /rest/v1/games com { price_paid: 199.5 }
-        const patchMutation = tracker.mutations.find((m) => m.method === 'PATCH' && m.table === 'games')
+        const patchMutation = tracker.mutations.find(
+            (m) => m.method === 'PATCH' && m.table === 'games' && m.body?.price_paid === 199.5,
+        )
         expect(patchMutation).toBeDefined()
         expect(patchMutation.body).toEqual({ price_paid: 199.5 })
         expect(pageErrors).toEqual([])
@@ -1088,6 +1169,24 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await expect(page.locator('#btnTvQuickPlay')).toBeHidden()
         await expect(page.locator('#tvTickerBar')).not.toContainText('COTAÇÃO DO COFRE')
 
+        // Fase 17.1 (P0 Privacy Fix): abrir Ficha a partir da Game TV no Modo Visitante não vaza R$, R$/h, Notas nem controles do dono
+        await page.click('#btnTvOpenDetail')
+        const visitorDetailModal = page.locator('#gameDetailModal')
+        await expect(visitorDetailModal).not.toHaveClass(/hidden/)
+        await expect(visitorDetailModal.locator('iframe')).toHaveCount(0)
+        await expect(visitorDetailModal).not.toContainText('R$')
+        await expect(visitorDetailModal).not.toContainText('123,45')
+        await expect(visitorDetailModal).not.toContainText('89,90')
+        await expect(visitorDetailModal).not.toContainText('VALOR PAGO')
+        await expect(visitorDetailModal).not.toContainText('Nota privada secreta da Alice')
+        await expect(page.locator('#btnEditFromDetail')).toBeHidden()
+        await expect(page.locator('#detailStatusSelect')).toHaveCount(0)
+        await expect(page.locator('#btnEditHLTBInline')).toHaveCount(0)
+        await page.keyboard.press('Escape')
+        await expect(visitorDetailModal).toHaveClass(/hidden/)
+        // Restaura Game TV do modo PiP para Theater antes de navegar no guia lateral EPG
+        await page.evaluate(() => window.gameTV.togglePiP(false))
+
         // Fase 12.3: Modo Visitante em canal de descoberta mantém + Desejados e Não Tenho Interesse 100% ocultos
         await page.click('#tvEPGDiscoveryList .epg-channel-row[data-tv-channel="DISCOVER_ELITE"]')
         await expect(page.locator('#tvDiscoveryPill')).toBeVisible({ timeout: 10000 })
@@ -1120,6 +1219,19 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await page.click('#viewModeToggle [data-view-mode="grid"]')
         await expect(page.locator('#showcaseStage')).toHaveCount(0)
         await expect(page.locator('#gamesContainer')).not.toHaveClass(/is-showcase-mode/)
+
+        // Fase 17.1: abrir #gameDetailModal da Grade no Modo Visitante (Celeste com nota privada) zera 100% dados privados
+        await page.locator('.game-card', { hasText: 'Celeste' }).click()
+        await expect(page.locator('#gameDetailModal')).not.toHaveClass(/hidden/)
+        await expect(page.locator('#gameDetailModal')).not.toContainText('R$')
+        await expect(page.locator('#gameDetailModal')).not.toContainText('89,90')
+        await expect(page.locator('#gameDetailModal')).not.toContainText('VALOR PAGO')
+        await expect(page.locator('#gameDetailModal')).not.toContainText('Nota privada secreta da Alice')
+        await expect(page.locator('#btnEditFromDetail')).toBeHidden()
+        await expect(page.locator('#detailStatusSelect')).toHaveCount(0)
+        await expect(page.locator('#btnEditHLTBInline')).toHaveCount(0)
+        await page.keyboard.press('Escape')
+        await expect(page.locator('#gameDetailModal')).toHaveClass(/hidden/)
 
         // Fase 16.1: Descoberta DNA e teaser de Desejados 100% ocultos no Modo Visitante
         await expect(page.locator('#desktopSidebar .tab-btn[data-tab="discover"]')).toBeHidden()
@@ -1316,9 +1428,10 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             expect(menuHitOk).toBe(true)
             await page.click('#btnMobileMenuToggle')
 
-            // 8d. Modal de Detalhes do Jogo: zero overflow e .close-btn <= 56px de largura / >= 40px de altura
+            // 8d. Modal de Detalhes do Jogo: zero overflow, zero autoplay YouTube e .close-btn <= 56px de largura / >= 40px de altura
             await page.locator('.game-card').first().click()
             await expect(page.locator('#gameDetailModal')).not.toHaveClass(/hidden/)
+            await expect(page.locator('#gameDetailModal iframe')).toHaveCount(0)
             const detailModalMetrics = await page.evaluate(() => {
                 const mc = document.querySelector('#gameDetailModal .modal-content')
                 const closeBtn = mc.querySelector('.close-btn')

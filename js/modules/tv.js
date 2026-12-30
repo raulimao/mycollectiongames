@@ -6,6 +6,7 @@
 
 import { ALL_TV_CHANNELS, normalizeGameTitleKey } from '../utils/tvHelpers.js'
 import { sanitizeUrl } from '../utils/sanitize.js'
+import { appStore } from './store.js'
 import { openGameDetails, showToast } from './ui.js'
 import {
     tvState,
@@ -127,7 +128,7 @@ const mountTVSession = () => {
             const game = tvState.currentActiveResult?.game
             if (!game) return
             if (window.innerWidth > 767 && !tvState.isPiPMode) api.togglePiP(true)
-            openGameDetails(game)
+            openGameDetails(game, Boolean(appStore.get().isSharedMode))
         },
         onQuickPlay: async () => {
             const game = tvState.currentActiveResult?.game

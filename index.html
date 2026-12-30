@@ -30,6 +30,7 @@
     <link rel="stylesheet" href="css/tv.css">
     <link rel="stylesheet" href="css/discover.css">
     <link rel="stylesheet" href="css/showcase.css">
+    <link rel="stylesheet" href="css/detail-modal.css">
     <link rel="stylesheet" href="css/mobile.css">
 
     <!-- Bibliotecas essenciais pinadas com defer (SheetJS e YouTube IFrame API carregados sob demanda via lazyLoader.js) -->
@@ -516,55 +517,7 @@
         </div>
     </div>
 
-    <div id="gameDetailModal" class="modal-overlay modal-fullscreen-mobile hidden" role="dialog" aria-modal="true" aria-labelledby="detailTitle" style="z-index: 3500;">
-        <div class="modal-content glass-panel modal-game-detail">
-            <div id="detailHero" class="modal-hero-detail">
-                <div class="modal-hero-detail-gradient"></div>
-                <button type="button" onclick="window.closeGameDetailModal()" class="close-btn modal-floating-btn modal-floating-close" aria-label="Fechar">&times;</button>
-                <button type="button" id="btnEditFromDetail" class="close-btn modal-floating-btn modal-floating-edit hidden" title="Editar Jogo" aria-label="Editar Jogo"><i class="fa-solid fa-pen"></i></button>
-                <div class="modal-hero-title-wrap">
-                    <div id="detailMetacritic" class="badge bg-plat"
-                        style="margin-bottom: 10px; display: inline-block;">MC: --</div>
-                    <h2 id="detailTitle" class="modal-detail-title">
-                        Titulo do Jogo</h2>
-                </div>
-            </div>
-            <div class="detail-body-layout">
-                <div id="detailMain" class="detail-main-col">
-                    <div id="detailVideoArea"
-                        style="margin-bottom: 30px; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 20px;"></div>
-                    <h4 style="color: var(--secondary); margin-bottom: 10px; font-family: var(--font-num);">SOBRE O JOGO
-                    </h4>
-                    <p id="detailDesc"
-                        style="color: var(--text-muted); line-height: 1.6; font-size: 0.95rem;">
-                        Carregando...</p>
-                    <div style="margin-top: 25px; margin-bottom: 30px; display: flex; gap: 10px;">
-                        <a id="detailLink" href="#" target="_blank" class="btn-primary"
-                            style="text-decoration: none; font-size: 0.8rem;">
-                            <i class="fa-solid fa-globe"></i> SITE OFICIAL
-                        </a>
-                    </div>
-                </div>
-                <div id="detailSidebar" class="detail-sidebar-col">
-                    <h4 style="color: var(--primary); margin-bottom: 15px; font-family: var(--font-num);">NO COFRE</h4>
-                    <div style="margin-bottom: 15px;">
-                        <span style="display: block; font-size: 0.75rem; color: #888;">PLATAFORMA</span>
-                        <strong id="detailPlatform" style="font-size: 1.1rem; color: white;">--</strong>
-                    </div>
-                    <div style="margin-bottom: 15px;">
-                        <span style="display: block; font-size: 0.75rem; color: #888;">STATUS</span>
-                        <span id="detailStatusBadge" class="badge">--</span>
-                    </div>
-                    <div>
-                        <span id="detailPriceLabel"
-                            style="display: block; font-size: 0.75rem; color: #888;">VALOR</span>
-                        <strong id="detailPrice" style="font-size: 1.2rem; color: var(--success);">--</strong>
-                    </div>
-                    <div id="detailTagsContainer" style="margin-top: 15px;"></div>
-                </div>
-            </div>
-        </div>
-    </div>
+    <div id="gameDetailModal" class="modal-overlay modal-fullscreen-mobile hidden" role="dialog" aria-modal="true" aria-labelledby="detailTitle"></div>
 
 
 

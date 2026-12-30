@@ -1,7 +1,8 @@
 import { appStore } from '../store.js'
 import { buildCommandItems, filterCommandItems } from '../../utils/commandPalette.js'
 import { escapeHtml } from '../../utils/sanitize.js'
-import { modalFocusManager, openGameDetails, openFeedbackModal } from './modals.js'
+import { modalFocusManager, openFeedbackModal } from './modals.js'
+import { openGameDetails } from './gameDetailModal.js'
 
 let activeIndex = 0
 let currentFlatItems = []

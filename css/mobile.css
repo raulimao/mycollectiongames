@@ -960,34 +960,6 @@
         flex: 1;
     }
 
-    /* #gameDetailModal — NO COFRE logo abaixo do Hero */
-    .modal-hero-detail {
-        height: 180px;
-    }
-
-    .modal-detail-title {
-        font-size: 1.35rem;
-        line-height: 1.2;
-    }
-
-    .detail-body-layout {
-        padding: 16px;
-        gap: 16px;
-        flex-direction: column;
-    }
-
-    .detail-main-col,
-    .detail-sidebar-col {
-        min-width: 0;
-        width: 100%;
-        flex: none;
-        position: static;
-    }
-
-    .detail-sidebar-col {
-        order: -1;
-    }
-
     /* #recRadarModal — Zero outer arrows on mobile */
     .modal-nav-btn,
     .modal-nav-btn.is-available {

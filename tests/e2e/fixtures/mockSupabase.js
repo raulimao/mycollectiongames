@@ -66,8 +66,16 @@ function createDefaultDb() {
                 price_paid: 299.9,
                 price_sold: 0,
                 metacritic: 96,
+                notes: 'Edição física colecionador do Switch',
                 image_url: 'https://img.local/zelda.png',
-                tags: ['Genre:Action', 'Genre:Adventure', 'Sub:Open World', 'hltb:main:58h'],
+                tags: [
+                    'Genre:Action',
+                    'Genre:Adventure',
+                    'Sub:Open World',
+                    'Sub:Steam Achievements',
+                    'Lacrado',
+                    'hltb:main:58h',
+                ],
                 created_at: '2026-01-10T12:00:00Z',
             },
             {

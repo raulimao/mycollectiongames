@@ -820,9 +820,10 @@ const setupGlobalEvents = () => {
 
                 const topModal = visibleModals[0]
 
-                // Fechamento Específico
-                if (topModal.id === 'gameDetailModal' && window.closeGameDetailModal) {
-                    window.closeGameDetailModal()
+                // Fechamento Específico (2 níveis no #gameDetailModal: Lightbox/HLTB -> Modal)
+                if (topModal.id === 'gameDetailModal') {
+                    if (window.handleDetailModalEscape && window.handleDetailModalEscape()) return
+                    if (window.closeGameDetailModal) window.closeGameDetailModal()
                 } else if (topModal.id === 'recRadarModal') {
                     topModal.classList.add('hidden')
                     const videoContainer = document.getElementById('recRadarVideoContainer')

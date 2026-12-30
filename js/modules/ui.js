@@ -24,12 +24,16 @@ import {
     showToast,
     toggleModal,
     getBadgeClass,
-    openGameDetails,
     openFeedbackModal,
+} from './ui/modals.js'
+import {
+    openGameDetails,
+    closeGameDetailModal,
+    handleDetailModalEscape,
     editTargetPrice,
     editHLTBForGame,
     selectHLTBCandidate,
-} from './ui/modals.js'
+} from './ui/gameDetailModal.js'
 import {
     renderRecommendations,
     renderDiscoverHub,
@@ -46,6 +50,8 @@ export {
     showToast,
     toggleModal,
     openGameDetails,
+    closeGameDetailModal,
+    handleDetailModalEscape,
     openFeedbackModal,
     editTargetPrice,
     editHLTBForGame,

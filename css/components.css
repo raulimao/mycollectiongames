@@ -1168,23 +1168,6 @@
     color: var(--success);
 }
 
-/* --- TAGS NO DETALHE --- */
-.detail-tags-list {
-    display: flex;
-    gap: 8px;
-    margin-top: 10px;
-    flex-wrap: wrap;
-}
-
-.detail-tag {
-    font-size: 0.7rem;
-    padding: 4px 10px;
-    border-radius: 4px;
-    background: rgba(255, 255, 255, 0.05);
-    color: #ccc;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-}
-
 /* --- MODAL --- */
 .modal-overlay {
     position: fixed;
@@ -2025,34 +2008,6 @@
     margin-left: auto;
 }
 
-.modal-game-detail {
-    max-width: 1000px;
-    padding: 0;
-    overflow-x: hidden;
-    overflow-y: auto;
-    max-height: 90vh;
-}
-
-.modal-hero-detail {
-    height: 200px;
-    background-size: cover;
-    background-position: center;
-    position: relative;
-}
-
-.modal-hero-detail-gradient {
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(to top, rgba(20, 20, 22, 1) 0%, rgba(20, 20, 22, 0.6) 40%, transparent 100%);
-}
-
-.modal-detail-title {
-    font-family: var(--font-num);
-    font-size: 2rem;
-    text-shadow: 0 0 10px rgba(0, 0, 0, 0.8);
-    margin: 0;
-}
-
 .modal-floating-btn {
     position: absolute;
     top: 15px;
@@ -2070,35 +2025,6 @@
 
 .modal-floating-close {
     right: 20px;
-}
-
-.modal-floating-edit {
-    right: 68px;
-    font-size: 1rem;
-}
-
-.detail-body-layout {
-    padding: 30px;
-    display: flex;
-    gap: 30px;
-    flex-wrap: wrap;
-}
-
-.detail-main-col {
-    flex: 2;
-    min-width: 300px;
-}
-
-.detail-sidebar-col {
-    flex: 1;
-    min-width: 220px;
-    background: rgba(255, 255, 255, 0.03);
-    padding: 20px;
-    border-radius: 12px;
-    border: 1px solid rgba(255, 255, 255, 0.05);
-    height: fit-content;
-    position: sticky;
-    top: 30px;
 }
 
 .modal-sheet-compact {
@@ -2310,34 +2236,6 @@
 
 .compare-back-wrap {
     margin-top: 14px;
-}
-
-/* --- EMPTY STATE ELEGANTE NO MODAL DE DETALHES OFFLINE --- */
-.detail-offline-card {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    padding: 28px 20px;
-    border-radius: var(--radius-md);
-    background: var(--surface-2);
-    border: 1px dashed var(--border-default);
-    color: var(--text-secondary);
-    text-align: center;
-}
-
-.detail-offline-card i {
-    font-size: 1.6rem;
-    color: var(--accent-cyan);
-    opacity: 0.75;
-}
-
-.detail-offline-card p {
-    margin: 0;
-    font-size: 0.85rem;
-    color: var(--text-muted);
-    max-width: 340px;
 }
 
 /* --- COMMAND PALETTE TRIGGER & MODAL (Ctrl+K / Cmd+K) --- */
@@ -2635,35 +2533,10 @@
     border-radius: var(--radius-pill);
 }
 
-.detail-desc-skeleton {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 4px 0;
-}
-
-.detail-video-skeleton {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-}
-
-.detail-video-skeleton-chips {
-    display: flex;
-    gap: 8px;
-}
-
-.skeleton-video-box {
-    width: 100%;
-    aspect-ratio: 16 / 9;
-    border-radius: var(--radius-md);
-}
-
 @media (prefers-reduced-motion: reduce) {
     .skeleton-cover,
     .skeleton-bar,
     .skeleton-pill,
-    .skeleton-video-box,
     .feed-skeleton-avatar,
     .feed-skeleton-thumb,
     .skeleton-line {
