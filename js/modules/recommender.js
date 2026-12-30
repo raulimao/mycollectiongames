@@ -21,6 +21,8 @@ import {
     formatHonestPlatformBadge,
     buildUserDNAProfile,
     buildVisualDNASummary,
+    buildAffinityBreakdown,
+    computeAlignedCardSlice,
     resolvePlatformTuning,
     scoreAndRankCandidates,
     computeDNASignature,
@@ -37,21 +39,22 @@ const memoryTrackCache = new Map()
 const inFlightRequests = new Map()
 const storedCacheKeys = new Set()
 
-const trackPages = {
-    top: 1,
-    discovery: 1,
-    essentials: 1,
-    indie: 1,
-}
+const trackPagesMap = new Map()
+const trackSeenKeysMap = new Map()
+const prefetchedPagesMap = new Map()
+const inFlightPrefetchMap = new Map()
 
-const trackSeenKeys = {
-    top: new Set(),
-    discovery: new Set(),
-    essentials: new Set(),
-    indie: new Set(),
-}
+const getTrackCompositeKey = (safeTrack, platformTuning = {}) =>
+    `${safeTrack}::${platformTuning.mode || 'owned'}:${platformTuning.platformName || ''}`
 
-export { PLATFORM_TO_RAWG_IDS, resolveCollectionPlatforms, buildVisualDNASummary, resolvePlatformTuning }
+export {
+    PLATFORM_TO_RAWG_IDS,
+    resolveCollectionPlatforms,
+    buildVisualDNASummary,
+    buildAffinityBreakdown,
+    computeAlignedCardSlice,
+    resolvePlatformTuning,
+}
 
 const safeStorageGet = (key) => {
     try {
@@ -108,14 +111,14 @@ export function getIgnoredGamesMeta() {
     }
 }
 
-export function ignoreGame(id, gameMeta = null) {
+export function ignoreGame(id, gameMeta = null, { penalize = true } = {}) {
     const ignored = getIgnoredGames()
-    if (!ignored.includes(id)) {
+    if (!ignored.some((item) => String(item) === String(id))) {
         ignored.push(id)
         safeStorageSet(IGNORED_KEY, JSON.stringify(ignored))
     }
 
-    if (gameMeta && (Array.isArray(gameMeta.genres) || Array.isArray(gameMeta.tags))) {
+    if (penalize !== false && gameMeta && (Array.isArray(gameMeta.genres) || Array.isArray(gameMeta.tags))) {
         const metas = getIgnoredGamesMeta().filter((m) => m && String(m.id) !== String(id))
         const cleanGenres = (Array.isArray(gameMeta.genres) ? gameMeta.genres : [])
             .map((g) => (typeof g === 'string' ? g : g?.name || ''))
@@ -130,6 +133,17 @@ export function ignoreGame(id, gameMeta = null) {
         const capped = metas.slice(-MAX_IGNORED_META)
         safeStorageSet(IGNORED_META_KEY, JSON.stringify(capped))
     }
+
+    clearRecommendationCache()
+}
+
+export function unignoreGame(id) {
+    const idStr = String(id)
+    const nextIgnored = getIgnoredGames().filter((item) => String(item) !== idStr)
+    safeStorageSet(IGNORED_KEY, JSON.stringify(nextIgnored))
+
+    const nextMeta = getIgnoredGamesMeta().filter((item) => item && String(item.id) !== idStr)
+    safeStorageSet(IGNORED_META_KEY, JSON.stringify(nextMeta))
 
     clearRecommendationCache()
 }
@@ -274,6 +288,8 @@ export async function getRecommendationTrack(trackKey = 'top', allGames = [], op
     const dna = buildDNA(allGames)
     const platformFilter = options.platformFilter || 'owned'
     const platformTuning = resolvePlatformTuning(platformFilter, allGames)
+    const compositeKey = getTrackCompositeKey(safeTrack, platformTuning)
+    const preferredPlatform = platformTuning.mode === 'specific' ? platformTuning.platformName : null
     const ignoredIds = getIgnoredGames()
     const ignoredSet = new Set(ignoredIds)
     const tuning = options.tuning || `p${page}_c${count}_pf:${platformTuning.mode}:${platformTuning.platformName || ''}`
@@ -282,8 +298,11 @@ export async function getRecommendationTrack(trackKey = 'top', allGames = [], op
     if (!skipCache) {
         const cached = await readTrackCache(cacheKey)
         if (cached) {
-            trackPages[safeTrack] = 1
-            trackSeenKeys[safeTrack] = new Set(cached.map((item) => normalizeGameTitleKey(item.name)).filter(Boolean))
+            trackPagesMap.set(compositeKey, 1)
+            trackSeenKeysMap.set(
+                compositeKey,
+                new Set(cached.map((item) => normalizeGameTitleKey(item.name)).filter(Boolean)),
+            )
             return cached
         }
     }
@@ -294,7 +313,7 @@ export async function getRecommendationTrack(trackKey = 'top', allGames = [], op
 
     const requestPromise = (async () => {
         const queries = buildTrackQueries(safeTrack, dna, page)
-        const excludeKeys = page > 1 ? trackSeenKeys[safeTrack] || new Set() : new Set()
+        const excludeKeys = page > 1 ? trackSeenKeysMap.get(compositeKey) || new Set() : new Set()
         let collectedRaw = []
         let ranked = []
 
@@ -306,6 +325,7 @@ export async function getRecommendationTrack(trackKey = 'top', allGames = [], op
                     allGames,
                     ignoredIds: ignoredSet,
                     excludeTitleKeys: excludeKeys,
+                    preferredPlatform,
                     limit: count,
                     maxPerFranchise: 2,
                     reasonPrefix: TRACK_REASON_PREFIX[safeTrack],
@@ -316,17 +336,21 @@ export async function getRecommendationTrack(trackKey = 'top', allGames = [], op
         }
 
         if (page === 1) {
-            trackPages[safeTrack] = 1
-            trackSeenKeys[safeTrack] = new Set(ranked.map((item) => normalizeGameTitleKey(item.name)).filter(Boolean))
+            trackPagesMap.set(compositeKey, 1)
+            trackSeenKeysMap.set(
+                compositeKey,
+                new Set(ranked.map((item) => normalizeGameTitleKey(item.name)).filter(Boolean)),
+            )
             if (ranked.length > 0) {
                 await writeTrackCache(cacheKey, ranked)
             }
         } else {
-            if (!trackSeenKeys[safeTrack]) trackSeenKeys[safeTrack] = new Set()
+            const seenSet = trackSeenKeysMap.get(compositeKey) || new Set()
             ranked.forEach((item) => {
                 const k = normalizeGameTitleKey(item.name)
-                if (k) trackSeenKeys[safeTrack].add(k)
+                if (k) seenSet.add(k)
             })
+            trackSeenKeysMap.set(compositeKey, seenSet)
         }
 
         return ranked
@@ -345,10 +369,7 @@ export async function getRecommendationTrack(trackKey = 'top', allGames = [], op
  * Mantém assinatura e shape retrocompatíveis `{ topMatch, discovery, essentials }`.
  */
 export async function getRecommendations(allGames, countPerTrack = 10) {
-    trackPages.top = 1
-    trackPages.discovery = 1
-    trackPages.essentials = 1
-    trackPages.indie = 1
+    trackPagesMap.clear()
 
     const dna = buildDNA(allGames)
 
@@ -363,13 +384,78 @@ export async function getRecommendations(allGames, countPerTrack = 10) {
     return { topMatch, discovery: [], essentials: [], lazyTracks: true }
 }
 
-export async function loadMoreTrack(trackId, allGames, countPerTrack = 10, options = {}) {
+/**
+ * Pré-carrega em background a próxima página de uma trilha na chave composta `track::platform`,
+ * deduplicando chamadas concorrentes para que `loadMoreTrack` entregue em 0ms ou reutilize a Promise in-flight.
+ */
+export async function prefetchNextTrackPage(trackId, allGames, countPerTrack = 12, options = {}) {
     const safeTrack = ['top', 'discovery', 'essentials', 'indie'].includes(trackId) ? trackId : 'top'
-    trackPages[safeTrack] = (trackPages[safeTrack] || 1) + 1
+    const platformFilter = options.platformFilter || 'owned'
+    const platformTuning = resolvePlatformTuning(platformFilter, allGames)
+    const compositeKey = getTrackCompositeKey(safeTrack, platformTuning)
+    const nextPage = (trackPagesMap.get(compositeKey) || 1) + 1
+
+    const ready = prefetchedPagesMap.get(compositeKey)
+    if (ready && ready.page === nextPage) {
+        return ready.items
+    }
+
+    const activeFlight = inFlightPrefetchMap.get(compositeKey)
+    if (activeFlight && activeFlight.page === nextPage) {
+        return activeFlight.promise
+    }
+
+    const promise = getRecommendationTrack(safeTrack, allGames, {
+        count: countPerTrack,
+        page: nextPage,
+        platformFilter,
+        skipCache: true,
+    })
+        .then((items) => {
+            prefetchedPagesMap.set(compositeKey, { page: nextPage, items })
+            return items
+        })
+        .finally(() => {
+            const cur = inFlightPrefetchMap.get(compositeKey)
+            if (cur && cur.promise === promise) {
+                inFlightPrefetchMap.delete(compositeKey)
+            }
+        })
+
+    inFlightPrefetchMap.set(compositeKey, { page: nextPage, promise })
+    return promise
+}
+
+export async function loadMoreTrack(trackId, allGames, countPerTrack = 12, options = {}) {
+    const safeTrack = ['top', 'discovery', 'essentials', 'indie'].includes(trackId) ? trackId : 'top'
+    const platformFilter = options.platformFilter || 'owned'
+    const platformTuning = resolvePlatformTuning(platformFilter, allGames)
+    const compositeKey = getTrackCompositeKey(safeTrack, platformTuning)
+    const nextPage = (trackPagesMap.get(compositeKey) || 1) + 1
+
+    // 1. Buffer pré-buscado pronto -> entrega em 0ms!
+    const ready = prefetchedPagesMap.get(compositeKey)
+    if (ready && ready.page === nextPage) {
+        prefetchedPagesMap.delete(compositeKey)
+        trackPagesMap.set(compositeKey, nextPage)
+        return ready.items
+    }
+
+    // 2. Prefetch já em andamento -> reaproveita a Promise in-flight sem duplicar requisição HTTP!
+    const activeFlight = inFlightPrefetchMap.get(compositeKey)
+    if (activeFlight && activeFlight.page === nextPage) {
+        const items = await activeFlight.promise
+        prefetchedPagesMap.delete(compositeKey)
+        trackPagesMap.set(compositeKey, nextPage)
+        return items
+    }
+
+    // 3. Busca direta quando ainda não houve prefetch
+    trackPagesMap.set(compositeKey, nextPage)
     return getRecommendationTrack(safeTrack, allGames, {
         count: countPerTrack,
-        page: trackPages[safeTrack],
-        platformFilter: options.platformFilter || 'owned',
+        page: nextPage,
+        platformFilter,
         skipCache: true,
     })
 }
@@ -378,14 +464,10 @@ export function clearRecommendationCache() {
     safeStorageRemove(LEGACY_CACHE_KEY)
     memoryTrackCache.clear()
     inFlightRequests.clear()
-    trackPages.top = 1
-    trackPages.discovery = 1
-    trackPages.essentials = 1
-    trackPages.indie = 1
-    trackSeenKeys.top.clear()
-    trackSeenKeys.discovery.clear()
-    trackSeenKeys.essentials.clear()
-    trackSeenKeys.indie.clear()
+    trackPagesMap.clear()
+    trackSeenKeysMap.clear()
+    prefetchedPagesMap.clear()
+    inFlightPrefetchMap.clear()
 
     if (isIndexedDBAvailable() && storedCacheKeys.size > 0) {
         const keys = Array.from(storedCacheKeys)

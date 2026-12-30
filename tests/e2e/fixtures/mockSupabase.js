@@ -623,6 +623,89 @@ async function setupMockSupabase(page, options = {}) {
                 return
             }
 
+            // Página 2+ para Infinite Scroll & Prefetch Preditivo (Micro-Patch 16.1c)
+            if (Number(body.page || 1) === 2) {
+                await route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        results: [
+                            {
+                                id: 92001,
+                                name: 'Hades II',
+                                background_image: 'https://img.local/hades2.png',
+                                added: 2100,
+                                rating: 4.82,
+                                ratings_count: 1500,
+                                metacritic: 94,
+                                released: '2025-09-25',
+                                genres: [{ name: 'Action' }, { name: 'RPG' }, { name: 'Indie' }],
+                                tags: [{ name: 'Roguelike' }],
+                                platforms: [{ platform: { id: 7, name: 'Nintendo Switch' } }, { platform: { id: 4, name: 'PC' } }],
+                                short_screenshots: [],
+                                slug: 'hades-ii',
+                            },
+                            {
+                                id: 92002,
+                                name: 'Metaphor: ReFantazio',
+                                background_image: 'https://img.local/metaphor.png',
+                                added: 1800,
+                                rating: 4.74,
+                                ratings_count: 1600,
+                                metacritic: 93,
+                                released: '2024-10-11',
+                                genres: [{ name: 'RPG' }, { name: 'Adventure' }],
+                                tags: [{ name: 'JRPG' }],
+                                platforms: [{ platform: { id: 187, name: 'PlayStation 5' } }, { platform: { id: 4, name: 'PC' } }],
+                                short_screenshots: [],
+                                slug: 'metaphor-refantazio',
+                            },
+                            {
+                                id: 92003,
+                                name: 'Sekiro: Shadows Die Twice',
+                                background_image: 'https://img.local/sekiro.png',
+                                added: 3500,
+                                rating: 4.65,
+                                ratings_count: 4200,
+                                metacritic: 90,
+                                released: '2019-03-22',
+                                genres: [{ name: 'Action' }, { name: 'Adventure' }],
+                                tags: [{ name: 'Souls-like' }],
+                                platforms: [{ platform: { id: 187, name: 'PlayStation 5' } }, { platform: { id: 4, name: 'PC' } }],
+                                short_screenshots: [],
+                                slug: 'sekiro-shadows-die-twice',
+                            },
+                            {
+                                id: 92004,
+                                name: 'Lies of P',
+                                background_image: 'https://img.local/liesofp.png',
+                                added: 2200,
+                                rating: 4.55,
+                                ratings_count: 2400,
+                                metacritic: 84,
+                                released: '2023-09-19',
+                                genres: [{ name: 'Action' }, { name: 'RPG' }],
+                                tags: [{ name: 'Souls-like' }],
+                                platforms: [{ platform: { id: 187, name: 'PlayStation 5' } }, { platform: { id: 4, name: 'PC' } }],
+                                short_screenshots: [],
+                                slug: 'lies-of-p',
+                            },
+                        ],
+                        count: 4,
+                    }),
+                })
+                return
+            }
+
+            if (Number(body.page || 1) >= 3) {
+                await route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({ results: [], count: 0 }),
+                })
+                return
+            }
+
             await route.fulfill({
                 status: 200,
                 contentType: 'application/json',
@@ -643,7 +726,11 @@ async function setupMockSupabase(page, options = {}) {
                                 { platform: { id: 4, name: 'PC' } },
                                 { platform: { id: 187, name: 'PlayStation 5' } },
                             ],
-                            short_screenshots: [],
+                            short_screenshots: [
+                                { image: 'https://img.local/silksong.png' },
+                                { image: 'https://img.local/silksong-shot-1.png' },
+                                { image: 'https://img.local/silksong-shot-2.png' },
+                            ],
                             slug: 'hollow-knight-silksong',
                         },
                         {
@@ -657,7 +744,10 @@ async function setupMockSupabase(page, options = {}) {
                             genres: [{ name: 'Action' }],
                             tags: [{ name: 'Sci-fi' }],
                             platforms: [{ platform: { id: 7, name: 'Nintendo Switch' } }],
-                            short_screenshots: [],
+                            short_screenshots: [
+                                { image: 'https://img.local/astral.png' },
+                                { image: 'https://img.local/astral-shot-1.png' },
+                            ],
                             slug: 'astral-chain-2',
                         },
                         // Shovelware proposital sem qualidade para provar filtro client-side no CH 202 Nível 2
@@ -718,6 +808,35 @@ async function setupMockSupabase(page, options = {}) {
                             short_screenshots: [],
                             slug: 'metroid-prime-4',
                         },
+                        // Versões base de remakes/edições estendidas (provam deduplicação 16.1b quando usuário possui Persona 5 Royal / Ocarina of Time 3D)
+                        {
+                            id: 70004,
+                            name: 'Persona 5',
+                            background_image: 'https://img.local/p5.png',
+                            added: 4500,
+                            rating: 4.8,
+                            metacritic: 93,
+                            released: '2016-09-15',
+                            genres: [{ name: 'RPG' }],
+                            tags: [{ name: 'JRPG' }],
+                            platforms: [{ platform: { id: 187, name: 'PlayStation 5' } }],
+                            short_screenshots: [],
+                            slug: 'persona-5',
+                        },
+                        {
+                            id: 70005,
+                            name: 'The Legend of Zelda: Ocarina of Time (1998)',
+                            background_image: 'https://img.local/oot.png',
+                            added: 4200,
+                            rating: 4.9,
+                            metacritic: 99,
+                            released: '1998-11-21',
+                            genres: [{ name: 'Adventure' }, { name: 'Action' }],
+                            tags: [{ name: 'Open World' }],
+                            platforms: [{ platform: { id: 7, name: 'Nintendo Switch' } }],
+                            short_screenshots: [],
+                            slug: 'ocarina-of-time-1998',
+                        },
                         // Jogos inéditos adicionais para canais de descoberta (CH 201-204)
                         {
                             id: 91001,
@@ -730,7 +849,10 @@ async function setupMockSupabase(page, options = {}) {
                             genres: [{ name: 'RPG' }, { name: 'Adventure' }],
                             tags: [{ name: 'Turn-Based' }],
                             platforms: [{ platform: { id: 187, name: 'PlayStation 5' } }, { platform: { id: 4, name: 'PC' } }],
-                            short_screenshots: [],
+                            short_screenshots: [
+                                { image: 'https://img.local/expedition33.png' },
+                                { image: 'https://img.local/expedition33-shot-1.png' },
+                            ],
                             slug: 'clair-obscur-expedition-33',
                         },
                         {
@@ -763,8 +885,23 @@ async function setupMockSupabase(page, options = {}) {
                             short_screenshots: [],
                             slug: 'factorio-space-age',
                         },
+                        {
+                            id: 91004,
+                            name: 'Balatro',
+                            background_image: 'https://img.local/balatro.png',
+                            added: 1950,
+                            rating: 4.72,
+                            ratings_count: 2100,
+                            metacritic: 90,
+                            released: '2024-02-20',
+                            genres: [{ name: 'Indie' }, { name: 'Strategy' }],
+                            tags: [{ name: 'Roguelike' }],
+                            platforms: [{ platform: { id: 7, name: 'Nintendo Switch' } }, { platform: { id: 4, name: 'PC' } }],
+                            short_screenshots: [],
+                            slug: 'balatro',
+                        },
                     ],
-                    count: 9,
+                    count: 10,
                 }),
             })
         })

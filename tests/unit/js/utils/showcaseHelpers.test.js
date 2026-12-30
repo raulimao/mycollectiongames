@@ -236,19 +236,34 @@ describe('showcaseHelpers — Motor Matemático 3D Espacial & Dossiê Editorial 
         ])
     })
 
-    test('computePlayProgress calcula percentual clampado e rótulo amigável ou null se 0h', () => {
-        expect(computePlayProgress(0, 27)).toBeNull()
-        expect(computePlayProgress(-3, 27)).toBeNull()
+    test('computePlayProgress respeita status real e nunca marca Concluído fora de Zerado/Platinado', () => {
+        expect(computePlayProgress(0, 27, 'Jogando')).toBeNull()
+        expect(computePlayProgress(-3, 27, 'Jogando')).toBeNull()
+        expect(computePlayProgress(12, 100, 'Coleção')).toBeNull()
+        expect(computePlayProgress(9, 9, 'Coleção')).toBeNull()
+        expect(computePlayProgress(10, 20, 'Backlog')).toBeNull()
+        expect(computePlayProgress(10, 20, 'Desejado')).toBeNull()
+        expect(computePlayProgress(10, 20, 'À venda')).toBeNull()
+        expect(computePlayProgress(10, 20, 'Vendido')).toBeNull()
 
-        const mid = computePlayProgress(18, 27)
+        const mid = computePlayProgress(18, 27, 'Jogando')
         expect(mid.percent).toBe(67)
         expect(mid.label).toBe('18h jogadas de 27h')
         expect(mid.completed).toBe(false)
 
-        const done = computePlayProgress(42, 27)
+        const overWhilePlaying = computePlayProgress(42, 27, 'Jogando')
+        expect(overWhilePlaying.completed).toBe(false)
+        expect(overWhilePlaying.label).not.toContain('Concluído')
+
+        const done = computePlayProgress(42, 27, 'Platinado')
         expect(done.percent).toBe(100)
-        expect(done.label).toContain('Concluído')
+        expect(done.label).toBe('Concluído · 42h jogadas')
         expect(done.completed).toBe(true)
+
+        const doneNoPersonalHours = computePlayProgress(0, 27, 'Jogo Zerado')
+        expect(doneNoPersonalHours.percent).toBe(100)
+        expect(doneNoPersonalHours.completed).toBe(true)
+        expect(doneNoPersonalHours.label).toContain('Concluído')
     })
 
     test('shouldUseLandscapeBoxFrame identifica artes horizontais (> 1.22) sem afetar capas verticais/quadradas', () => {
@@ -276,13 +291,17 @@ describe('showcaseHelpers — Motor Matemático 3D Espacial & Dossiê Editorial 
         expect(computeCostPerHour(null, undefined)).toBeNull()
     })
 
-    test('computeRemainingHoursLabel estima horas restantes apenas quando 0 < hoursPlayed < hltbMain', () => {
-        expect(computeRemainingHoursLabel(7, 11)).toBe('Faltam ~4h para fechar a história')
-        expect(computeRemainingHoursLabel(18, 27)).toBe('Faltam ~9h para fechar a história')
-        expect(computeRemainingHoursLabel(0, 27)).toBeNull()
-        expect(computeRemainingHoursLabel(27, 27)).toBeNull()
-        expect(computeRemainingHoursLabel(40, 27)).toBeNull()
-        expect(computeRemainingHoursLabel(5, 0)).toBeNull()
+    test('computeRemainingHoursLabel estima horas restantes apenas quando status=Jogando e 0 < hoursPlayed < hltbMain', () => {
+        expect(computeRemainingHoursLabel(7, 11, 'Jogando')).toBe('Faltam ~4h para fechar a história')
+        expect(computeRemainingHoursLabel(18, 27, 'Jogando')).toBe('Faltam ~9h para fechar a história')
+        expect(computeRemainingHoursLabel(12, 101, 'Coleção')).toBeNull()
+        expect(computeRemainingHoursLabel(7, 11, 'Backlog')).toBeNull()
+        expect(computeRemainingHoursLabel(7, 11, 'Platinado')).toBeNull()
+        expect(computeRemainingHoursLabel(7, 11, 'Jogo Zerado')).toBeNull()
+        expect(computeRemainingHoursLabel(0, 27, 'Jogando')).toBeNull()
+        expect(computeRemainingHoursLabel(27, 27, 'Jogando')).toBeNull()
+        expect(computeRemainingHoursLabel(40, 27, 'Jogando')).toBeNull()
+        expect(computeRemainingHoursLabel(5, 0, 'Jogando')).toBeNull()
     })
 
     test('resolveVaultHighlightBadge retorna selo de curadoria adequado ou null', () => {
@@ -354,5 +373,43 @@ describe('showcaseHelpers — Motor Matemático 3D Espacial & Dossiê Editorial 
         expect(formatSpatialCounter(0, 30)).toBe('01 / 30')
         expect(formatSpatialCounter(29, 30)).toBe('30 / 30')
         expect(formatSpatialCounter(0, 0)).toBe('00 / 00')
+    })
+
+    test('Micro-Patch 16.1b: ignora RAWG playtime e tag Time:Xh em jogos de Coleção/Backlog (zero Concluído/Faltam falsos)', () => {
+        const msSplosion = {
+            title: 'Ms. Splosion Man',
+            platform: 'Xbox 360',
+            status: 'Coleção',
+            playtime: 9,
+            tags: ['Time:9h', 'hltb:main:9h', 'Genre:Platformer'],
+        }
+        const persona5Royal = {
+            title: 'Persona 5 Royal',
+            platform: 'Nintendo Switch',
+            status: 'Coleção',
+            playtime: 12,
+            tags: ['Time:12h', 'hltb:main:101h', 'Genre:RPG'],
+        }
+        const backlogWithHours = {
+            title: 'Backlog RPG',
+            platform: 'PC',
+            status: 'Backlog',
+            hours_played: 15,
+            tags: ['hltb:main:12h'],
+        }
+
+        const m1 = buildShowcaseItemModel(msSplosion, 0)
+        expect(m1.hoursPlayed).toBe(0)
+        expect(m1.playProgress).toBeNull()
+        expect(m1.remainingHoursLabel).toBeNull()
+
+        const m2 = buildShowcaseItemModel(persona5Royal, 1)
+        expect(m2.hoursPlayed).toBe(0)
+        expect(m2.playProgress).toBeNull()
+        expect(m2.remainingHoursLabel).toBeNull()
+
+        const m3 = buildShowcaseItemModel(backlogWithHours, 2)
+        expect(m3.playProgress).toBeNull()
+        expect(m3.remainingHoursLabel).toBeNull()
     })
 })

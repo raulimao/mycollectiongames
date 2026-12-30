@@ -231,7 +231,7 @@ export const resolveCollectionPlatforms = (allGames = []) => {
     }
 }
 
-export const resolveHonestPlatform = (candidatePlatforms = [], userPlatforms = []) => {
+export const resolveHonestPlatform = (candidatePlatforms = [], userPlatforms = [], preferredPlatform = null) => {
     const normalizedCandidate = Array.from(
         new Set(
             (Array.isArray(candidatePlatforms) ? candidatePlatforms : [])
@@ -242,32 +242,42 @@ export const resolveHonestPlatform = (candidatePlatforms = [], userPlatforms = [
     )
 
     const normalizedUser = Array.isArray(userPlatforms) ? userPlatforms.filter(Boolean) : []
+    const normalizedPreferred = preferredPlatform ? normalizePlatformName(preferredPlatform) : ''
 
     if (normalizedCandidate.length === 0) {
         return {
-            targetPlatform: normalizedUser[0] || 'PC',
+            targetPlatform: normalizedPreferred || normalizedUser[0] || 'PC',
             ownedMatch: false,
             platforms: [],
         }
     }
 
+    const matchesCandidate = (plat) => {
+        if (normalizedCandidate.includes(plat)) return true
+        const rawgIds = PLATFORM_TO_RAWG_IDS[plat] || []
+        for (const rid of rawgIds) {
+            const equivalents = RAWG_ID_TO_CANONICAL_PLATFORMS[rid] || []
+            if (equivalents.some((eq) => normalizedCandidate.includes(eq))) {
+                return true
+            }
+        }
+        return false
+    }
+
+    if (normalizedPreferred && matchesCandidate(normalizedPreferred)) {
+        return {
+            targetPlatform: normalizedPreferred,
+            ownedMatch: true,
+            platforms: normalizedCandidate,
+        }
+    }
+
     for (const userPlat of normalizedUser) {
-        if (normalizedCandidate.includes(userPlat)) {
+        if (matchesCandidate(userPlat)) {
             return {
                 targetPlatform: userPlat,
                 ownedMatch: true,
                 platforms: normalizedCandidate,
-            }
-        }
-        const userRawgIds = PLATFORM_TO_RAWG_IDS[userPlat] || []
-        for (const rid of userRawgIds) {
-            const equivalents = RAWG_ID_TO_CANONICAL_PLATFORMS[rid] || []
-            if (equivalents.some((eq) => normalizedCandidate.includes(eq))) {
-                return {
-                    targetPlatform: userPlat,
-                    ownedMatch: true,
-                    platforms: normalizedCandidate,
-                }
             }
         }
     }
@@ -431,6 +441,7 @@ export const buildUserDNAProfile = (allGames = [], ignoredMetaList = []) => {
                     title: String(game.title).trim(),
                     status: String(game.status || 'Coleção').trim(),
                     weight,
+                    metacritic: Number(game?.metacritic) || 0,
                     genreKeys: uniqueGenreKeys,
                     subKeys: uniqueSubKeys,
                 })
@@ -504,9 +515,15 @@ export const buildUserDNAProfile = (allGames = [], ignoredMetaList = []) => {
         new Set(topGenres.map(mapGenreToRawgSlug).filter((s) => RAWG_VALID_GENRE_SLUGS.has(s))),
     )
 
+    // Até 40 âncoras diversificadas por engajamento + metacritic (elimina viés alfabético A/B)
     const anchorGames = anchorCandidates
-        .sort((a, b) => b.weight - a.weight || a.title.localeCompare(b.title))
-        .slice(0, 12)
+        .sort(
+            (a, b) =>
+                b.weight - a.weight ||
+                (b.metacritic || 0) - (a.metacritic || 0) ||
+                deterministicTextHash(b.title) - deterministicTextHash(a.title),
+        )
+        .slice(0, 40)
 
     return {
         genres: genresLegacy,
@@ -587,16 +604,116 @@ const computeBayesianQuality = (candidate) => {
     return ratingNorm * 0.92
 }
 
-const statusToPortugueseVerb = (status = '') => {
-    const s = String(status).trim().toLowerCase()
-    if (s === 'platinado') return 'platinou'
-    if (s === 'jogo zerado' || s === 'zerado') return 'zerou'
-    if (s === 'jogando') return 'joga'
-    if (s === 'desejado') return 'deseja'
-    return 'curte'
+const GENERIC_GENRE_KEYS = new Set(['action', 'adventure', 'indie', 'casual'])
+
+const deterministicTextHash = (text = '') => {
+    const str = String(text || '')
+    let hash = 2166136261
+    for (let i = 0; i < str.length; i += 1) {
+        hash ^= str.charCodeAt(i)
+        hash = Math.imul(hash, 16777619)
+    }
+    return hash >>> 0
 }
 
-export const buildMatchReason = (candidate, dnaProfile) => {
+const normalizeStatusBucket = (status = '') => {
+    const s = String(status).trim().toLowerCase()
+    if (s === 'platinado') return 'platinado'
+    if (s === 'jogo zerado' || s === 'zerado') return 'zerado'
+    if (s === 'jogando') return 'jogando'
+    if (s === 'desejado') return 'desejado'
+    return 'colecao'
+}
+
+const formatSingleAnchorReason = (anchor) => {
+    const bucket = normalizeStatusBucket(anchor.status)
+    const title = anchor.title
+    if (bucket === 'platinado') return `Porque você platinou ${title}`
+    if (bucket === 'zerado') return `Porque você zerou ${title}`
+    if (bucket === 'jogando') return `Pelo que você está jogando em ${title}`
+    if (bucket === 'desejado') return `Alinhado com ${title} da sua lista de desejos`
+    return `Combina com ${title} da sua coleção`
+}
+
+const formatPairAnchorReason = (a1, a2) => {
+    const b1 = normalizeStatusBucket(a1.status)
+    const b2 = normalizeStatusBucket(a2.status)
+
+    if (b1 === b2) {
+        if (b1 === 'platinado') return `Porque você platinou ${a1.title} e ${a2.title}`
+        if (b1 === 'zerado') return `Porque você zerou ${a1.title} e ${a2.title}`
+        if (b1 === 'jogando') return `Pelo que você está jogando em ${a1.title} e ${a2.title}`
+        if (b1 === 'desejado') return `Alinhado com ${a1.title} e ${a2.title} da sua lista de desejos`
+        return `Combina com ${a1.title} e ${a2.title} da sua coleção`
+    }
+
+    if ((b1 === 'platinado' || b1 === 'zerado') && b2 === 'jogando') {
+        const v1 = b1 === 'platinado' ? 'platinou' : 'zerou'
+        return `Porque você ${v1} ${a1.title} e está jogando ${a2.title}`
+    }
+    if ((b1 === 'platinado' || b1 === 'zerado') && b2 === 'desejado') {
+        const v1 = b1 === 'platinado' ? 'platinou' : 'zerou'
+        return `Porque você ${v1} ${a1.title} e deseja ${a2.title}`
+    }
+    if ((b1 === 'platinado' || b1 === 'zerado') && b2 === 'colecao') {
+        const v1 = b1 === 'platinado' ? 'platinou' : 'zerou'
+        return `Porque você ${v1} ${a1.title} e tem ${a2.title} na coleção`
+    }
+    if (b1 === 'platinado' && b2 === 'zerado') {
+        return `Porque você platinou ${a1.title} e zerou ${a2.title}`
+    }
+    if (b1 === 'zerado' && b2 === 'platinado') {
+        return `Porque você zerou ${a1.title} e platinou ${a2.title}`
+    }
+
+    // Demais combinações mistas: cita apenas a âncora principal com verbo 100% preciso
+    return formatSingleAnchorReason(a1)
+}
+
+const scoreAnchorMatch = (candName, candGenreKeys, candSubKeys, anchor, usageCount = 0) => {
+    let overlapScore = 0
+
+    for (const gKey of anchor.genreKeys || []) {
+        if (candGenreKeys.has(gKey)) {
+            overlapScore += GENERIC_GENRE_KEYS.has(gKey) ? 1.1 : 2.6
+        }
+    }
+    for (const sKey of anchor.subKeys || []) {
+        if (candSubKeys.has(sKey) || candGenreKeys.has(sKey)) {
+            overlapScore += 3.6
+        }
+    }
+
+    if (overlapScore <= 0) return 0
+
+    const weightBoost = 1 + Math.min(Number(anchor.weight) || 1, 4.5) * 0.16
+    const metaBoost = 1 + (Number(anchor.metacritic) || 75) / 600
+    const tieBreak = (deterministicTextHash(`${candName}::${anchor.title}`) % 100) / 1000
+    const base = overlapScore * weightBoost * metaBoost + tieBreak
+
+    // Orçamento de exposição: rotaciona âncoras já citadas no lote
+    const rotationDivisor = 1 + usageCount * 1.45
+    const capPenalty = usageCount >= 2 ? 0.12 : 1
+    return (base / rotationDivisor) * capPenalty
+}
+
+const buildEditorialFallbackReason = (candidate, candGenres, candTags) => {
+    const genrePair = candGenres.slice(0, 2).join(' & ')
+    const primaryLabel = candTags[0] || candGenres[0] || ''
+    const hash = deterministicTextHash(candidate?.name || '')
+
+    if (genrePair && Number(candidate?.metacritic) >= 80) {
+        return `Destaque em ${genrePair} · Metacritic ${candidate.metacritic}`
+    }
+    if (primaryLabel) {
+        return hash % 2 === 0
+            ? `Afinidade forte com seu gosto por ${primaryLabel}`
+            : `Destaque editorial em ${primaryLabel}`
+    }
+    return 'Destaque editorial alinhado ao seu perfil'
+}
+
+export const buildMatchReason = (candidate, dnaProfile, anchorUsageCount = null) => {
     const candGenres = (Array.isArray(candidate?.genres) ? candidate.genres : [])
         .map((g) => (typeof g === 'string' ? g : g?.name || ''))
         .filter(Boolean)
@@ -606,43 +723,76 @@ export const buildMatchReason = (candidate, dnaProfile) => {
 
     const candGenreKeys = new Set(candGenres.map(normalizeFeatureKey).filter(Boolean))
     const candSubKeys = new Set(candTags.map(normalizeFeatureKey).filter(Boolean))
+    const candName = String(candidate?.name || candidate?.title || '')
 
     const anchors = Array.isArray(dnaProfile?.anchorGames) ? dnaProfile.anchorGames : []
-    const matchedAnchors = anchors
+    const getUsage = (title) => (anchorUsageCount ? anchorUsageCount.get(title) || 0 : 0)
+
+    const scoredAnchors = anchors
         .map((anchor) => {
-            const gOverlap = (anchor.genreKeys || []).filter((k) => candGenreKeys.has(k)).length
-            const sOverlap = (anchor.subKeys || []).filter((k) => candSubKeys.has(k)).length
-            const relevance = gOverlap * 2 + sOverlap * 1.5
-            return { anchor, relevance }
+            const usage = getUsage(anchor.title)
+            const score = scoreAnchorMatch(candName, candGenreKeys, candSubKeys, anchor, usage)
+            return { anchor, score, usage }
         })
-        .filter((item) => item.relevance > 0)
-        .sort((a, b) => b.relevance * b.anchor.weight - a.relevance * a.anchor.weight)
+        .filter((item) => item.score > 0)
+        .sort((a, b) => b.score - a.score)
 
-    if (matchedAnchors.length >= 2) {
-        const a1 = matchedAnchors[0].anchor
-        const a2 = matchedAnchors[1].anchor
-        const v1 = statusToPortugueseVerb(a1.status)
-        const v2 = statusToPortugueseVerb(a2.status)
-        if (v1 === v2) {
-            return `Porque você ${v1} ${a1.title} e ${a2.title}`
+    // Se todas as âncoras compatíveis já atingiram o orçamento de 2 usos no lote, usa frase editorial variada
+    const freshAnchors = anchorUsageCount
+        ? scoredAnchors.filter((item) => item.usage < 2)
+        : scoredAnchors
+
+    if (freshAnchors.length === 0) {
+        return buildEditorialFallbackReason(candidate, candGenres, candTags)
+    }
+
+    const first = freshAnchors[0]
+    const second =
+        freshAnchors.length >= 2 &&
+        freshAnchors[1].score >= first.score * 0.72 &&
+        freshAnchors[1].usage === 0 &&
+        first.usage === 0
+            ? freshAnchors[1]
+            : null
+
+    if (second) {
+        const pairedText = formatPairAnchorReason(first.anchor, second.anchor)
+        const citedSecond = pairedText.includes(second.anchor.title)
+        if (anchorUsageCount) {
+            anchorUsageCount.set(first.anchor.title, first.usage + 1)
+            if (citedSecond) {
+                anchorUsageCount.set(second.anchor.title, second.usage + 1)
+            }
         }
-        return `Porque você ${v1} ${a1.title} e ${v2} ${a2.title}`
+        return pairedText
     }
 
-    if (matchedAnchors.length === 1) {
-        const a1 = matchedAnchors[0].anchor
-        const v1 = statusToPortugueseVerb(a1.status)
-        return `Porque você ${v1} ${a1.title}`
+    if (anchorUsageCount) {
+        anchorUsageCount.set(first.anchor.title, first.usage + 1)
+    }
+    return formatSingleAnchorReason(first.anchor)
+}
+
+/**
+ * Calcula quantos cards renderizar na grade mantendo fileiras completas (múltiplo exato de colunas)
+ * enquanto `hasMore === true`, liberando o restante apenas no fim da trilha (`hasMore === false`).
+ */
+export const computeAlignedCardSlice = (totalCards = 0, columnCount = 1, { hasMore = false, batchRows = 2 } = {}) => {
+    const safeTotal = Math.max(0, Math.floor(Number(totalCards) || 0))
+    const cols = Math.max(1, Math.floor(Number(columnCount) || 1))
+    const rows = Math.max(1, Math.floor(Number(batchRows) || 2))
+    const batchSize = cols * rows
+
+    if (!hasMore || cols <= 1 || safeTotal < cols) {
+        return { visibleCount: safeTotal, bufferedCount: 0, batchSize }
     }
 
-    const primaryGenre = candGenres[0] || ''
-    if (primaryGenre && candidate?.metacritic >= 80) {
-        return `Destaque em ${primaryGenre} · Metacritic ${candidate.metacritic}`
+    const aligned = Math.floor(safeTotal / cols) * cols
+    return {
+        visibleCount: aligned,
+        bufferedCount: safeTotal - aligned,
+        batchSize,
     }
-    if (primaryGenre) {
-        return `Baseado no seu DNA de ${primaryGenre}`
-    }
-    return 'Selecionado pelo seu DNA Gamer'
 }
 
 const scoreSingleCandidate = (candidate, dnaProfile) => {
@@ -758,8 +908,42 @@ export const rerankWithMMR = (scoredItems, { limit = 10, lambda = 0.78, maxPerFr
     return selected.map((s) => s.item)
 }
 
+const BASE_WORK_TRAILING_SUFFIX_PATTERNS = [
+    /\s*\((?:19|20)\d{2}\)\s*$/i,
+    /[\s:\-–—/|]+(?:the\s+complete\s+story|game\s+of\s+the\s+year\s+edition|game\s+of\s+the\s+year|definitive\s+edition|complete\s+edition|ultimate\s+edition|anniversary\s+edition|deluxe\s+edition|switch\s+edition|director['’]?s\s+cut|directors\s+cut|next[\s-]gen|remastered|remake|definitive|complete|ultimate|anniversary|deluxe|goty|royal|golden|reload|vengeance|portable|fes|hd|dx|3d)\s*$/i,
+]
+
 /**
- * Pipeline completo de pontuação, deduplicação canônica, plataforma honesta, explicação e MMR.
+ * Normaliza o título para chave de obra-base removendo anos entre parênteses no final
+ * e sufixos canônicos de remake/edição/relançamento sem afetar spin-offs ou sequências.
+ */
+export const normalizeBaseWorkKey = (title = '') => {
+    let normalized = String(title || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[’‘]/g, "'")
+        .toLowerCase()
+        .trim()
+
+    let changed = true
+    let guard = 0
+    while (changed && guard < 6) {
+        changed = false
+        guard += 1
+        for (const pattern of BASE_WORK_TRAILING_SUFFIX_PATTERNS) {
+            const next = normalized.replace(pattern, '').trim()
+            if (next && next !== normalized) {
+                normalized = next
+                changed = true
+            }
+        }
+    }
+
+    return normalized.replace(/[^a-z0-9]/g, '')
+}
+
+/**
+ * Pipeline completo de pontuação, deduplicação canônica + obra-base (remakes/versões), plataforma honesta, explicação e MMR.
  */
 export const scoreAndRankCandidates = (
     candidates = [],
@@ -768,21 +952,29 @@ export const scoreAndRankCandidates = (
         allGames = [],
         ignoredIds = new Set(),
         excludeTitleKeys = new Set(),
+        preferredPlatform = null,
         limit = 10,
         maxPerFranchise = 2,
         reasonPrefix = '',
     } = {},
 ) => {
+    const safeAllGames = Array.isArray(allGames) ? allGames : []
     const ownedTitleKeys = new Set(
-        (Array.isArray(allGames) ? allGames : [])
+        safeAllGames
             .map((g) => normalizeGameTitleKey(g?.title || g?.name || ''))
+            .filter(Boolean),
+    )
+    const ownedBaseWorkKeys = new Set(
+        safeAllGames
+            .map((g) => normalizeBaseWorkKey(g?.title || g?.name || ''))
             .filter(Boolean),
     )
 
     const ignoredIdSet = ignoredIds instanceof Set ? ignoredIds : new Set(ignoredIds || [])
     const extraExcluded = excludeTitleKeys instanceof Set ? excludeTitleKeys : new Set(excludeTitleKeys || [])
-    const { userPlatforms } = resolveCollectionPlatforms(allGames)
+    const { userPlatforms } = resolveCollectionPlatforms(safeAllGames)
     const seenKeys = new Set()
+    const seenBaseWorkKeys = new Set()
 
     const scored = []
 
@@ -793,11 +985,19 @@ export const scoreAndRankCandidates = (
         }
 
         const canonicalKey = normalizeGameTitleKey(raw.name)
+        const baseWorkKey = normalizeBaseWorkKey(raw.name)
         if (!canonicalKey) continue
-        if (ownedTitleKeys.has(canonicalKey) || extraExcluded.has(canonicalKey) || seenKeys.has(canonicalKey)) {
+        if (
+            ownedTitleKeys.has(canonicalKey) ||
+            (baseWorkKey && ownedBaseWorkKeys.has(baseWorkKey)) ||
+            extraExcluded.has(canonicalKey) ||
+            seenKeys.has(canonicalKey) ||
+            (baseWorkKey && seenBaseWorkKeys.has(baseWorkKey))
+        ) {
             continue
         }
         seenKeys.add(canonicalKey)
+        if (baseWorkKey) seenBaseWorkKeys.add(baseWorkKey)
 
         const genres = (Array.isArray(raw.genres) ? raw.genres : [])
             .map((g) => (typeof g === 'string' ? g : g?.name || ''))
@@ -811,7 +1011,7 @@ export const scoreAndRankCandidates = (
             .filter(Boolean)
             .slice(1, 4)
 
-        const platformResolution = resolveHonestPlatform(raw.platforms || [], userPlatforms)
+        const platformResolution = resolveHonestPlatform(raw.platforms || [], userPlatforms, preferredPlatform)
         const matchScore = scoreSingleCandidate(raw, dnaProfile)
 
         const rec = {
@@ -830,15 +1030,21 @@ export const scoreAndRankCandidates = (
             ownedPlatformMatch: platformResolution.ownedMatch,
             matchScore,
             slug: raw.slug || '',
-            reason:
-                buildMatchReason({ name: raw.name, genres, tags, metacritic: raw.metacritic }, dnaProfile) ||
-                (reasonPrefix && genres[0] ? `${reasonPrefix} ${genres[0]}` : 'Baseado no seu DNA'),
+            reason: '',
         }
 
         scored.push(rec)
     }
 
-    return rerankWithMMR(scored, { limit, maxPerFranchise })
+    const ranked = rerankWithMMR(scored, { limit, maxPerFranchise })
+    const anchorUsageCount = new Map()
+    for (const rec of ranked) {
+        rec.reason =
+            buildMatchReason(rec, dnaProfile, anchorUsageCount) ||
+            (reasonPrefix && rec.genres[0] ? `${reasonPrefix} ${rec.genres[0]}` : 'Destaque editorial alinhado ao seu perfil')
+    }
+
+    return ranked
 }
 
 /**
@@ -882,15 +1088,125 @@ export const buildVisualDNASummary = (dnaProfile = {}, ignoredMetaList = [], all
 
     const { userPlatforms } = resolveCollectionPlatforms(allGames)
     const topPlatforms = userPlatforms.slice(0, 6)
-    const anchorCount = Array.isArray(dnaProfile?.anchorGames) ? dnaProfile.anchorGames.length : 0
+    const anchorGames = Array.isArray(dnaProfile?.anchorGames) ? dnaProfile.anchorGames : []
+    const anchorCount = anchorGames.length
+    const anchorTitles = anchorGames
+        .slice(0, 3)
+        .map((g) => g?.title)
+        .filter(Boolean)
     const negativeSignalCount = Array.isArray(ignoredMetaList) ? ignoredMetaList.length : 0
 
     return {
         topGenres,
         topPlatforms,
         anchorCount,
+        anchorTitles,
         negativeSignalCount,
         avgHours: Number(dnaProfile?.avgHours) || 15,
+    }
+}
+
+/**
+ * Gera barras editoriais limpas de afinidade (gêneros + subgêneros do jogo vs gosto do jogador)
+ * e uma frase humana de conexão com jogos favoritos, sem jargão de ML.
+ */
+export const buildAffinityBreakdown = (candidate = {}, dnaProfile = {}) => {
+    const genreWeights = dnaProfile?.genreWeights || {}
+    const subWeights = dnaProfile?.subWeights || {}
+    const displayNames = dnaProfile?.displayNames || {}
+    const anchors = Array.isArray(dnaProfile?.anchorGames) ? dnaProfile.anchorGames : []
+
+    const maxGenre = Math.max(0.0001, ...Object.values(genreWeights).map((v) => Number(v) || 0))
+    const maxSub = Math.max(0.0001, ...Object.values(subWeights).map((v) => Number(v) || 0))
+
+    const rawGenres = (Array.isArray(candidate?.genres) ? candidate.genres : [])
+        .map((g) => (typeof g === 'string' ? g : g?.name || ''))
+        .map((g) => String(g).trim())
+        .filter(Boolean)
+    const rawTags = (Array.isArray(candidate?.tags) ? candidate.tags : [])
+        .map((t) => (typeof t === 'string' ? t : t?.name || ''))
+        .map((t) => String(t).trim())
+        .filter((t) => t && t.length <= 28)
+
+    const seenKeys = new Set()
+    const bars = []
+
+    const pushFeature = (label, kind) => {
+        const key = normalizeFeatureKey(label)
+        if (!key || seenKeys.has(key)) return
+        seenKeys.add(key)
+
+        const weight = kind === 'genre' ? Number(genreWeights[key]) || 0 : Number(subWeights[key]) || 0
+        const maxRef = kind === 'genre' ? maxGenre : maxSub
+        const matched = weight > 0
+        const percent = matched
+            ? Math.min(100, Math.max(24, Math.round((weight / maxRef) * 100)))
+            : kind === 'genre'
+                ? 18
+                : 12
+
+        bars.push({
+            label: displayNames[key] || label,
+            percent,
+            matched,
+            kind,
+        })
+    }
+
+    rawGenres.forEach((g) => pushFeature(g, 'genre'))
+    rawTags.forEach((t) => pushFeature(t, 'sub'))
+
+    // Ordena: afinidades reais primeiro por intensidade, depois gêneros exploratórios
+    bars.sort((a, b) => Number(b.matched) - Number(a.matched) || b.percent - a.percent)
+    const topBars = bars.slice(0, 5)
+
+    // Se o jogo tiver poucos rótulos, complementa com até 3 traços do perfil do jogador para contexto visual
+    if (topBars.length < 3) {
+        const fallbackGenres = Object.entries(genreWeights)
+            .filter(([, v]) => Number(v) > 0)
+            .sort((a, b) => b[1] - a[1])
+        for (const [k, v] of fallbackGenres) {
+            if (topBars.length >= 4) break
+            if (seenKeys.has(k)) continue
+            seenKeys.add(k)
+            topBars.push({
+                label: displayNames[k] || k,
+                percent: Math.min(100, Math.max(15, Math.round((Number(v) / maxGenre) * 100))),
+                matched: false,
+                kind: 'profile',
+            })
+        }
+    }
+
+    const candKeys = new Set([...rawGenres, ...rawTags].map(normalizeFeatureKey).filter(Boolean))
+    const scoredAnchors = anchors
+        .map((a) => {
+            const overlap =
+                (a.genreKeys || []).filter((k) => candKeys.has(k)).length * 2 +
+                (a.subKeys || []).filter((k) => candKeys.has(k)).length * 1.5
+            return { title: a.title, overlap, weight: Number(a.weight) || 0 }
+        })
+        .filter((a) => a.title && a.overlap > 0)
+        .sort((a, b) => b.overlap - a.overlap || b.weight - a.weight)
+
+    const matchedAnchors = scoredAnchors.slice(0, 2).map((a) => a.title)
+    const matchedLabels = topBars.filter((b) => b.matched).slice(0, 2).map((b) => b.label)
+
+    let headline = 'Combina com o estilo dos jogos mais marcantes da sua biblioteca.'
+    if (matchedLabels.length > 0 && matchedAnchors.length >= 2) {
+        headline = `Sintonia em ${matchedLabels.join(' e ')} — na mesma linha de ${matchedAnchors[0]} e ${matchedAnchors[1]}.`
+    } else if (matchedLabels.length > 0 && matchedAnchors.length === 1) {
+        headline = `Sintonia em ${matchedLabels.join(' e ')} — no mesmo espírito de ${matchedAnchors[0]}.`
+    } else if (matchedAnchors.length > 0) {
+        headline = `Selecionado pela proximidade com ${matchedAnchors.join(' e ')}.`
+    } else if (matchedLabels.length > 0) {
+        headline = `Forte afinidade com seu gosto por ${matchedLabels.join(' e ')}.`
+    }
+
+    return {
+        bars: topBars,
+        headline,
+        matchedAnchors,
     }
 }
 

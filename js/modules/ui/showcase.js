@@ -989,6 +989,13 @@ export const mountShowcaseView = (
                 }
             } else {
                 progressBlockEl.classList.add('hidden')
+                if (progressLabelEl) progressLabelEl.textContent = ''
+                if (progressPctEl) progressPctEl.textContent = ''
+                if (progressFillEl) progressFillEl.style.setProperty('--progress-pct', '0%')
+                if (remainingLabelEl) {
+                    remainingLabelEl.textContent = ''
+                    remainingLabelEl.classList.add('hidden')
+                }
             }
         }
 

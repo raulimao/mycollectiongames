@@ -359,35 +359,72 @@ export const extractShowcaseRichDetails = (rawDetailsPayload) => {
     }
 }
 
-export const computePlayProgress = (hoursPlayed, hltbMainHours) => {
+const COMPLETED_PROGRESS_STATUSES = new Set(['jogo zerado', 'zerado', 'platinado'])
+const PLAYING_PROGRESS_STATUSES = new Set(['jogando'])
+
+const normalizeProgressStatus = (status) =>
+    String(status || '')
+        .trim()
+        .toLowerCase()
+
+export const computePlayProgress = (hoursPlayed, hltbMainHours, status = '') => {
+    const normalizedStatus = normalizeProgressStatus(status)
     const played = Number(hoursPlayed)
-    if (!Number.isFinite(played) || played <= 0) return null
-
+    const hasPersonalHours = Number.isFinite(played) && played > 0
     const main = Number(hltbMainHours)
-    const roundedPlayed = Math.round(played)
+    const hasMain = Number.isFinite(main) && main > 0
+    const roundedPlayed = hasPersonalHours ? Math.round(played) : 0
+    const roundedMain = hasMain ? Math.round(main) : 0
 
-    if (Number.isFinite(main) && main > 0) {
-        const roundedMain = Math.round(main)
-        const percent = clamp(Math.round((played / main) * 100), 0, 100)
-        const completed = percent >= 100
-        return {
-            percent,
-            hoursPlayed: roundedPlayed,
-            targetHours: roundedMain,
-            completed,
-            label: completed
+    // Somente jogos efetivamente zerados/platinados podem exibir "Concluído" (100%)
+    if (COMPLETED_PROGRESS_STATUSES.has(normalizedStatus)) {
+        const label =
+            roundedPlayed > 0
                 ? `Concluído · ${roundedPlayed}h jogadas`
-                : `${roundedPlayed}h jogadas de ${roundedMain}h`,
+                : roundedMain > 0
+                  ? `Concluído · ~${roundedMain}h de história`
+                  : 'Concluído'
+        return {
+            percent: 100,
+            hoursPlayed: roundedPlayed || roundedMain,
+            targetHours: roundedMain,
+            completed: true,
+            label,
         }
     }
 
-    return {
-        percent: 100,
-        hoursPlayed: roundedPlayed,
-        targetHours: 0,
-        completed: false,
-        label: `${roundedPlayed}h jogadas`,
+    // Somente status "Jogando" com horas pessoais reais exibe progresso em campanha (nunca "Concluído")
+    if (PLAYING_PROGRESS_STATUSES.has(normalizedStatus) && hasPersonalHours) {
+        if (hasMain) {
+            if (played < main) {
+                const percent = clamp(Math.round((played / main) * 100), 1, 99)
+                return {
+                    percent,
+                    hoursPlayed: roundedPlayed,
+                    targetHours: roundedMain,
+                    completed: false,
+                    label: `${roundedPlayed}h jogadas de ${roundedMain}h`,
+                }
+            }
+            return {
+                percent: 100,
+                hoursPlayed: roundedPlayed,
+                targetHours: roundedMain,
+                completed: false,
+                label: `${roundedPlayed}h jogadas (história ~${roundedMain}h)`,
+            }
+        }
+        return {
+            percent: 100,
+            hoursPlayed: roundedPlayed,
+            targetHours: 0,
+            completed: false,
+            label: `${roundedPlayed}h jogadas`,
+        }
     }
+
+    // Coleção, Backlog, Desejado, À venda, Vendido, etc.: nunca exibem progresso falso
+    return null
 }
 
 export const computeCostPerHour = (pricePaid, hltbMainHours) => {
@@ -401,7 +438,10 @@ export const computeCostPerHour = (pricePaid, hltbMainHours) => {
     return `R$ ${perHour.toFixed(2).replace('.', ',')}/h`
 }
 
-export const computeRemainingHoursLabel = (hoursPlayed, hltbMainHours) => {
+export const computeRemainingHoursLabel = (hoursPlayed, hltbMainHours, status = '') => {
+    if (!PLAYING_PROGRESS_STATUSES.has(normalizeProgressStatus(status))) {
+        return null
+    }
     const played = Number(hoursPlayed)
     const main = Number(hltbMainHours)
     if (!Number.isFinite(played) || !Number.isFinite(main) || played <= 0 || main <= 0) {
@@ -484,17 +524,11 @@ const extractLocalGenres = (game) => {
     return genres
 }
 
-const extractHoursPlayed = (game) => {
+// Lê exclusivamente horas pessoais explícitas (hours_played).
+// Nunca lê game.playtime (média comunitária RAWG) nem tags Time:Xh (poluídas pelo fallback RAWG em main.js).
+const extractPersonalHoursPlayed = (game) => {
     const direct = Number(game?.hours_played)
-    if (Number.isFinite(direct) && direct > 0) return direct
-    if (Array.isArray(game?.tags)) {
-        const timeTag = game.tags.find((t) => typeof t === 'string' && /^time:/i.test(t))
-        if (timeTag) {
-            const parsed = parseFloat(timeTag.replace(/^time:/i, '').replace(/h$/i, ''))
-            if (Number.isFinite(parsed) && parsed > 0) return parsed
-        }
-    }
-    return 0
+    return Number.isFinite(direct) && direct > 0 ? direct : 0
 }
 
 const formatBRL = (value) => {
@@ -535,9 +569,10 @@ export const buildShowcaseItemModel = (game, index = 0, { isSharedMode = false }
         ? sanitizeSynopsisText(safeGame.notes, 160)
         : null
 
-    const hoursPlayed = extractHoursPlayed(safeGame)
-    const playProgress = computePlayProgress(hoursPlayed, hltb.main)
-    const remainingHoursLabel = computeRemainingHoursLabel(hoursPlayed, hltb.main)
+    const safeStatus = String(safeGame.status || 'Coleção').trim() || 'Coleção'
+    const hoursPlayed = extractPersonalHoursPlayed(safeGame)
+    const playProgress = computePlayProgress(hoursPlayed, hltb.main, safeStatus)
+    const remainingHoursLabel = computeRemainingHoursLabel(hoursPlayed, hltb.main, safeStatus)
     const highlightBadge = resolveVaultHighlightBadge(safeGame)
     const genres = extractLocalGenres(safeGame)
     const mc = Number(safeGame.metacritic)
@@ -546,7 +581,7 @@ export const buildShowcaseItemModel = (game, index = 0, { isSharedMode = false }
         indexLabel,
         title: String(safeGame.title || 'Sem título').trim() || 'Sem título',
         platform: String(safeGame.platform || 'Outros').trim() || 'Outros',
-        status: String(safeGame.status || 'Coleção').trim() || 'Coleção',
+        status: safeStatus,
         metacritic: Number.isFinite(mc) && mc > 0 ? Math.round(mc) : null,
         hltb,
         genres,

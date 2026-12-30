@@ -643,7 +643,7 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         expect(tracker.interceptedRequests.length).toBe(tracker.supabaseRequests.length)
     })
 
-    test('5. Hub Descoberta DNA 2026: teaser slim em Desejados, 1 call cold start, lazy tracks, 4 ações (+Desejados, Já Tenho, Não é pra mim, Ver na Game TV) e Modal Radar', async ({
+    test('5. Hub Descoberta DNA 16.1 (Editorial Cinema × Precision Tech): 0 jargão IA, Hero Y<=170px, preferredPlatform, Queue, Undo 5s não-destrutivo e Dossiê 16:9', async ({
         page,
     }) => {
         const pageErrors = []
@@ -653,7 +653,36 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             if (msg.type() === 'error') consoleErrors.push(msg.text())
         })
 
-        const { tracker } = await setupMockSupabase(page)
+        const { tracker } = await setupMockSupabase(page, {
+            extraGames: [
+                {
+                    id: 'game-e2e-p5r',
+                    user_id: 'user-e2e-1',
+                    title: 'Persona 5 Royal',
+                    platform: 'PlayStation 5',
+                    status: 'Platinado',
+                    price_paid: 199.9,
+                    price_sold: 0,
+                    metacritic: 95,
+                    image_url: 'https://img.local/p5r.png',
+                    tags: ['Genre:RPG', 'Sub:JRPG', 'hltb:main:101h'],
+                    created_at: '2026-01-14T12:00:00Z',
+                },
+                {
+                    id: 'game-e2e-oot3d',
+                    user_id: 'user-e2e-1',
+                    title: 'The Legend of Zelda: Ocarina of Time 3D',
+                    platform: 'Nintendo Switch',
+                    status: 'Zerado',
+                    price_paid: 150.0,
+                    price_sold: 0,
+                    metacritic: 94,
+                    image_url: 'https://img.local/oot3d.png',
+                    tags: ['Genre:Adventure', 'Genre:Action', 'hltb:main:27h'],
+                    created_at: '2026-01-15T12:00:00Z',
+                },
+            ],
+        })
         await page.route('**/proxy/youtube', (route) =>
             route.fulfill({
                 status: 200,
@@ -665,64 +694,141 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             route.fulfill({ status: 200, contentType: 'application/javascript', body: '' })
         )
 
+        await page.setViewportSize({ width: 1440, height: 900 })
         await page.goto('/')
         await expect(page.locator('#globalLoader')).toHaveClass(/hidden/, { timeout: 15000 })
         await expect(page.locator('#appContainer')).toBeVisible()
 
-        // 5a. Aba Desejados limpa com banner-atalho slim (#wishlistDiscoverTeaser) e cards na 1ª dobra
+        // 5a. Aba Desejados limpa com teaser Precision Tech (sem fa-wand-magic-sparkles / fa-dna)
         await page.click('#desktopSidebar .tab-btn[data-tab="wishlist"]')
         await expect(page.locator('#wishlistDiscoverTeaser')).toBeVisible()
+        await expect(page.locator('#wishlistDiscoverTeaser .fa-wand-magic-sparkles, #wishlistDiscoverTeaser .fa-dna')).toHaveCount(0)
         await expect(page.locator('#discoverHubSection')).toHaveCount(0)
         await expect(page.locator('.game-card', { hasText: 'Metroid Prime 4' })).toBeVisible()
 
-        // 5b. Clicar em 'Abrir Descoberta DNA' abre o novo Hub dedicado
+        // 5b. Abrir Hub Descoberta DNA: barra 1 linha, Hero Y <= 170px, 0 jargão IA, 0 ícones clichês
         await page.click('#btnOpenDiscoverFromWishlist')
         await expect(page.locator('#discoverHubSection')).toBeVisible()
-        await expect(page.locator('.dna-profile-panel')).toBeVisible()
+        await expect(page.locator('#dnaCommandBar')).toBeVisible()
         await expect(page.locator('#dnaHeroCard')).toBeVisible({ timeout: 10000 })
 
-        // Cold start otimizado: exatamente 1 chamada /proxy/rawg/discover com exclude_additions: true e slug oficial RPG
+        // Cold start otimizado: 1 chamada imediata /proxy/rawg/discover (page=1) antes do prefetch preditivo ocioso
         expect(tracker.discoverCalls.length).toBe(1)
         expect(tracker.discoverCalls[0].exclude_additions).toBe(true)
         expect(String(tracker.discoverCalls[0].genres || '')).toContain('role-playing-games-rpg')
         expect(String(tracker.discoverCalls[0].genres || '')).not.toMatch(/(?:^|,)role-playing-games(?:,|$)/)
 
-        // Hero Match #1 com score calibrado >= 75% e explicação rastreável real
-        const heroMatchText = await page.locator('#dnaHeroCard .dna-match-badge').innerText()
-        const heroScore = Number(heroMatchText.replace(/[^0-9]/g, ''))
-        expect(heroScore).toBeGreaterThanOrEqual(75)
-        await expect(page.locator('#dnaHeroCard .dna-hero-reason')).toContainText(/Elden Ring|Zelda/)
+        const antiAiAndGeom = await page.evaluate(() => {
+            const hub = document.getElementById('discoverHubSection')
+            const hero = document.getElementById('dnaHeroCard')
+            const text = hub?.textContent || ''
+            const clicheIcons = hub?.querySelectorAll('.fa-wand-magic-sparkles, .fa-dna, .fa-brain, .fa-crown').length || 0
+            return {
+                heroTopY: Math.round(hero?.getBoundingClientRect().top || 999),
+                hasJargon: /rocchio|jogos-âncora|base de calibração|match #1 do dia/i.test(text),
+                clicheIcons,
+                profilePopoverInitiallyHidden: document.getElementById('dnaProfilePopover')?.classList.contains('hidden'),
+            }
+        })
+        expect(antiAiAndGeom.heroTopY).toBeLessThanOrEqual(170)
+        expect(antiAiAndGeom.hasJargon).toBe(false)
+        expect(antiAiAndGeom.clicheIcons).toBe(0)
+        expect(antiAiAndGeom.profilePopoverInitiallyHidden).toBe(true)
 
-        // Badge de plataforma honesto: Silksong mostra 'Nintendo Switch +2' e Factorio (só PC) NÃO fabrica 'Nintendo Switch'
-        const silksongEl = page.locator('#discoverHubSection [data-dna-action="open-modal"]', { hasText: 'Hollow Knight: Silksong' }).first()
+        // Popover "Seu Perfil" abre sob demanda com linguagem humana
+        await page.click('#btnToggleDnaProfile')
+        await expect(page.locator('#dnaProfilePopover')).not.toHaveClass(/hidden/)
+        await expect(page.locator('#dnaProfilePopover')).not.toContainText(/rocchio|jogos-âncora|calibração/i)
+        await page.click('#btnToggleDnaProfile')
+        await expect(page.locator('#dnaProfilePopover')).toHaveClass(/hidden/)
+
+        // Hero com afinidade >= 75%, explicação rastreável e miniaturas clicáveis de screenshots (Bug #8)
+        const heroMatchText = await page.locator('#dnaHeroCard .dna-match-badge').innerText()
+        expect(Number(heroMatchText.replace(/[^0-9]/g, ''))).toBeGreaterThanOrEqual(75)
+        await expect(page.locator('#dnaHeroCard .dna-hero-reason')).toContainText(/Elden Ring|Zelda|Persona 5 Royal|Ocarina of Time/)
+
+        // Micro-Patch 16.1c: diversificação dos motivos "Porque..." + fileira alinhada às colunas (zero órfãos)
+        const diversityAndAlign = await page.evaluate(() => {
+            const grid = document.getElementById('dnaCardsGrid')
+            const cards = [...document.querySelectorAll('#dnaCardsGrid .dna-card')]
+            const cols = grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length : 1
+            const reasons = [
+                document.querySelector('#dnaHeroCard .dna-hero-reason')?.textContent?.trim(),
+                ...cards.map((c) => c.querySelector('.dna-card-reason')?.textContent?.trim()),
+            ].filter(Boolean)
+            const invalidZerouOnPlaying = reasons.some((r) => /zerou.*Tears of the Kingdom/i.test(r))
+            return {
+                cardCount: cards.length,
+                cols,
+                aligned: cols <= 1 || cards.length % cols === 0,
+                uniqueReasonsCount: new Set(reasons).size,
+                invalidZerouOnPlaying,
+            }
+        })
+        expect(diversityAndAlign.aligned).toBe(true)
+        expect(diversityAndAlign.uniqueReasonsCount).toBeGreaterThanOrEqual(3)
+        expect(diversityAndAlign.invalidZerouOnPlaying).toBe(false)
+
+        // Micro-Patch 16.1c: Infinite Scroll automático no #dnaLoadSentinel sem clique e preservando data-sentinel="keep-dna-scroll"
+        const cardsBeforeScroll = diversityAndAlign.cardCount
+        await page.evaluate(() => {
+            const firstCard = document.querySelector('#dnaCardsGrid .dna-card')
+            if (firstCard) firstCard.dataset.sentinel = 'keep-dna-scroll'
+            window.scrollTo(0, document.documentElement.scrollHeight)
+        })
+        await expect
+            .poll(async () => await page.locator('#dnaCardsGrid .dna-card').count(), { timeout: 8000 })
+            .toBeGreaterThan(cardsBeforeScroll)
+        await expect(page.locator('#dnaCardsGrid .dna-card[data-sentinel="keep-dna-scroll"]')).toHaveCount(1)
+        await page.evaluate(() => window.scrollTo(0, 0))
+
+        const heroShots = page.locator('#dnaHeroCard .dna-hero-shot-thumb')
+        expect(await heroShots.count()).toBeGreaterThanOrEqual(2)
+        const beforeHeroSrc = await page.locator('#dnaHeroMainImg').getAttribute('src')
+        await heroShots.nth(1).click()
+        await expect(page.locator('#dnaHeroMainImg')).not.toHaveAttribute('src', beforeHeroSrc || '')
+
+        // Discovery Queue: avançar destaque no Hero (›) sem destruir os demais cards da grade
+        const heroTitleBeforeQueue = await page.locator('#dnaHeroCard .dna-hero-title').innerText()
+        await page.click('#dnaHeroCard [data-dna-action="queue-next"]')
+        await expect(page.locator('#dnaHeroCard .dna-hero-title')).not.toHaveText(heroTitleBeforeQueue)
+        await page.click('#dnaHeroCard [data-dna-action="queue-prev"]')
+        await expect(page.locator('#dnaHeroCard .dna-hero-title')).toHaveText(heroTitleBeforeQueue)
+
+        // Badge de plataforma honesto: Silksong mostra 'Nintendo Switch +2' e Factorio (só PC) nunca fabrica 'Nintendo Switch'
+        const silksongEl = page.locator('#discoverHubSection article', { hasText: 'Hollow Knight: Silksong' }).first()
         await expect(silksongEl).toBeVisible()
         await expect(silksongEl.locator('.rec-platform-badge')).toContainText('Nintendo Switch +2')
 
-        const factorioEl = page.locator('#discoverHubSection [data-dna-action="open-modal"]', { hasText: 'Factorio: Space Age' }).first()
+        // Micro-Patch 16.1b: Deduplicação inteligente de remakes/versões base (Persona 5 Royal -> exclui Persona 5; Ocarina of Time 3D -> exclui Ocarina of Time (1998))
+        await expect(page.locator('#discoverHubSection article', { hasText: /^Persona 5$/i })).toHaveCount(0)
+        await expect(page.locator('#discoverHubSection article', { hasText: 'Ocarina of Time (1998)' })).toHaveCount(0)
+
+        const factorioEl = page.locator('#discoverHubSection article', { hasText: 'Factorio: Space Age' }).first()
         await expect(factorioEl).toBeVisible()
         await expect(factorioEl.locator('.rec-platform-badge')).toContainText('PC')
         await expect(factorioEl.locator('.rec-platform-badge')).not.toContainText('Nintendo Switch')
 
-        // 5c. Lazy Tracks sob demanda (Novos Horizontes, Clássicos 85+, Pérolas Indie) + filtro de plataforma
+        // 5c. Bug #2: filtrar explicitamente por PlayStation 5 prioriza 'PlayStation 5 +2' em Silksong (multiplataforma)
+        await page.selectOption('#dnaPlatformSelect', 'PlayStation 5')
+        await expect(page.locator('#dnaHeroCard')).toBeVisible({ timeout: 8000 })
+        const silksongPs5 = page.locator('#discoverHubSection article', { hasText: 'Hollow Knight: Silksong' }).first()
+        await expect(silksongPs5.locator('.rec-platform-badge')).toContainText('PlayStation 5 +2')
+
+        // Lazy Tracks sob demanda + retorno para 'owned' / 'top'
         await page.click('[data-dna-action="select-track"][data-dna-track="discovery"]')
         await expect(page.locator('#dnaHeroCard')).toBeVisible({ timeout: 8000 })
-        expect(tracker.discoverCalls.length).toBeGreaterThanOrEqual(2)
-
         await page.click('[data-dna-action="select-track"][data-dna-track="essentials"]')
         await expect(page.locator('#dnaHeroCard')).toBeVisible({ timeout: 8000 })
-
         await page.click('[data-dna-action="select-track"][data-dna-track="indie"]')
         await expect(page.locator('#dnaHeroCard')).toBeVisible({ timeout: 8000 })
-
-        await page.click('[data-dna-action="select-platform"][data-dna-platform="PlayStation 5"]')
-        await expect(page.locator('#dnaHeroCard')).toBeVisible({ timeout: 8000 })
-        await page.click('[data-dna-action="select-platform"][data-dna-platform="owned"]')
+        await page.selectOption('#dnaPlatformSelect', 'owned')
         await page.click('[data-dna-action="select-track"][data-dna-track="top"]')
         await expect(page.locator('#dnaHeroCard')).toBeVisible({ timeout: 8000 })
 
-        // 5d. Ação '+ Desejados' em Hollow Knight: Silksong -> POST games status='Desejado'
+        // 5d. Ação '+ Desejados' em Hollow Knight: Silksong -> POST games status='Desejado' com Nintendo Switch
         const silksongWishlistBtn = page
-            .locator('#discoverHubSection [data-dna-action="open-modal"]', { hasText: 'Hollow Knight: Silksong' })
+            .locator('#discoverHubSection article', { hasText: 'Hollow Knight: Silksong' })
             .first()
             .locator('[data-dna-action="add-wishlist"]')
         await silksongWishlistBtn.click()
@@ -733,8 +839,8 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         expect(wishMutation.body[0].title).toBe('Hollow Knight: Silksong')
         expect(wishMutation.body[0].platform).toBe('Nintendo Switch')
 
-        // 5e. Ação 'Já Tenho' em Astral Chain 2 -> POST games status='Coleção' e remove card
-        const astralEl = page.locator('#discoverHubSection [data-dna-action="open-modal"]', { hasText: 'Astral Chain 2' }).first()
+        // 5e. Ação 'Já Tenho' em Astral Chain 2 -> POST games status='Coleção' e remoção não-destrutiva
+        const astralEl = page.locator('#discoverHubSection article', { hasText: 'Astral Chain 2' }).first()
         await expect(astralEl).toBeVisible()
         await astralEl.locator('[data-dna-action="mark-owned"]').click()
         await expect
@@ -743,11 +849,42 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         const ownedMutation = tracker.mutations.find((m) => m.method === 'POST' && m.table === 'games' && m.body[0]?.status === 'Coleção')
         expect(ownedMutation.body[0].title).toBe('Astral Chain 2')
 
-        // 5f. Ação 'Não é pra mim' em Blue Prince -> grava Rocchio meta e remove card
-        const blueEl = page.locator('#discoverHubSection [data-dna-action="open-modal"]', { hasText: 'Blue Prince' }).first()
+        // 5f. Bug #6 + Micro-Patch 16.1b (Micro-popover Dispensar: neutra vs negativa + Undo 5s não-destrutivo)
+        await page.evaluate(() => {
+            const keepCard = [...document.querySelectorAll('#dnaCardsGrid .dna-card')].find(
+                (el) => !(el.textContent || '').includes('Blue Prince')
+            )
+            if (keepCard) keepCard.dataset.sentinel = 'keep-dna-card'
+        })
+        const blueEl = page.locator('#dnaCardsGrid .dna-card', { hasText: 'Blue Prince' }).first()
         await expect(blueEl).toBeVisible()
+
+        // 1) Dispensa neutra ('Já joguei / Outra versão'): grava em recommender_ignored, NÃO grava em recommender_ignored_meta
         await blueEl.locator('[data-dna-action="ignore-rec"]').click()
+        await expect(page.locator('#dnaDismissPopover')).toBeVisible()
+        await page.click('#dnaDismissPopover [data-dna-dismiss-mode="neutral"]')
         await expect(blueEl).toHaveCount(0)
+        // Prova de remoção não-destrutiva: o card vizinho não foi recriado
+        await expect(page.locator('#dnaCardsGrid .dna-card[data-sentinel="keep-dna-card"]')).toHaveCount(1)
+        const neutralState = await page.evaluate(() => ({
+            ids: JSON.parse(localStorage.getItem('recommender_ignored') || '[]'),
+            meta: JSON.parse(localStorage.getItem('recommender_ignored_meta') || '[]'),
+        }))
+        expect(neutralState.ids).toContain(91002)
+        expect(neutralState.meta.some((m) => m.id === 91002)).toBe(false)
+
+        // Toast Undo 5s restaura Blue Prince e limpa recommender_ignored
+        await expect(page.locator('#dnaUndoToast')).toContainText('perfil mantido')
+        await page.click('#btnDnaUndoDismiss')
+        await expect(page.locator('#dnaCardsGrid .dna-card', { hasText: 'Blue Prince' })).toHaveCount(1)
+        const afterUndoIds = await page.evaluate(() => JSON.parse(localStorage.getItem('recommender_ignored') || '[]'))
+        expect(afterUndoIds).not.toContain(91002)
+
+        // 2) Dispensa negativa ('Não faz meu estilo'): grava em recommender_ignored E em recommender_ignored_meta
+        await page.locator('#dnaCardsGrid .dna-card', { hasText: 'Blue Prince' }).first().locator('[data-dna-action="ignore-rec"]').click()
+        await expect(page.locator('#dnaDismissPopover')).toBeVisible()
+        await page.click('#dnaDismissPopover [data-dna-dismiss-mode="negative"]')
+        await expect(page.locator('#dnaCardsGrid .dna-card', { hasText: 'Blue Prince' })).toHaveCount(0)
         const ignoredState = await page.evaluate(() => ({
             ids: JSON.parse(localStorage.getItem('recommender_ignored') || '[]'),
             meta: JSON.parse(localStorage.getItem('recommender_ignored_meta') || '[]'),
@@ -755,14 +892,35 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         expect(ignoredState.ids).toContain(91002)
         expect(ignoredState.meta.some((m) => m.id === 91002)).toBe(true)
 
-        // 5g. Modal #recRadarModal 2026: capa íntegra, navegação ArrowRight, zero iframe start=600 e 'Ver na Game TV'
-        await page.locator('#dnaHeroCard').click()
+        // 5g. Novo Dossiê Modal #recRadarModal: banner 16:9, sinopse /proxy/rawg/details, screenshots, barras afinidade (0 canvas), ArrowRight + foco no Escape + Ver na Game TV
+        const triggerBtn = page.locator('#dnaHeroCard [data-dna-action="open-modal"]').first()
+        await triggerBtn.click()
         await expect(page.locator('#recRadarModal')).not.toHaveClass(/hidden/)
+        await expect(page.locator('#recRadarModal canvas')).toHaveCount(0)
         await expect(page.locator('#recRadarModal iframe[src*="start=600"]')).toHaveCount(0)
+        await expect(page.locator('#recRadarSynopsis')).not.toContainText('Carregando sinopse', { timeout: 6000 })
+        await expect(page.locator('#recRadarAffinityBars .rec-affinity-row').first()).toBeVisible()
+
+        const bannerRatio = await page.evaluate(() => {
+            const img = document.getElementById('recRadarBannerImg')
+            const r = img?.getBoundingClientRect()
+            return r ? r.width / Math.max(1, r.height) : 0
+        })
+        expect(bannerRatio).toBeGreaterThan(1.4)
+
         const firstModalTitle = await page.locator('#recRadarTitle').innerText()
         await page.keyboard.press('ArrowRight')
         await expect(page.locator('#recRadarTitle')).not.toHaveText(firstModalTitle)
 
+        // Escape fecha modal e restaura foco fora do modal (não fica preso em #btnRecRadarClose)
+        await page.keyboard.press('Escape')
+        await expect(page.locator('#recRadarModal')).toHaveClass(/hidden/)
+        const focusedInsideModal = await page.evaluate(() => Boolean(document.activeElement?.closest?.('#recRadarModal')))
+        expect(focusedInsideModal).toBe(false)
+
+        // Reabre e aciona 'Ver na Game TV'
+        await triggerBtn.click()
+        await expect(page.locator('#recRadarModal')).not.toHaveClass(/hidden/)
         await page.click('#recRadarTvBtn')
         await expect(page.locator('#recRadarModal')).toHaveClass(/hidden/)
         await expect(page.locator('#gameTVModal')).toBeVisible({ timeout: 10000 })
@@ -962,6 +1120,12 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await page.click('#viewModeToggle [data-view-mode="grid"]')
         await expect(page.locator('#showcaseStage')).toHaveCount(0)
         await expect(page.locator('#gamesContainer')).not.toHaveClass(/is-showcase-mode/)
+
+        // Fase 16.1: Descoberta DNA e teaser de Desejados 100% ocultos no Modo Visitante
+        await expect(page.locator('#desktopSidebar .tab-btn[data-tab="discover"]')).toBeHidden()
+        await expect(page.locator('#discoverHubSection')).toHaveCount(0)
+        await page.click('#desktopSidebar .tab-btn[data-tab="wishlist"]')
+        await expect(page.locator('#wishlistDiscoverTeaser')).toHaveCount(0)
 
         expect(pageErrors).toEqual([])
         expect(consoleErrors).toEqual([])
@@ -1424,6 +1588,27 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             expect(fbModalMetrics.closeH).toBeGreaterThanOrEqual(40)
             await page.click('#btnFeedbackClose')
 
+            // 8g2. Fase 16.1 — Descoberta DNA Mobile: Hero + CTA '+ Desejados' na 1ª dobra, 0px overflow e alvos táteis >= 44px
+            await page.click('#mobileBottomNav [data-mobile-action="open-more"]')
+            await expect(page.locator('#mobileMoreSheet')).not.toHaveClass(/hidden/)
+            await page.click('#mobileMoreSheet [data-sheet-tab="discover"]')
+            await expect(page.locator('#dnaHeroCard')).toBeVisible({ timeout: 10000 })
+            const mobileDnaMetrics = await page.evaluate(() => {
+                const title = document.querySelector('#dnaHeroCard .dna-hero-title')?.getBoundingClientRect()
+                const cta = document.querySelector('#dnaHeroCard [data-dna-action="add-wishlist"]')?.getBoundingClientRect()
+                return {
+                    docScrollWidth: document.documentElement.scrollWidth,
+                    innerWidth: window.innerWidth,
+                    titleTop: Math.round(title?.top || 9999),
+                    ctaTop: Math.round(cta?.top || 9999),
+                    ctaHeight: Math.round(cta?.height || 0),
+                }
+            })
+            expect(mobileDnaMetrics.docScrollWidth).toBeLessThanOrEqual(mobileDnaMetrics.innerWidth)
+            expect(mobileDnaMetrics.titleTop).toBeLessThan(viewport.height - 68)
+            expect(mobileDnaMetrics.ctaTop).toBeLessThan(viewport.height - 68)
+            expect(mobileDnaMetrics.ctaHeight).toBeGreaterThanOrEqual(44)
+
             // 8h. Modo Visitante (?u=alice_gamer): zero vazamento HLTB em mini-tags, fita completa e HLTB 2x2 visível
             await page.goto('http://localhost:5500/?u=alice_gamer')
             await expect(page.locator('#globalLoader')).toHaveClass(/hidden/, { timeout: 15000 })
@@ -1717,14 +1902,18 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
                 user_id: userId,
                 title: `Spatial Odyssey ${num}`,
                 platform: platforms[idx % platforms.length],
-                status: idx === 0 ? 'Jogando' : idx % 4 === 0 ? 'Platinado' : 'Zerado',
+                status: idx === 0 ? 'Jogando' : idx === 4 ? 'Coleção' : idx % 4 === 0 ? 'Platinado' : 'Zerado',
                 price_paid: 179.9 + idx * 5,
                 price_sold: 0,
                 hours_played: idx === 0 ? 18 : 0,
+                playtime: idx === 4 ? 12 : 0,
                 notes: idx === 0 ? 'Edição de colecionador autografada.' : '',
                 metacritic: idx === 0 ? 91 : 82 + (idx % 16),
                 image_url: idx === 0 ? makeLandscapeSvgDataUri('#BLUD HORIZONTAL') : makePortraitSvgDataUri(`ODYSSEY ${num}`),
-                tags: ['Genre:Action', 'Genre:RPG', 'hltb:main:28h', 'hltb:extras:42h', 'FÍSICO', 'COMPLETO'],
+                tags:
+                    idx === 4
+                        ? ['Genre:Action', 'Genre:RPG', 'Time:12h', 'hltb:main:28h', 'FÍSICO']
+                        : ['Genre:Action', 'Genre:RPG', 'hltb:main:28h', 'hltb:extras:42h', 'FÍSICO', 'COMPLETO'],
                 created_at: `2026-01-${String((idx % 28) + 1).padStart(2, '0')}T12:00:00Z`,
             }
         })
@@ -1849,7 +2038,7 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             await page.keyboard.press('Escape')
             await expect(page.locator('#showcaseStage')).not.toHaveClass(/is-cinema-mode/)
 
-            // Troca Rápida de Status (#showcaseStatusSelect) envia PATCH games sem desmontar Vitrine
+            // Troca Rápida de Status (#showcaseStatusSelect) envia PATCH games sem desmontar Vitrine e atualiza barra para Concluído
             await page.selectOption('#showcaseStatusSelect', 'Platinado')
             await expect.poll(
                 () => tracker.mutations.filter((m) => m.method === 'PATCH' && m.table === 'games').length,
@@ -1857,6 +2046,8 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             ).toBeGreaterThanOrEqual(1)
             await expect(page.locator('#showcaseStage')).toBeVisible()
             await expect(page.locator('#showcaseStatusSelect')).toHaveValue('Platinado')
+            await expect(page.locator('#showcaseProgressLabel')).toContainText('Concluído')
+            await expect(page.locator('#showcaseRemainingLabel')).toBeHidden()
 
             // Tooltip de Preview no Trilho (#showcaseRailPreview) ao passar o mouse em #showcaseRailTrack
             const railBox = await page.locator('#showcaseRailTrack').boundingBox()
@@ -1908,6 +2099,11 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             await page.keyboard.press('ArrowDown')
             await expect(page.locator('#showcaseHudTitle')).toHaveText('Spatial Odyssey 05', { timeout: 6000 })
             await expect(page.locator('#showcaseSynopsis')).toContainText('Spatial Odyssey 05', { timeout: 6000 })
+            // Micro-Patch 16.1b: Spatial Odyssey 05 está em 'Coleção' com RAWG playtime=12 e tag Time:12h -> ZERO barra de progresso, ZERO 'Concluído' e ZERO 'Faltam ~Xh'
+            await expect(page.locator('#showcaseProgressBlock')).toBeHidden()
+            await expect(page.locator('#showcaseRemainingLabel')).toBeHidden()
+            await expect(page.locator('#showcaseDossier')).not.toContainText('Concluído')
+            await expect(page.locator('#showcaseDossier')).not.toContainText('Faltam ~')
             expect(detailsRequested.length - countBeforeBurst).toBeLessThanOrEqual(2)
 
             // Warp Aleatório (#btnShowcaseRandom) muda para outro jogo válido
