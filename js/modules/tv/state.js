@@ -9,6 +9,7 @@ import {
     TV_FAVORITES_STORAGE_KEY,
     TV_HISTORY_STORAGE_KEY,
     TV_CAPTIONS_STORAGE_KEY,
+    TV_COOLDOWN_STORAGE_KEY,
     pushHistoryEntry,
     stepHistoryBack,
     stepHistoryForward,
@@ -17,11 +18,17 @@ import {
     toggleTVFavoriteItem,
     isTVFavorite,
     buildTVFavoriteKey,
+    createEmptyCooldownStore,
+    normalizeAndPruneCooldownStore,
+    recordGameCooldown,
+    recordVideoCooldown,
 } from '../../utils/tvHelpers.js'
 import { loadSavedPipCorner } from '../pipManager.js'
 
 const DISCOVERY_FORMAT_STORAGE_KEY = 'gv_tv_discovery_format'
 const TICKER_STORAGE_KEY = 'gv_tv_ticker_visible'
+export const MAX_VIDEO_META_MAP_ITEMS = 300
+export const MAX_PLAYED_SIGNATURES_ITEMS = 500
 
 const loadSavedFavorites = () => {
     try {
@@ -36,6 +43,7 @@ const loadSavedFavorites = () => {
 }
 
 const persistFavorites = (list) => {
+    if (tvState.isSharedSession) return
     try {
         if (typeof localStorage !== 'undefined') {
             localStorage.setItem(TV_FAVORITES_STORAGE_KEY, JSON.stringify(list))
@@ -62,7 +70,32 @@ const loadSavedHistory = () => {
     return { items: [], cursor: -1 }
 }
 
+const loadSavedCooldown = () => {
+    try {
+        if (typeof localStorage !== 'undefined') {
+            const raw = JSON.parse(localStorage.getItem(TV_COOLDOWN_STORAGE_KEY) || 'null')
+            return normalizeAndPruneCooldownStore(raw)
+        }
+    } catch {
+        // Ignora JSON inválido
+    }
+    return createEmptyCooldownStore()
+}
+
+const persistCooldownStore = (store) => {
+    if (tvState.isSharedSession) return
+    try {
+        if (typeof localStorage !== 'undefined') {
+            const pruned = normalizeAndPruneCooldownStore(store)
+            localStorage.setItem(TV_COOLDOWN_STORAGE_KEY, JSON.stringify(pruned))
+        }
+    } catch {
+        // Ignora erro de quota/privacidade
+    }
+}
+
 const persistHistoryItems = (items = []) => {
+    if (tvState.isSharedSession) return
     try {
         if (typeof localStorage !== 'undefined') {
             const compact = items.slice(-MAX_PERSISTED_HISTORY_ITEMS).map((entry) => ({
@@ -128,7 +161,7 @@ const loadSavedCaptionsEnabled = () => {
     return false
 }
 
-export const MAX_RECENT_GAMES_MEMORY = 8
+export const MAX_RECENT_GAMES_MEMORY = 16
 
 export const SCOPE_META = {
     ALL: 'COFRE COMPLETO',
@@ -139,14 +172,15 @@ export const SCOPE_META = {
 
 export const tvState = {
     tvBox: null,
+    isSharedSession: false,
     currentTVChannel: 'MIX',
     currentTVScope: 'ALL',
     channelsMode: 'vault', // 'vault' | 'discover' | 'favorites'
     platformFilter: 'all',
     genreFilter: 'all',
     discoveryHydrating: false,
-    captionsEnabled: loadSavedCaptionsEnabled(),
-    discoveryFormat: loadSavedDiscoveryFormat(),
+    captionsEnabled: false,
+    discoveryFormat: 'mix',
     lastDiscoveryChannel: 'DISCOVER_DNA',
     currentZapSessionId: 0,
     isTVMuted: false,
@@ -155,7 +189,7 @@ export const tvState = {
     isPiPMode: false,
     isDocPiPActive: false,
     mainPlayerVideoId: null,
-    pipCorner: loadSavedPipCorner(),
+    pipCorner: 'bottom-right',
     isDrawerOpen: false,
     isRailCollapsed: true,
     isRadioMode: false,
@@ -166,7 +200,7 @@ export const tvState = {
     upNextGames: [],
     skippedQueueKeys: new Set(),
     customQueueOrder: null,
-    favorites: loadSavedFavorites(),
+    favorites: [],
     favoritesMarathonIdx: 0,
     videoMetaMap: {},
     discoveryPools: {},
@@ -176,7 +210,7 @@ export const tvState = {
     videoPlaylist: null,
     enteredNativeFullscreen: false,
     wasAutoPausedByMinimize: false,
-    isTickerVisible: loadSavedTickerVisible(),
+    isTickerVisible: false,
     prefetchedItem: null,
     isPrefetching: false,
     zapCounter: 0,
@@ -185,7 +219,46 @@ export const tvState = {
     playedMediaSignatures: new Set(),
     recentGameTitles: [],
     sameGameQueryOffset: {},
-    history: loadSavedHistory(),
+    shuffleBags: {},
+    cooldown: createEmptyCooldownStore(),
+    activeWatchTracker: null,
+    consecutiveFailures: 0,
+    sessionHistoryMinIndex: 0,
+    history: { items: [], cursor: -1 },
+}
+
+/**
+ * Hidrata preferências, histórico e cooldown sob demanda ao abrir a Game TV.
+ * No Modo Visitante (`?u=...`), isola 100% leitura e escrita do localStorage do dono.
+ */
+export const hydrateTVSessionStorage = ({ isSharedMode = false } = {}) => {
+    const shared = Boolean(isSharedMode)
+    tvState.isSharedSession = shared
+    tvState.consecutiveFailures = 0
+    tvState.activeWatchTracker = null
+    tvState.shuffleBags = {}
+
+    if (shared) {
+        tvState.history = { items: [], cursor: -1 }
+        tvState.sessionHistoryMinIndex = 0
+        tvState.cooldown = createEmptyCooldownStore()
+        tvState.favorites = []
+        tvState.discoveryFormat = 'mix'
+        tvState.isTickerVisible = false
+        tvState.captionsEnabled = false
+        tvState.pipCorner = 'bottom-right'
+        return
+    }
+
+    const loadedHistory = loadSavedHistory()
+    tvState.history = loadedHistory
+    tvState.sessionHistoryMinIndex = loadedHistory.items.length
+    tvState.cooldown = loadSavedCooldown()
+    tvState.favorites = loadSavedFavorites()
+    tvState.discoveryFormat = loadSavedDiscoveryFormat()
+    tvState.isTickerVisible = loadSavedTickerVisible()
+    tvState.captionsEnabled = loadSavedCaptionsEnabled()
+    tvState.pipCorner = loadSavedPipCorner()
 }
 
 const activeTimeouts = new Set()
@@ -238,13 +311,26 @@ export const clearAllTimers = () => {
 }
 
 export const recordHistoryEntry = (entry, { skipPersist = false } = {}) => {
+    const prevLen = tvState.history.items.length
+    const prevCursor = tvState.history.cursor
+    const baseLen = prevCursor >= 0 ? prevCursor + 1 : 0
+    if (prevLen === 0) tvState.sessionHistoryMinIndex = 0
     tvState.history = pushHistoryEntry(tvState.history, entry, MAX_TV_HISTORY_ITEMS)
-    if (!skipPersist) persistHistoryItems(tvState.history.items)
+    const rawNewLen = baseLen + 1
+    if (rawNewLen > MAX_TV_HISTORY_ITEMS) {
+        const dropped = rawNewLen - MAX_TV_HISTORY_ITEMS
+        tvState.sessionHistoryMinIndex = Math.max(0, tvState.sessionHistoryMinIndex - dropped)
+    }
+    if (!skipPersist && !tvState.isSharedSession) {
+        persistHistoryItems(tvState.history.items)
+    }
     return tvState.history
 }
 
 export const clearHistoryEntries = () => {
     tvState.history = { items: [], cursor: -1 }
+    tvState.sessionHistoryMinIndex = 0
+    if (tvState.isSharedSession) return tvState.history
     try {
         if (typeof localStorage !== 'undefined') localStorage.removeItem(TV_HISTORY_STORAGE_KEY)
     } catch {
@@ -253,12 +339,52 @@ export const clearHistoryEntries = () => {
     return tvState.history
 }
 
+export const addPlayedMediaSignature = (sig) => {
+    if (!sig) return
+    const clean = String(sig)
+    if (tvState.playedMediaSignatures.has(clean)) {
+        tvState.playedMediaSignatures.delete(clean)
+    }
+    tvState.playedMediaSignatures.add(clean)
+    while (tvState.playedMediaSignatures.size > MAX_PLAYED_SIGNATURES_ITEMS) {
+        const oldest = tvState.playedMediaSignatures.values().next().value
+        if (!oldest) break
+        tvState.playedMediaSignatures.delete(oldest)
+    }
+}
+
+export const saveCooldownGame = ({ titleKey = '', franchiseKey = '', skippedFast = false } = {}) => {
+    if (!titleKey) return tvState.cooldown
+    const nowSec = Math.floor(Date.now() / 1000)
+    tvState.cooldown = recordGameCooldown(tvState.cooldown, {
+        titleKey,
+        franchiseKey,
+        skippedFast: Boolean(skippedFast),
+        nowSec,
+    })
+    persistCooldownStore(tvState.cooldown)
+    return tvState.cooldown
+}
+
+export const saveCooldownVideo = ({ videoId = '', status = 'w' } = {}) => {
+    if (!videoId) return tvState.cooldown
+    const nowSec = Math.floor(Date.now() / 1000)
+    tvState.cooldown = recordVideoCooldown(tvState.cooldown, {
+        videoId,
+        status,
+        nowSec,
+    })
+    persistCooldownStore(tvState.cooldown)
+    return tvState.cooldown
+}
+
 export const mergeVideoMetadata = (videos = []) => {
     if (!Array.isArray(videos) || videos.length === 0) return tvState.videoMetaMap
     for (const v of videos) {
         if (!v || !v.id) continue
         const cleanId = String(v.id).trim()
         if (!cleanId) continue
+        if (cleanId in tvState.videoMetaMap) delete tvState.videoMetaMap[cleanId]
         tvState.videoMetaMap[cleanId] = {
             id: cleanId,
             title: String(v.title || '').trim().slice(0, 140),
@@ -268,6 +394,13 @@ export const mergeVideoMetadata = (videos = []) => {
             thumbnail:
                 String(v.thumbnail || '').trim() ||
                 `https://i.ytimg.com/vi/${encodeURIComponent(cleanId)}/hqdefault.jpg`,
+        }
+    }
+    const keys = Object.keys(tvState.videoMetaMap)
+    if (keys.length > MAX_VIDEO_META_MAP_ITEMS) {
+        const overflow = keys.length - MAX_VIDEO_META_MAP_ITEMS
+        for (let i = 0; i < overflow; i += 1) {
+            delete tvState.videoMetaMap[keys[i]]
         }
     }
     return tvState.videoMetaMap
@@ -281,7 +414,9 @@ export const isCurrentFavorite = (item) => {
 }
 
 export const toggleFavorite = (item, isSharedMode = false) => {
-    if (isSharedMode) return { ok: false, added: false, favorites: tvState.favorites }
+    if (isSharedMode || tvState.isSharedSession) {
+        return { ok: false, added: false, favorites: tvState.favorites }
+    }
     const key = buildTVFavoriteKey(item)
     if (!key) return { ok: false, added: false, favorites: tvState.favorites }
     const wasFav = isTVFavorite(tvState.favorites, key)
@@ -291,6 +426,8 @@ export const toggleFavorite = (item, isSharedMode = false) => {
 }
 
 export const goHistoryBack = () => {
+    const minIdx = Math.max(0, Number(tvState.sessionHistoryMinIndex) || 0)
+    if (tvState.history.cursor <= minIdx) return null
     const res = stepHistoryBack(tvState.history)
     tvState.history = res.state
     return res.entry
@@ -327,12 +464,14 @@ export const setDiscoveryFormat = (filterKey) => {
     const normalized = normalizeDiscoveryFormatFilter(filterKey)
     tvState.discoveryFormat = normalized
     tvState.prefetchedItem = null
-    try {
-        if (typeof localStorage !== 'undefined') {
-            localStorage.setItem(DISCOVERY_FORMAT_STORAGE_KEY, normalized)
+    if (!tvState.isSharedSession) {
+        try {
+            if (typeof localStorage !== 'undefined') {
+                localStorage.setItem(DISCOVERY_FORMAT_STORAGE_KEY, normalized)
+            }
+        } catch {
+            // Ignora erro de quota/privacidade do localStorage
         }
-    } catch {
-        // Ignora erro de quota/privacidade do localStorage
     }
     return normalized
 }
@@ -340,12 +479,14 @@ export const setDiscoveryFormat = (filterKey) => {
 export const setTickerVisiblePref = (visible) => {
     const next = Boolean(visible)
     tvState.isTickerVisible = next
-    try {
-        if (typeof localStorage !== 'undefined') {
-            localStorage.setItem(TICKER_STORAGE_KEY, next ? 'true' : 'false')
+    if (!tvState.isSharedSession) {
+        try {
+            if (typeof localStorage !== 'undefined') {
+                localStorage.setItem(TICKER_STORAGE_KEY, next ? 'true' : 'false')
+            }
+        } catch {
+            // Ignora erro de quota/privacidade
         }
-    } catch {
-        // Ignora erro de quota/privacidade
     }
     return next
 }
@@ -353,12 +494,14 @@ export const setTickerVisiblePref = (visible) => {
 export const setCaptionsEnabledPref = (enabled) => {
     const next = Boolean(enabled)
     tvState.captionsEnabled = next
-    try {
-        if (typeof localStorage !== 'undefined') {
-            localStorage.setItem(TV_CAPTIONS_STORAGE_KEY, next ? '1' : '0')
+    if (!tvState.isSharedSession) {
+        try {
+            if (typeof localStorage !== 'undefined') {
+                localStorage.setItem(TV_CAPTIONS_STORAGE_KEY, next ? '1' : '0')
+            }
+        } catch {
+            // Ignora erro de quota/privacidade
         }
-    } catch {
-        // Ignora erro de quota/privacidade
     }
     return next
 }
@@ -385,10 +528,31 @@ export const resetSessionOnClose = () => {
     tvState.customQueueOrder = null
     tvState.discoveryPools = {}
     tvState.addedDiscoveryKeys = new Set()
+    tvState.epgSchedule = {}
+    tvState.sameGameQueryOffset = {}
+    tvState.shuffleBags = {}
+    tvState.activeWatchTracker = null
+    tvState.consecutiveFailures = 0
     tvState.lastManualSeekAt = 0
     tvState.galleryState = null
     tvState.videoPlaylist = null
     tvState.enteredNativeFullscreen = false
     tvState.wasAutoPausedByMinimize = false
     tvState.tvBox = null
+    // Poda caches de sessão em RAM para evitar crescimento ilimitado em longas jornadas
+    const metaKeys = Object.keys(tvState.videoMetaMap)
+    if (metaKeys.length > Math.floor(MAX_VIDEO_META_MAP_ITEMS / 2)) {
+        const toDrop = metaKeys.length - Math.floor(MAX_VIDEO_META_MAP_ITEMS / 2)
+        for (let i = 0; i < toDrop; i += 1) {
+            delete tvState.videoMetaMap[metaKeys[i]]
+        }
+    }
+    if (tvState.isSharedSession) {
+        tvState.history = { items: [], cursor: -1 }
+        tvState.sessionHistoryMinIndex = 0
+        tvState.cooldown = createEmptyCooldownStore()
+        tvState.playedMediaSignatures.clear()
+        tvState.recentGameTitles = []
+        tvState.isSharedSession = false
+    }
 }

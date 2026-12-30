@@ -18,6 +18,7 @@ import { appStore } from './store.js'
 import { openGameDetails, showToast } from './ui.js'
 import {
     tvState,
+    hydrateTVSessionStorage,
     clearAllTimers,
     hasNamedTimer,
     recordHistoryEntry,
@@ -70,6 +71,7 @@ import {
     jumpGallerySlide,
     activatePlaylistFromResult,
     playPlaylistStep,
+    finalizeActiveWatch,
     renderTVResult,
     playNext,
 } from './tv/playerEngine.js'
@@ -78,6 +80,7 @@ import {
     addDiscoveryGameToWishlist,
     dismissDiscoveryGame,
     clearTVDiscoveryCache,
+    invalidateDiscoveryCaches,
 } from './tv/discovery.js'
 import {
     mountTVShell,
@@ -86,7 +89,13 @@ import {
     handleNativeFullscreenChange,
 } from './tv/uiShell.js'
 
-export { fetchDiscoveryPool, addDiscoveryGameToWishlist, dismissDiscoveryGame, clearTVDiscoveryCache }
+export {
+    fetchDiscoveryPool,
+    addDiscoveryGameToWishlist,
+    dismissDiscoveryGame,
+    clearTVDiscoveryCache,
+    invalidateDiscoveryCaches,
+}
 
 const CHANNEL_KEYS = Object.keys(ALL_TV_CHANNELS)
 let globalListenersAttached = false
@@ -154,6 +163,7 @@ const setGlobalListeners = (attach) => {
 }
 
 const teardownSession = () => {
+    finalizeActiveWatch({ reason: 'close' })
     setGlobalListeners(false)
     abortDiscoveryPreviewHydration()
     clearTVMediaSession()
@@ -167,6 +177,7 @@ const teardownSession = () => {
 }
 
 const mountTVSession = () => {
+    hydrateTVSessionStorage({ isSharedMode: Boolean(appStore.get().isSharedMode) })
     ensureYouTubeAPI()
     refreshEPGSchedule()
     setGlobalListeners(true)
@@ -233,11 +244,13 @@ const mountTVSession = () => {
         },
         onQuickSearchPlay: (game, fmt) => api.playCollectionGameInFormat(game, fmt),
         onAddWishlist: () => api.addCurrentToWishlist(),
-        onDismissDiscovery: () => api.dismissCurrentDiscovery(),
+        onDismissDiscovery: (opts) => api.dismissCurrentDiscovery(opts),
         onRetryChannel: () => {
+            tvState.consecutiveFailures = 0
             clearTVDiscoveryCache(tvState.currentTVChannel)
             tvState.discoveryPools[tvState.currentTVChannel] = null
             tvState.epgSchedule[tvState.currentTVChannel] = null
+            tvState.shuffleBags = {}
             playNext()
         },
         onGalleryPrev: () => stepGallerySlide(-1),
@@ -295,6 +308,7 @@ window.gameTV = {
             discoveryChannel: 'DISCOVER_DNA',
         }
 
+        finalizeActiveWatch({ reason: 'switch' })
         clearVideoPlaylist()
         tvState.customQueueOrder = null
         tvState.skippedQueueKeys.clear()
@@ -316,6 +330,7 @@ window.gameTV = {
         const title = String(game.title || game.name || '').trim()
         if (!title) return
 
+        finalizeActiveWatch({ reason: 'switch' })
         clearVideoPlaylist()
         tvState.customQueueOrder = null
         tvState.skippedQueueKeys.clear()
@@ -333,6 +348,7 @@ window.gameTV = {
     },
     playCollectionGameInFormat: (game, format = null) => {
         if (!game) return
+        finalizeActiveWatch({ reason: 'switch' })
         clearVideoPlaylist()
         tvState.prefetchedItem = null
         if (!tvState.tvBox) mountTVSession()
@@ -348,6 +364,7 @@ window.gameTV = {
     close: () => tvState.tvBox && teardownSession(),
     handleEscape: () => {
         if (!tvState.tvBox || hasBlockingOverlayModalOpen()) return false
+        if (tvState.tvBox.closeDismissPopover?.()) return true
         if (tvState.isPlayerMaximized) {
             window.gameTV.togglePlayerFullscreen(false)
             return true
@@ -367,10 +384,12 @@ window.gameTV = {
         if (isVideoPlaylistActive()) return playPlaylistStep(1)
         const forward = goHistoryForward()
         if (forward) {
+            finalizeActiveWatch({ reason: 'switch' })
             tvState.currentZapSessionId += 1
             renderTVResult(forward)
             return
         }
+        finalizeActiveWatch({ reason: 'next' })
         const sched = tvState.epgSchedule[tvState.currentTVChannel]
         let nextGame = sched?.nextGame || null
         if (nextGame && nextGame.title === tvState.currentActiveResult?.game?.title) nextGame = null
@@ -382,6 +401,7 @@ window.gameTV = {
         if (isVideoPlaylistActive()) return playPlaylistStep(-1)
         const previous = goHistoryBack()
         if (!previous) return
+        finalizeActiveWatch({ reason: 'switch' })
         tvState.currentZapSessionId += 1
         renderTVResult(previous)
     },
@@ -502,7 +522,9 @@ window.gameTV = {
         }
     },
     setPipCorner: (corner) => {
-        const normalized = savePipCorner(normalizePipCorner(corner))
+        const normalized = savePipCorner(normalizePipCorner(corner), {
+            skipPersist: Boolean(appStore.get().isSharedMode),
+        })
         tvState.pipCorner = normalized
         tvState.tvBox?.syncPiP()
         return normalized
@@ -526,7 +548,7 @@ window.gameTV = {
                 isSameGameZap: true,
             }
             tvState.currentZapSessionId += 1
-            recordHistoryEntry(directResult)
+            recordHistoryEntry(directResult, { skipPersist: Boolean(appStore.get().isSharedMode) })
             renderTVResult(directResult)
         } else if (videoId) {
             const cleanId = String(videoId).replace(/[^a-zA-Z0-9_-]/g, '')
@@ -541,7 +563,7 @@ window.gameTV = {
                 isSameGameZap: true,
             }
             tvState.currentZapSessionId += 1
-            recordHistoryEntry(directResult)
+            recordHistoryEntry(directResult, { skipPersist: Boolean(appStore.get().isSharedMode) })
             renderTVResult(directResult)
         } else {
             await playNext(game, false, { sameGameMode: true, forcedFormat: format })
@@ -631,9 +653,11 @@ window.gameTV = {
     },
     setChannel: (channelName) => {
         if (!tvState.tvBox || !ALL_TV_CHANNELS[channelName]) return
+        finalizeActiveWatch({ reason: 'switch' })
         clearVideoPlaylist()
         tvState.customQueueOrder = null
         tvState.skippedQueueKeys.clear()
+        tvState.consecutiveFailures = 0
         const sched = tvState.epgSchedule[channelName]
         let scheduledGame = sched?.nowGame || null
         if (scheduledGame && scheduledGame.title === tvState.currentActiveResult?.game?.title) {
@@ -691,33 +715,44 @@ window.gameTV = {
         tvState.tvBox?.setDiscoveryWishlistState({ loading: false, added: false })
         return res
     },
-    dismissCurrentDiscovery: () => {
+    dismissCurrentDiscovery: (options = {}) => {
         const active = tvState.currentActiveResult
         if (!tvState.tvBox || !active?.isDiscovery || !active?.game) return
-        dismissDiscoveryGame(active.game)
+        const penalize = options?.penalize !== false
+        tvState.tvBox.closeDismissPopover?.()
+        dismissDiscoveryGame(active.game, { penalize })
         removeGameFromDiscoveryPools(active.game)
-        showToast(`${active.game.title} ocultado das descobertas.`, 'info')
+        showToast(
+            penalize
+                ? `${active.game.title} ocultado das descobertas.`
+                : `${active.game.title} ocultado (perfil mantido).`,
+            'info',
+        )
         tvState.tvBox.renderRail()
         playNext()
     },
     setScope: (scopeName) => {
         if (!tvState.tvBox) return
+        finalizeActiveWatch({ reason: 'switch' })
         clearVideoPlaylist()
         tvState.currentTVScope = scopeName
         tvState.customQueueOrder = null
         tvState.skippedQueueKeys.clear()
         tvState.prefetchedItem = null
         tvState.epgSchedule = {}
+        tvState.shuffleBags = {}
         refreshEPGSchedule()
         tvState.tvBox.renderRail()
         playNext(null, true)
     },
     setPlatformFilter: (platform = 'all') => {
         if (!tvState.tvBox) return
+        finalizeActiveWatch({ reason: 'switch' })
         tvState.platformFilter = String(platform || 'all')
         tvState.customQueueOrder = null
         tvState.skippedQueueKeys.clear()
         tvState.prefetchedItem = null
+        tvState.shuffleBags = {}
         Object.keys(DISCOVERY_CHANNELS).forEach((k) => {
             tvState.discoveryPools[k] = null
             tvState.epgSchedule[k] = null
@@ -733,10 +768,12 @@ window.gameTV = {
     },
     setGenreFilter: (genre = 'all') => {
         if (!tvState.tvBox) return
+        finalizeActiveWatch({ reason: 'switch' })
         tvState.genreFilter = String(genre || 'all')
         tvState.customQueueOrder = null
         tvState.skippedQueueKeys.clear()
         tvState.prefetchedItem = null
+        tvState.shuffleBags = {}
         Object.keys(DISCOVERY_CHANNELS).forEach((k) => {
             tvState.discoveryPools[k] = null
             tvState.epgSchedule[k] = null
@@ -752,11 +789,13 @@ window.gameTV = {
     },
     clearDimensionFilters: () => {
         if (!tvState.tvBox) return
+        finalizeActiveWatch({ reason: 'switch' })
         tvState.platformFilter = 'all'
         tvState.genreFilter = 'all'
         tvState.customQueueOrder = null
         tvState.skippedQueueKeys.clear()
         tvState.prefetchedItem = null
+        tvState.shuffleBags = {}
         Object.keys(DISCOVERY_CHANNELS).forEach((k) => {
             tvState.discoveryPools[k] = null
             tvState.epgSchedule[k] = null

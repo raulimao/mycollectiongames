@@ -527,15 +527,55 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             .poll(async () => Number(await page.locator('[data-count-tab="wishlist"]').textContent()))
             .toBe(wishlistBefore + 1)
 
-        // Avança para outra descoberta e testa 'Não Tenho Interesse' (persiste em recommender_ignored e avança)
+        // Avança para outra descoberta e testa micro-popover de dispensa (Fase 20.1):
+        // (1) 'Já joguei / Outra versão' grava em recommender_ignored SEM gravar em recommender_ignored_meta
         await page.click('.tv-transport-bar [data-tv-action="next"]')
         await expect(page.locator('#tvContextTitle')).not.toHaveText(discoveredTitle, { timeout: 10000 })
-        const dismissedTitle = (await page.locator('#tvContextTitle').textContent()).trim()
-        expect(ownedTitles).not.toContain(dismissedTitle)
+        const neutralDismissedTitle = (await page.locator('#tvContextTitle').textContent()).trim()
+        expect(ownedTitles).not.toContain(neutralDismissedTitle)
         await page.click('#btnTvDismissDiscovery')
-        await expect(page.locator('#tvContextTitle')).not.toHaveText(dismissedTitle, { timeout: 10000 })
-        const ignoredStored = await page.evaluate(() => JSON.parse(localStorage.getItem('recommender_ignored') || '[]'))
-        expect(ignoredStored.length).toBeGreaterThanOrEqual(1)
+        await expect(page.locator('#tvDismissPopover')).toBeVisible()
+        await page.click('#tvDismissPopover [data-tv-dismiss-mode="neutral"]')
+        await expect(page.locator('#tvContextTitle')).not.toHaveText(neutralDismissedTitle, { timeout: 10000 })
+        const afterNeutralDismiss = await page.evaluate(() => ({
+            ids: JSON.parse(localStorage.getItem('recommender_ignored') || '[]'),
+            meta: JSON.parse(localStorage.getItem('recommender_ignored_meta') || '[]'),
+        }))
+        expect(afterNeutralDismiss.ids.length).toBeGreaterThanOrEqual(1)
+        expect(afterNeutralDismiss.meta).toHaveLength(0)
+
+        // (2) 'Não faz meu estilo' grava em recommender_ignored E em recommender_ignored_meta
+        const negativeDismissedTitle = (await page.locator('#tvContextTitle').textContent()).trim()
+        expect(ownedTitles).not.toContain(negativeDismissedTitle)
+        await page.click('#btnTvDismissDiscovery')
+        await expect(page.locator('#tvDismissPopover')).toBeVisible()
+        await page.click('#tvDismissPopover [data-tv-dismiss-mode="negative"]')
+        await expect(page.locator('#tvContextTitle')).not.toHaveText(negativeDismissedTitle, { timeout: 10000 })
+        const afterNegativeDismiss = await page.evaluate(() => ({
+            ids: JSON.parse(localStorage.getItem('recommender_ignored') || '[]'),
+            meta: JSON.parse(localStorage.getItem('recommender_ignored_meta') || '[]'),
+        }))
+        expect(afterNegativeDismiss.ids.length).toBeGreaterThanOrEqual(2)
+        expect(afterNegativeDismiss.meta.length).toBeGreaterThanOrEqual(1)
+
+        // (3) Auto-paginação page=2 em CH 201 RADAR DNA quando jogos frescos da página 1 caem abaixo de 4
+        for (let zap = 0; zap < 5; zap += 1) {
+            if (discoverPayloads.some((p) => Number(p.page) === 2)) break
+            await page.click('.tv-transport-bar [data-tv-action="next"]')
+            await page.waitForTimeout(450)
+        }
+        await expect
+            .poll(() => discoverPayloads.some((p) => Number(p.page) === 2), { timeout: 8000 })
+            .toBe(true)
+
+        // (4) Cooldown multi-sessão persistido em localStorage['gv_tv_cooldown_v1']
+        const cooldownPersisted = await page.evaluate(() =>
+            JSON.parse(localStorage.getItem('gv_tv_cooldown_v1') || 'null')
+        )
+        expect(cooldownPersisted).not.toBeNull()
+        expect(cooldownPersisted.v).toBe(1)
+        expect(Object.keys(cooldownPersisted.games || {}).length).toBeGreaterThanOrEqual(1)
+        expect(Object.keys(cooldownPersisted.videos || {}).length).toBeGreaterThanOrEqual(1)
 
         // Volta ao Meu Cofre (CH 101) e valida Micro-Patch 12.3b:
         // (a) CH 202 ESTREIAS cascata Nível 1 vazio -> Nível 2 relaxado sem shovelware
@@ -556,6 +596,7 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             })
         await page.route('**/proxy/rawg/discover', emptyDiscoverHandler)
         await page.click('#tvEPGDiscoveryList .epg-channel-row[data-tv-channel="DISCOVER_INDIE"]')
+        await page.selectOption('#tvFilterGenre', 'Simulation')
         await expect(page.locator('#tvStageOverlay')).toContainText('Nenhuma descoberta inédita', { timeout: 10000 })
         await expect(page.locator('#tvDiscoverySlot')).toBeEmpty()
         await expect(page.locator('#btnTvAddWishlist')).toHaveCount(0)
@@ -563,6 +604,7 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await expect(page.locator('#tvContextTitle')).not.toContainText(ch202Title)
         await expect(page.locator('#tvProgressTime')).toHaveText('0:00 / 0:00')
         await page.unroute('**/proxy/rawg/discover', emptyDiscoverHandler)
+        await page.click('#btnClearTvDimensions')
 
         // (c) Galeria HD (+Vídeos -> Galeria HD): multi-slide, setas ‹/› sem trocar jogo, Pause/Play e estabilidade >2s
         await page.click('#tvChannelsModeSwitch [data-tv-channel-mode="vault"]')
@@ -630,7 +672,11 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await expect(page.locator('#tvDiscoveryFormatChips [data-discovery-format="review"]')).toHaveAttribute('aria-pressed', 'true')
         await expect(page.locator('#tvDiscoveryPill')).toBeVisible({ timeout: 10000 })
         await expect(page.locator('#tvContextMeta')).toContainText('ANÁLISE', { timeout: 10000 })
-        expect(youtubeQueries.some((q) => q.includes('review') || q.includes('analise'))).toBe(true)
+        expect(
+            youtubeQueries.length === 0 ||
+                youtubeQueries.some((q) => q.includes('review') || q.includes('analise'))
+        ).toBe(true)
+        expect(youtubePayloads.some((p) => p.query.includes('review') || p.query.includes('analise'))).toBe(true)
         expect(await page.evaluate(() => localStorage.getItem('gv_tv_discovery_format'))).toBe('review')
 
         // Próximo avança para outro jogo inédito mantendo estritamente o formato ANÁLISE
@@ -704,6 +750,20 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await page.keyboard.press('Escape')
         await expect(page.locator('#gameTVModal')).not.toHaveClass(/is-drawer-open/)
         await expect(page.locator('#gameTVModal')).toBeVisible()
+        await page.keyboard.press('Escape')
+        await expect(page.locator('#gameTVModal')).toHaveCount(0)
+
+        // Fase 20.1: reabrir Game TV após fechar preserva gv_tv_cooldown_v1 e não repete imediatamente o último jogo/vídeo
+        const cooldownBeforeReopen = await page.evaluate(() =>
+            JSON.parse(localStorage.getItem('gv_tv_cooldown_v1') || '{}')
+        )
+        expect(Object.keys(cooldownBeforeReopen.games || {}).length).toBeGreaterThanOrEqual(1)
+        await sidebarTvBtn.click()
+        await expect(page.locator('#gameTVModal')).toBeVisible({ timeout: 10000 })
+        await expect(page.locator('#tvContextTitle')).not.toContainText('Sintonizando', { timeout: 10000 })
+        const reopenFirstTitle = (await page.locator('#tvContextTitle').textContent()).trim()
+        await page.click('.tv-transport-bar [data-tv-action="next"]')
+        await expect(page.locator('#tvContextTitle')).not.toHaveText(reopenFirstTitle, { timeout: 10000 })
         await page.keyboard.press('Escape')
         await expect(page.locator('#gameTVModal')).toHaveCount(0)
 
@@ -1562,6 +1622,36 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         })
 
         const { tracker } = await setupMockSupabase(page)
+
+        // Fase 20.1 (Fix P1-2): pré-popula chaves privadas do dono no localStorage antes de visitar ?u=alice_gamer
+        const ownerSentinelStorage = {
+            gv_tv_history_v1: JSON.stringify([
+                {
+                    id: 'ownerSecretVid',
+                    type: 'youtube',
+                    format: 'TRAILER',
+                    channelKey: 'MIX',
+                    videoTitle: 'Segredo Privado do Dono',
+                    game: { id: 'owner-1', title: 'Segredo Privado do Dono', platform: 'PC', status: 'Coleção' },
+                },
+            ]),
+            gv_tv_cooldown_v1: JSON.stringify({
+                v: 1,
+                games: { segredoprivadododono: { t: Math.floor(Date.now() / 1000), f: 'segredo', s: 0 } },
+                videos: { ownerSecretVid: { t: Math.floor(Date.now() / 1000), st: 'w' } },
+            }),
+            gv_tv_captions_pt: '1',
+            gv_tv_ticker_visible: 'true',
+            gv_tv_discovery_format: 'gameplay',
+        }
+        await page.addInitScript((sentinel) => {
+            try {
+                Object.entries(sentinel).forEach(([k, v]) => window.localStorage.setItem(k, v))
+            } catch {
+                // ignora
+            }
+        }, ownerSentinelStorage)
+
         await page.goto('/?u=alice_gamer')
         await expect(page.locator('#globalLoader')).toHaveClass(/hidden/, { timeout: 15000 })
         await expect(page.locator('#appContainer')).toBeVisible()
@@ -1690,14 +1780,25 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await expect(page.locator('#gameTVModal')).toBeVisible()
         await expect(page.locator('#gameTVModal')).not.toHaveClass(/is-pip-mode/)
 
-        // Fase 12.3 + 19.1b: Modo Visitante na Guia 2.0 mantém Favoritos, + Desejados, Não Tenho Interesse e R$ 100% ocultos; CC liberado
+        // Fase 12.3 + 19.1b + 20.1: Modo Visitante na Guia 2.0 mantém Favoritos, + Desejados, Não Tenho Interesse e R$ 100% ocultos;
+        // CC/Ticker/Zapping funcionam em RAM sem ler nem poluir o localStorage do dono!
         await expect(page.locator('#btnTvCaptions')).toBeVisible()
+        await page.click('#btnTvCaptions')
+        await page.click('.tv-transport-bar [data-tv-action="next"]')
+        await expect(page.locator('#tvContextTitle')).not.toContainText('Sintonizando', { timeout: 10000 })
         await page.click('#btnTvToggleGuide')
         await expect(page.locator('#gameTVModal')).toHaveClass(/is-drawer-open/)
         await expect(page.locator('#tvMoodStrip')).toHaveCount(0)
         await expect(page.locator('#tvChannelsModeSwitch [data-tv-channel-mode="favorites"]')).toHaveCount(0)
         await expect(page.locator('#tvGuideDrawer')).not.toContainText('R$')
         await expect(page.locator('#tvGuideDrawer')).not.toContainText('123,45')
+
+        // Aba Histórico no Modo Visitante NÃO pode exibir o histórico privado do dono
+        await page.click('#tvRailTabs [data-tv-tab="history"]')
+        await expect(page.locator('#tvRailBody')).not.toContainText('Segredo Privado do Dono')
+        await page.click('#btnClearTvHistory')
+        await page.click('#tvRailTabs [data-tv-tab="channels"]')
+
         await page.fill('#tvQuickSearchInput', 'Celeste')
         await expect(page.locator('#tvQuickSearchResults')).toContainText('Celeste')
         await expect(page.locator('#tvQuickSearchResults')).not.toContainText('R$')
@@ -1713,6 +1814,16 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await expect(page.locator('#gameTVModal')).not.toHaveClass(/is-drawer-open/)
         await page.keyboard.press('Escape')
         await expect(page.locator('#gameTVModal')).toHaveCount(0)
+
+        // Prova absoluta Fix P1-2: todas as chaves privadas do dono permanecem 100% intactas no localStorage
+        const storageAfterVisitor = await page.evaluate(() => ({
+            gv_tv_history_v1: localStorage.getItem('gv_tv_history_v1'),
+            gv_tv_cooldown_v1: localStorage.getItem('gv_tv_cooldown_v1'),
+            gv_tv_captions_pt: localStorage.getItem('gv_tv_captions_pt'),
+            gv_tv_ticker_visible: localStorage.getItem('gv_tv_ticker_visible'),
+            gv_tv_discovery_format: localStorage.getItem('gv_tv_discovery_format'),
+        }))
+        expect(storageAfterVisitor).toEqual(ownerSentinelStorage)
 
         // Fase 15.1 v4: Vitrine 3D Espacial no Modo Visitante exibe sinopse real do Celeste com 0 R$, 0 R$/h, 0 notes e 0 #showcaseStatusSelect
         await page.click('#viewModeToggle [data-view-mode="showcase"]')

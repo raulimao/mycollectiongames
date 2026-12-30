@@ -43,6 +43,26 @@ import {
     buildDiscoveryFilterCacheKey,
     resolveTVChannelsMode,
     buildYouTubeThumbnailFallbackChain,
+    TV_COOLDOWN_STORAGE_KEY,
+    GAME_WATCHED_COOLDOWN_SEC,
+    GAME_SKIPPED_COOLDOWN_SEC,
+    VIDEO_WATCHED_COOLDOWN_SEC,
+    VIDEO_SKIPPED_COOLDOWN_SEC,
+    VIDEO_ERROR_COOLDOWN_SEC,
+    MAX_COOLDOWN_GAMES,
+    MAX_COOLDOWN_VIDEOS,
+    MAX_CONSECUTIVE_TV_FAILURES,
+    createEmptyCooldownStore,
+    normalizeAndPruneCooldownStore,
+    recordGameCooldown,
+    recordVideoCooldown,
+    reorderAvoidingConsecutiveFranchise,
+    rankPoolWithCooldownAndAntiFranchise,
+    drawNextFromShuffleBag,
+    selectFreshVideoCandidatePure,
+    computeRetryBackoffMs,
+    extractFranchiseKey,
+    normalizeBaseWorkKey,
 } from '../../../../js/utils/tvHelpers.js'
 import { tvState, recordHistoryEntry, goHistoryBack } from '../../../../js/modules/tv/state.js'
 
@@ -846,5 +866,428 @@ describe('tvHelpers — Rebranding Autoral & Velocidade Legível do Ticker', () 
             'https://img.local/zelda.png',
             'data:image/svg+xml;base64,AAA',
         ])
+    })
+
+    // -------------------------------------------------------------------------
+    // Fase 20.1 (TDD): Cooldown Multi-Sessão (7d/1d/14d/30d/7d), Shuffle Bag,
+    // Anti-Franquia, Rotação de Vídeos, Circuit Breaker & Simulações A/B/C
+    // -------------------------------------------------------------------------
+
+    test('Cooldown Store: constantes exatas (7d/1d/14d/30d/7d), auto-prune por TTL e cap LRU 300/600', () => {
+        expect(TV_COOLDOWN_STORAGE_KEY).toBe('gv_tv_cooldown_v1')
+        expect(GAME_WATCHED_COOLDOWN_SEC).toBe(7 * 86400)
+        expect(GAME_SKIPPED_COOLDOWN_SEC).toBe(1 * 86400)
+        expect(VIDEO_WATCHED_COOLDOWN_SEC).toBe(14 * 86400)
+        expect(VIDEO_SKIPPED_COOLDOWN_SEC).toBe(30 * 86400)
+        expect(VIDEO_ERROR_COOLDOWN_SEC).toBe(7 * 86400)
+        expect(MAX_COOLDOWN_GAMES).toBe(300)
+        expect(MAX_COOLDOWN_VIDEOS).toBe(600)
+
+        const nowSec = 1_800_000_000
+        let store = createEmptyCooldownStore()
+        store = recordGameCooldown(store, {
+            titleKey: 'gamewatchedok',
+            franchiseKey: 'zelda',
+            skippedFast: false,
+            nowSec: nowSec - 6 * 86400,
+        })
+        store = recordGameCooldown(store, {
+            titleKey: 'gamewatchedexpired',
+            franchiseKey: 'mario',
+            skippedFast: false,
+            nowSec: nowSec - 8 * 86400,
+        })
+        store = recordGameCooldown(store, {
+            titleKey: 'gameskippedok',
+            franchiseKey: 'hades',
+            skippedFast: true,
+            nowSec: nowSec - 12 * 3600,
+        })
+        store = recordGameCooldown(store, {
+            titleKey: 'gameskippedexpired',
+            franchiseKey: 'celeste',
+            skippedFast: true,
+            nowSec: nowSec - 2 * 86400,
+        })
+
+        store = recordVideoCooldown(store, { videoId: 'vidWatchOk', status: 'w', nowSec: nowSec - 13 * 86400 })
+        store = recordVideoCooldown(store, { videoId: 'vidWatchExp', status: 'w', nowSec: nowSec - 15 * 86400 })
+        store = recordVideoCooldown(store, { videoId: 'vidSkipOk', status: 's', nowSec: nowSec - 29 * 86400 })
+        store = recordVideoCooldown(store, { videoId: 'vidSkipExp', status: 's', nowSec: nowSec - 31 * 86400 })
+        store = recordVideoCooldown(store, { videoId: 'vidErrOk', status: 'e', nowSec: nowSec - 6 * 86400 })
+        store = recordVideoCooldown(store, { videoId: 'vidErrExp', status: 'e', nowSec: nowSec - 8 * 86400 })
+
+        const pruned = normalizeAndPruneCooldownStore(store, nowSec)
+        expect(Object.keys(pruned.games).sort()).toEqual(['gameskippedok', 'gamewatchedok'])
+        expect(Object.keys(pruned.videos).sort()).toEqual(['vidErrOk', 'vidSkipOk', 'vidWatchOk'])
+
+        // Cap LRU 300 jogos e 600 vídeos
+        const bigGames = {}
+        for (let i = 0; i < 340; i++) {
+            bigGames[`g${i}`] = { t: nowSec - 340 + i, f: '', s: 0 }
+        }
+        const bigVideos = {}
+        for (let i = 0; i < 650; i++) {
+            bigVideos[`v${i}`] = { t: nowSec - 650 + i, st: 'w' }
+        }
+        const capped = normalizeAndPruneCooldownStore({ v: 1, games: bigGames, videos: bigVideos }, nowSec)
+        expect(Object.keys(capped.games)).toHaveLength(300)
+        expect(capped.games.g0).toBeUndefined()
+        expect(capped.games.g339).toBeDefined()
+        expect(Object.keys(capped.videos)).toHaveLength(600)
+        expect(capped.videos.v0).toBeUndefined()
+        expect(capped.videos.v649).toBeDefined()
+    })
+
+    test('filterUndiscoveredGames deduplica remakes/versões base via normalizeBaseWorkKey', () => {
+        expect(normalizeBaseWorkKey('Persona 5 Royal')).toBe('persona5')
+        expect(normalizeBaseWorkKey('The Legend of Zelda: Ocarina of Time 3D')).toBe('thelegendofzeldaocarinaoftime')
+        expect(extractFranchiseKey('The Legend of Zelda: Tears of the Kingdom')).toBe('the legend of zelda')
+
+        const userGames = [
+            { title: 'Persona 5 Royal', status: 'Platinado' },
+            { title: 'The Legend of Zelda: Ocarina of Time 3D', status: 'Zerado' },
+        ]
+        const candidates = [
+            { id: 10, name: 'Persona 5' },
+            { id: 11, name: 'The Legend of Zelda: Ocarina of Time (1998)' },
+            { id: 12, name: 'Metaphor: ReFantazio' },
+        ]
+        const filtered = filterUndiscoveredGames(candidates, userGames, [])
+        expect(filtered.map((c) => c.id)).toEqual([12])
+    })
+
+    test('Simulação A (Mesma Sessão — 60 zappings sobre 120 jogos com franquias repetidas): 0% repetição e 0 franquias consecutivas', () => {
+        const makeSeededRng = (seed) => {
+            let s = seed >>> 0
+            return () => {
+                s = (s + 0x6d2b79f5) | 0
+                let t = Math.imul(s ^ (s >>> 15), 1 | s)
+                t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+                return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+            }
+        }
+        const franchises = [
+            ...Array.from({ length: 6 }, (_, i) => `The Legend of Zelda: Adventure ${i + 1}`),
+            ...Array.from({ length: 6 }, (_, i) => `Super Mario World Part ${i + 1}`),
+            ...Array.from({ length: 5 }, (_, i) => `Pokemon Region ${i + 1}`),
+            ...Array.from({ length: 4 }, (_, i) => `Final Fantasy Saga ${i + 1}`),
+            ...Array.from({ length: 4 }, (_, i) => `Resident Evil Chapter ${i + 1}`),
+            ...Array.from({ length: 95 }, (_, i) => `Standalone${String(i + 1).padStart(3, '0')}: Odyssey`),
+        ]
+        const pool = franchises.map((title, idx) => ({ id: `g${idx}`, title, platform: 'PC', status: 'Coleção' }))
+        const rng = makeSeededRng(2026)
+        let cooldown = createEmptyCooldownStore()
+        let bag = []
+        const sessionRecentKeys = []
+        let currentTitleKey = ''
+        let currentFranchiseKey = ''
+        let nowSec = 1_800_000_000
+
+        const playedTitles = []
+        let consecutiveSameFranchise = 0
+
+        for (let step = 0; step < 60; step++) {
+            const draw = drawNextFromShuffleBag(bag, pool, {
+                cooldownStore: cooldown,
+                sessionRecentKeys,
+                currentTitleKey,
+                currentFranchiseKey,
+                nowSec,
+                rng,
+            })
+            bag = draw.bag
+            const game = draw.game
+            const key = normalizeGameTitleKey(game.title)
+            const franchise = extractFranchiseKey(game.title)
+
+            if (step > 0 && franchise && franchise === currentFranchiseKey) {
+                consecutiveSameFranchise += 1
+            }
+
+            playedTitles.push(game.title)
+            cooldown = recordGameCooldown(cooldown, {
+                titleKey: key,
+                franchiseKey: franchise,
+                skippedFast: false,
+                nowSec,
+            })
+            sessionRecentKeys.push(key)
+            currentTitleKey = key
+            currentFranchiseKey = franchise
+            nowSec += 120
+        }
+
+        expect(new Set(playedTitles).size).toBe(60)
+        expect(consecutiveSameFranchise).toBe(0)
+    })
+
+    test('Simulação B (Multi-Sessão — 5 dias × 10 vídeos/dia com persistência): 0/10 repetições de jogos e vídeos entre dias', () => {
+        const makeSeededRng = (seed) => {
+            let s = seed >>> 0
+            return () => {
+                s = (s + 0x6d2b79f5) | 0
+                let t = Math.imul(s ^ (s >>> 15), 1 | s)
+                t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+                return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+            }
+        }
+        const pool = Array.from({ length: 120 }, (_, i) => ({
+            id: `g${i}`,
+            title: `Vault Game ${String(i + 1).padStart(3, '0')}`,
+            platform: 'PlayStation 5',
+            status: 'Coleção',
+        }))
+
+        let persistedCooldown = createEmptyCooldownStore()
+        const seenGamesAllDays = new Set()
+        const seenVideosAllDays = new Set()
+
+        for (let day = 0; day < 5; day++) {
+            // Simula recriar tvState do zero no dia seguinte (preservando apenas gv_tv_cooldown_v1)
+            const rng = makeSeededRng(7000 + day * 31)
+            let nowSec = 1_800_000_000 + day * 86400
+            persistedCooldown = normalizeAndPruneCooldownStore(persistedCooldown, nowSec)
+            let bag = []
+            const sessionRecentKeys = []
+            const sessionPlayedIds = new Set()
+            let currentTitleKey = ''
+            let currentFranchiseKey = ''
+            let repeatedGamesToday = 0
+            let repeatedVideosToday = 0
+
+            for (let i = 0; i < 10; i++) {
+                const draw = drawNextFromShuffleBag(bag, pool, {
+                    cooldownStore: persistedCooldown,
+                    sessionRecentKeys,
+                    currentTitleKey,
+                    currentFranchiseKey,
+                    nowSec,
+                    rng,
+                })
+                bag = draw.bag
+                const game = draw.game
+                const key = normalizeGameTitleKey(game.title)
+                const franchise = extractFranchiseKey(game.title)
+
+                // Simula CH 104 VAULT REVIEWS (antes 100% determinístico em v0!)
+                const videoIds = Array.from({ length: 15 }, (_, v) => `${key}_rev_${v}`)
+                const videoMetaMap = Object.fromEntries(
+                    videoIds.map((vid, v) => [vid, { id: vid, title: `Análise PT-BR #${v + 1}`, channel: 'Nautilus' }]),
+                )
+                const picked = selectFreshVideoCandidatePure(videoIds, {
+                    currentVideoId: null,
+                    sessionPlayedIds,
+                    cooldownStore: persistedCooldown,
+                    videoMetaMap,
+                    format: 'ANÁLISE',
+                    nowSec,
+                    rng,
+                })
+
+                if (seenGamesAllDays.has(game.title)) repeatedGamesToday += 1
+                if (seenVideosAllDays.has(picked.videoId)) repeatedVideosToday += 1
+                seenGamesAllDays.add(game.title)
+                seenVideosAllDays.add(picked.videoId)
+
+                persistedCooldown = recordGameCooldown(persistedCooldown, {
+                    titleKey: key,
+                    franchiseKey: franchise,
+                    skippedFast: false,
+                    nowSec,
+                })
+                persistedCooldown = recordVideoCooldown(persistedCooldown, {
+                    videoId: picked.videoId,
+                    status: 'w',
+                    nowSec,
+                })
+                sessionRecentKeys.push(key)
+                sessionPlayedIds.add(`yt:${picked.videoId}`)
+                currentTitleKey = key
+                currentFranchiseKey = franchise
+                nowSec += 300
+            }
+
+            expect(repeatedGamesToday).toBe(0)
+            expect(repeatedVideosToday).toBe(0)
+        }
+
+        expect(seenGamesAllDays.size).toBe(50)
+        expect(seenVideosAllDays.size).toBe(50)
+    })
+
+    test('Simulação C (Pool Estreito — 4 jogos, 40 zappings): 0 repetições imediatas A->A, 0 deadlocks ABAB e rotação justa', () => {
+        const makeSeededRng = (seed) => {
+            let s = seed >>> 0
+            return () => {
+                s = (s + 0x6d2b79f5) | 0
+                let t = Math.imul(s ^ (s >>> 15), 1 | s)
+                t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+                return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+            }
+        }
+        const pool4 = [
+            { id: '1', title: 'Hades' },
+            { id: '2', title: 'Celeste' },
+            { id: '3', title: 'Hollow Knight' },
+            { id: '4', title: 'Balatro' },
+        ]
+        const rng = makeSeededRng(303)
+        let cooldown = createEmptyCooldownStore()
+        let bag = []
+        const sessionRecentKeys = []
+        let currentTitleKey = ''
+        let currentFranchiseKey = ''
+        let nowSec = 1_800_000_000
+
+        const seq = []
+        const counts = new Map()
+        for (let step = 0; step < 40; step++) {
+            const draw = drawNextFromShuffleBag(bag, pool4, {
+                cooldownStore: cooldown,
+                sessionRecentKeys,
+                currentTitleKey,
+                currentFranchiseKey,
+                nowSec,
+                rng,
+            })
+            bag = draw.bag
+            const game = draw.game
+            const key = normalizeGameTitleKey(game.title)
+            seq.push(game.title)
+            counts.set(game.title, (counts.get(game.title) || 0) + 1)
+
+            cooldown = recordGameCooldown(cooldown, {
+                titleKey: key,
+                franchiseKey: extractFranchiseKey(game.title),
+                skippedFast: false,
+                nowSec,
+            })
+            sessionRecentKeys.push(key)
+            currentTitleKey = key
+            currentFranchiseKey = extractFranchiseKey(game.title)
+            nowSec += 60
+        }
+
+        let immediateRepeats = 0
+        let ababDeadlocks = 0
+        for (let i = 1; i < seq.length; i++) {
+            if (seq[i] === seq[i - 1]) immediateRepeats += 1
+            if (i >= 3 && seq[i] === seq[i - 2] && seq[i - 1] === seq[i - 3] && seq[i] !== seq[i - 1]) {
+                ababDeadlocks += 1
+            }
+        }
+        expect(immediateRepeats).toBe(0)
+        expect(ababDeadlocks).toBe(0)
+        // Todos os 4 jogos devem tocar exatamente 10 vezes (rotação 100% justa)
+        for (const g of pool4) {
+            expect(counts.get(g.title)).toBe(10)
+        }
+    })
+
+    test('Skip rápido (<15s) bloqueia vídeo por 30d sem punir jogo por 7d; erro bloqueia 7d e nunca retorna no fallback LRU', () => {
+        const nowSec = 1_800_000_000
+        let store = createEmptyCooldownStore()
+
+        // Vídeo v1 pulado rápido (<15s) há 20 dias -> ainda bloqueado (TTL 30d)
+        store = recordVideoCooldown(store, { videoId: 'v1', status: 's', nowSec: nowSec - 20 * 86400 })
+        // Vídeo v2 assistido há 5 dias -> bloqueado (TTL 14d), mas elegível no fallback LRU
+        store = recordVideoCooldown(store, { videoId: 'v2', status: 'w', nowSec: nowSec - 5 * 86400 })
+        // Vídeo v3 quebrado (onError) há 2 dias -> bloqueado (TTL 7d) e NUNCA elegível mesmo no fallback!
+        store = recordVideoCooldown(store, { videoId: 'v3', status: 'e', nowSec: nowSec - 2 * 86400 })
+
+        // Quando há v4 fresco, escolhe v4 com exhausted=false
+        const freshPick = selectFreshVideoCandidatePure(['v1', 'v2', 'v3', 'v4'], {
+            cooldownStore: store,
+            format: 'TRAILER',
+            nowSec,
+            rng: () => 0,
+        })
+        expect(freshPick.videoId).toBe('v4')
+        expect(freshPick.exhausted).toBe(false)
+
+        // Quando todos os vídeos da query 0 estão em cooldown -> exhausted=true (aciona query rotation)
+        // e o fallback LRU escolhe v2 ('w') em vez de v1 ('s' 30d) ou v3 ('e' erro)
+        const exhaustedPick = selectFreshVideoCandidatePure(['v1', 'v2', 'v3'], {
+            cooldownStore: store,
+            format: 'TRAILER',
+            nowSec,
+            rng: () => 0,
+        })
+        expect(exhaustedPick.exhausted).toBe(true)
+        expect(exhaustedPick.videoId).toBe('v2')
+
+        // Quando 100% dos vídeos estão marcados como 'e' erro -> videoId null
+        const allErrStore = recordVideoCooldown(
+            recordVideoCooldown(createEmptyCooldownStore(), { videoId: 'e1', status: 'e', nowSec }),
+            { videoId: 'e2', status: 'e', nowSec },
+        )
+        const errPick = selectFreshVideoCandidatePure(['e1', 'e2'], {
+            cooldownStore: allErrStore,
+            format: 'GAMEPLAY',
+            nowSec,
+            rng: () => 0,
+        })
+        expect(errPick.exhausted).toBe(true)
+        expect(errPick.videoId).toBeNull()
+
+        // Jogo pulado rápido (<15s) volta à camada fresca após 1 dia, enquanto jogo assistido segue bloqueado até 7 dias
+        let gameStore = createEmptyCooldownStore()
+        gameStore = recordGameCooldown(gameStore, {
+            titleKey: 'skippedgame',
+            franchiseKey: 'skip',
+            skippedFast: true,
+            nowSec: nowSec - 2 * 86400,
+        })
+        gameStore = recordGameCooldown(gameStore, {
+            titleKey: 'watchedgame',
+            franchiseKey: 'watch',
+            skippedFast: false,
+            nowSec: nowSec - 2 * 86400,
+        })
+        const ranked = rankPoolWithCooldownAndAntiFranchise(
+            [
+                { id: 'w', title: 'Watched Game' },
+                { id: 's', title: 'Skipped Game' },
+            ],
+            { cooldownStore: gameStore, nowSec, rng: () => 0 },
+        )
+        expect(ranked[0].title).toBe('Skipped Game')
+    })
+
+    test('reorderAvoidingConsecutiveFranchise separa títulos da mesma franquia e computeRetryBackoffMs abre circuito após 5 falhas', () => {
+        const clustered = [
+            { title: 'The Legend of Zelda: Breath of the Wild' },
+            { title: 'The Legend of Zelda: Tears of the Kingdom' },
+            { title: 'The Legend of Zelda: Ocarina of Time' },
+            { title: 'Hollow Knight' },
+            { title: 'Celeste' },
+            { title: 'Balatro' },
+        ]
+        const reordered = reorderAvoidingConsecutiveFranchise(clustered, 'the legend of zelda')
+        expect(extractFranchiseKey(reordered[0].title)).not.toBe('the legend of zelda')
+        for (let i = 1; i < reordered.length; i++) {
+            const f1 = extractFranchiseKey(reordered[i - 1].title)
+            const f2 = extractFranchiseKey(reordered[i].title)
+            if (f1 && f2) expect(f1).not.toBe(f2)
+        }
+
+        expect(MAX_CONSECUTIVE_TV_FAILURES).toBe(5)
+        expect(computeRetryBackoffMs(0)).toBe(0)
+        expect(computeRetryBackoffMs(1)).toBe(4000)
+        expect(computeRetryBackoffMs(2)).toBe(8000)
+        expect(computeRetryBackoffMs(3)).toBe(16000)
+        expect(computeRetryBackoffMs(4)).toBe(30000)
+        expect(computeRetryBackoffMs(5)).toBeNull()
+        expect(computeRetryBackoffMs(9)).toBeNull()
+    })
+
+    test('buildRecentReleasesCascadeParams aceita parâmetro dinâmico de página (1..5)', () => {
+        const refDate = new Date('2026-06-15T12:00:00Z')
+        const page2 = buildRecentReleasesCascadeParams(refDate, 2)
+        expect(page2).toHaveLength(3)
+        expect(page2[0].params.page).toBe(2)
+        expect(page2[1].params.page).toBe(2)
+        expect(page2[2].params.page).toBe(2)
     })
 })

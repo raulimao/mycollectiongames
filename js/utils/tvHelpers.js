@@ -116,18 +116,131 @@ export const normalizeGameTitleKey = (title = '') => {
     return normalized.replace(/[^a-z0-9]/g, '')
 }
 
+const KNOWN_FRANCHISE_PREFIXES = [
+    'the legend of zelda',
+    'assassins creed',
+    'final fantasy',
+    'grand theft auto',
+    'resident evil',
+    'metal gear',
+    'dark souls',
+    'super mario',
+    'mario kart',
+    'monster hunter',
+    'call of duty',
+    'red dead',
+    'god of war',
+    'the elder scrolls',
+    'elder scrolls',
+    'street fighter',
+    'mortal kombat',
+    'dragon quest',
+    'fire emblem',
+    'kingdom hearts',
+    'tomb raider',
+    'far cry',
+    'mega man',
+    'hollow knight',
+    'metroid',
+    'persona',
+    'pokemon',
+    'witcher',
+    'xenoblade',
+    'splatoon',
+    'borderlands',
+    'bioshock',
+    'castlevania',
+    'diablo',
+    'fallout',
+    'kirby',
+    'yakuza',
+    'sonic',
+    'forza',
+    'halo',
+    'hades',
+]
+
+const BASE_WORK_TRAILING_SUFFIX_PATTERNS = [
+    /\s*\((?:19|20)\d{2}\)\s*$/i,
+    /[\s:\-–—/|]+(?:the\s+complete\s+story|game\s+of\s+the\s+year\s+edition|game\s+of\s+the\s+year|definitive\s+edition|complete\s+edition|ultimate\s+edition|anniversary\s+edition|deluxe\s+edition|switch\s+edition|director['’]?s\s+cut|directors\s+cut|next[\s-]gen|remastered|remake|definitive|complete|ultimate|anniversary|deluxe|goty|royal|golden|reload|vengeance|portable|fes|hd|dx|3d)\s*$/i,
+]
+
+/**
+ * Extrai chave canônica de franquia para evitar sequências consecutivas da mesma série.
+ */
+export const extractFranchiseKey = (title = '') => {
+    const cleaned = String(title || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/['’`]/g, '')
+        .replace(/[^a-z0-9:\-\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+
+    if (!cleaned) return ''
+
+    for (const prefix of KNOWN_FRANCHISE_PREFIXES) {
+        if (cleaned === prefix || cleaned.startsWith(`${prefix} `) || cleaned.startsWith(`${prefix}:`)) {
+            return prefix
+        }
+    }
+
+    const head = cleaned.split(/[:\-–—]/)[0].trim()
+    const words = head
+        .replace(/\b(ii|iii|iv|v|vi|vii|viii|ix|x|\d+)\b/g, '')
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean)
+
+    return words.slice(0, 2).join(' ')
+}
+
+/**
+ * Normaliza o título para chave de obra-base removendo anos entre parênteses no final
+ * e sufixos canônicos de remake/edição/relançamento sem afetar spin-offs ou sequências.
+ */
+export const normalizeBaseWorkKey = (title = '') => {
+    let normalized = String(title || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[’‘]/g, "'")
+        .toLowerCase()
+        .trim()
+
+    let changed = true
+    let guard = 0
+    while (changed && guard < 6) {
+        changed = false
+        guard += 1
+        for (const pattern of BASE_WORK_TRAILING_SUFFIX_PATTERNS) {
+            const next = normalized.replace(pattern, '').trim()
+            if (next && next !== normalized) {
+                normalized = next
+                changed = true
+            }
+        }
+    }
+
+    return normalized.replace(/[^a-z0-9]/g, '')
+}
+
 /**
  * Filtra candidatos de descoberta removendo 100% dos jogos já presentes em qualquer status
- * da biblioteca do usuário, IDs rejeitados (recommender_ignored) e duplicatas entre candidatos.
+ * da biblioteca do usuário (por título canônico e obra-base anti-remake), IDs rejeitados e duplicatas.
  */
 export const filterUndiscoveredGames = (candidates = [], userGames = [], ignoredIds = []) => {
     if (!Array.isArray(candidates) || candidates.length === 0) return []
 
     const ownedKeys = new Set()
+    const ownedBaseKeys = new Set()
     if (Array.isArray(userGames)) {
         for (const g of userGames) {
-            const key = normalizeGameTitleKey(g?.title || g?.name || '')
+            const rawTitle = g?.title || g?.name || ''
+            const key = normalizeGameTitleKey(rawTitle)
+            const baseKey = normalizeBaseWorkKey(rawTitle)
             if (key) ownedKeys.add(key)
+            if (baseKey) ownedBaseKeys.add(baseKey)
         }
     }
 
@@ -135,6 +248,7 @@ export const filterUndiscoveredGames = (candidates = [], userGames = [], ignored
         Array.isArray(ignoredIds) ? ignoredIds.map((id) => String(id)) : [],
     )
     const seenCandidateKeys = new Set()
+    const seenBaseKeys = new Set()
     const result = []
 
     for (const cand of candidates) {
@@ -142,11 +256,21 @@ export const filterUndiscoveredGames = (candidates = [], userGames = [], ignored
         const rawId = cand.rawgId ?? cand.id
         if (rawId !== undefined && rawId !== null && ignoredSet.has(String(rawId))) continue
 
-        const key = normalizeGameTitleKey(cand.name || cand.title || '')
+        const rawTitle = cand.name || cand.title || ''
+        const key = normalizeGameTitleKey(rawTitle)
+        const baseKey = normalizeBaseWorkKey(rawTitle)
         if (!key) continue
-        if (ownedKeys.has(key) || seenCandidateKeys.has(key)) continue
+        if (
+            ownedKeys.has(key) ||
+            (baseKey && ownedBaseKeys.has(baseKey)) ||
+            seenCandidateKeys.has(key) ||
+            (baseKey && seenBaseKeys.has(baseKey))
+        ) {
+            continue
+        }
 
         seenCandidateKeys.add(key)
+        if (baseKey) seenBaseKeys.add(baseKey)
         result.push(cand)
     }
 
@@ -217,83 +341,157 @@ export const stepHistoryForward = (historyState = { items: [], cursor: -1 }) => 
 
 /**
  * Monta a fila "A Seguir" (Up Next) com 4 a 6 jogos distintos do pool atual,
- * excluindo o jogo em reprodução (quando há variedade) e depriorizando títulos recentes.
+ * priorizando Shuffle Bag / frescor multi-sessão / anti-franquia e excluindo o jogo em reprodução.
  */
 export const buildUpNextQueue = (
     pool = [],
     currentGame = null,
-    { recentTitles = [], limit = 5 } = {},
+    {
+        recentTitles = [],
+        cooldownStore = null,
+        shuffleBag = null,
+        nowSec = Math.floor(Date.now() / 1000),
+        rng = Math.random,
+        limit = 5,
+    } = {},
 ) => {
     if (!Array.isArray(pool) || pool.length === 0) return []
     const safeLimit = Math.max(1, Math.min(8, Number(limit) || 5))
     const currentKey = currentGame?.title ? normalizeGameTitleKey(currentGame.title) : ''
-    const recentSet = new Set(
-        Array.isArray(recentTitles) ? recentTitles.map((t) => normalizeGameTitleKey(t)).filter(Boolean) : [],
-    )
+    const currentFranchise = currentGame?.title ? extractFranchiseKey(currentGame.title) : ''
+    const sessionRecentKeys = Array.isArray(recentTitles)
+        ? recentTitles.map((t) => normalizeGameTitleKey(t)).filter(Boolean)
+        : []
 
-    const deduped = []
-    const seen = new Set()
-    for (const game of pool) {
-        if (!game?.title) continue
-        const key = normalizeGameTitleKey(game.title)
-        if (!key || seen.has(key)) continue
-        seen.add(key)
-        deduped.push({ game, key })
+    if (Array.isArray(shuffleBag) && shuffleBag.length > 0) {
+        const poolByKey = new Map()
+        for (const g of pool) {
+            const k = normalizeGameTitleKey(g?.title || '')
+            if (k && !poolByKey.has(k)) poolByKey.set(k, g)
+        }
+        const fromBag = []
+        const seenBag = new Set()
+        for (const g of shuffleBag) {
+            const k = normalizeGameTitleKey(g?.title || '')
+            if (!k || k === currentKey || seenBag.has(k) || !poolByKey.has(k)) continue
+            seenBag.add(k)
+            fromBag.push(poolByKey.get(k))
+            if (fromBag.length >= safeLimit) return fromBag
+        }
+        if (fromBag.length > 0) {
+            const rest = rankPoolWithCooldownAndAntiFranchise(pool, {
+                cooldownStore,
+                sessionRecentKeys,
+                currentTitleKey: currentKey,
+                currentFranchiseKey: currentFranchise,
+                nowSec,
+                rng,
+                includeCurrentAtEnd: false,
+            }).filter((g) => !seenBag.has(normalizeGameTitleKey(g.title)))
+            return [...fromBag, ...rest].slice(0, safeLimit)
+        }
     }
 
-    const withoutCurrent =
-        deduped.length > 1 && currentKey ? deduped.filter((item) => item.key !== currentKey) : deduped
+    const ranked = rankPoolWithCooldownAndAntiFranchise(pool, {
+        cooldownStore,
+        sessionRecentKeys,
+        currentTitleKey: currentKey,
+        currentFranchiseKey: currentFranchise,
+        nowSec,
+        rng,
+        includeCurrentAtEnd: false,
+    })
 
-    const fresh = withoutCurrent.filter((item) => !recentSet.has(item.key))
-    const recent = withoutCurrent.filter((item) => recentSet.has(item.key))
-
-    return [...fresh, ...recent].slice(0, safeLimit).map((item) => item.game)
+    return ranked.slice(0, safeLimit)
 }
 
 /**
  * Distribui jogos distintos entre todos os canais do EPG evitando repetir o mesmo jogo
- * em vários canais simultaneamente quando o pool possui variedade suficiente.
+ * em vários canais simultaneamente, respeitando frescor multi-sessão, LRU e anti-franquia.
  */
 export const buildDiverseEPGSchedule = (
     channels = TV_CHANNELS,
     pool = [],
-    { activeChannel = 'MIX', activeGame = null, recentTitles = [], existingSchedule = {} } = {},
+    {
+        activeChannel = 'MIX',
+        activeGame = null,
+        recentTitles = [],
+        existingSchedule = {},
+        cooldownStore = null,
+        shuffleBag = null,
+        nowSec = Math.floor(Date.now() / 1000),
+        rng = Math.random,
+    } = {},
 ) => {
     const channelKeys = Object.keys(channels || {})
     if (channelKeys.length === 0 || !Array.isArray(pool) || pool.length === 0) return {}
 
-    const dedupedPool = []
-    const seenKeys = new Set()
+    const poolByKey = new Map()
     for (const g of pool) {
         if (!g?.title) continue
         const key = normalizeGameTitleKey(g.title)
-        if (!key || seenKeys.has(key)) continue
-        seenKeys.add(key)
-        dedupedPool.push(g)
+        if (!key || poolByKey.has(key)) continue
+        poolByKey.set(key, g)
     }
-    if (dedupedPool.length === 0) return {}
+    if (poolByKey.size === 0) return {}
 
-    const recentSet = new Set(
-        Array.isArray(recentTitles) ? recentTitles.map((t) => normalizeGameTitleKey(t)).filter(Boolean) : [],
-    )
-    const orderedPool = [
-        ...dedupedPool.filter((g) => !recentSet.has(normalizeGameTitleKey(g.title))),
-        ...dedupedPool.filter((g) => recentSet.has(normalizeGameTitleKey(g.title))),
-    ]
+    const recentKeys = Array.isArray(recentTitles)
+        ? recentTitles.map((t) => normalizeGameTitleKey(t)).filter(Boolean)
+        : []
+    const recentSet = new Set(recentKeys)
+    const activeTitleKey = activeGame?.title ? normalizeGameTitleKey(activeGame.title) : ''
+    const activeFranchise = activeGame?.title ? extractFranchiseKey(activeGame.title) : ''
+
+    const ranked = rankPoolWithCooldownAndAntiFranchise(pool, {
+        cooldownStore,
+        sessionRecentKeys: recentKeys,
+        currentTitleKey: activeTitleKey,
+        currentFranchiseKey: activeFranchise,
+        nowSec,
+        rng,
+        includeCurrentAtEnd: true,
+    })
+
+    let orderedPool = ranked
+    if (Array.isArray(shuffleBag) && shuffleBag.length > 0) {
+        const bagKeys = new Set()
+        const bagValid = []
+        for (const g of shuffleBag) {
+            const k = normalizeGameTitleKey(g?.title || '')
+            if (!k || bagKeys.has(k) || !poolByKey.has(k)) continue
+            bagKeys.add(k)
+            bagValid.push(poolByKey.get(k))
+        }
+        orderedPool = [...bagValid, ...ranked.filter((g) => !bagKeys.has(normalizeGameTitleKey(g.title)))]
+    }
+    if (orderedPool.length === 0) return {}
+
+    const isFreshCandidate = (titleKey) => {
+        if (!titleKey || recentSet.has(titleKey)) return false
+        if (!cooldownStore) return true
+        return getGameCooldownStatus(cooldownStore, titleKey, nowSec).status === 'fresh'
+    }
 
     const usedNowKeys = new Set()
     const schedule = {}
 
     if (activeChannel && channelKeys.includes(activeChannel) && activeGame?.title) {
-        usedNowKeys.add(normalizeGameTitleKey(activeGame.title))
+        usedNowKeys.add(activeTitleKey)
     }
 
-    const pickDistinct = (excludeKeys) => {
+    const pickDistinct = (excludeKeys, avoidFranchise = '') => {
+        if (avoidFranchise) {
+            const diffFranchise = orderedPool.find((g) => {
+                const k = normalizeGameTitleKey(g.title)
+                return !excludeKeys.has(k) && extractFranchiseKey(g.title) !== avoidFranchise
+            })
+            if (diffFranchise) return diffFranchise
+        }
         const candidate = orderedPool.find((g) => !excludeKeys.has(normalizeGameTitleKey(g.title)))
         return candidate || orderedPool[0]
     }
 
-    // 1. Atribui nowGame distinto para cada canal
+    // 1. Atribui nowGame distinto para cada canal (reaproveita apenas se ainda fresco e distinto)
     for (const chKey of channelKeys) {
         if (chKey === activeChannel && activeGame?.title) {
             schedule[chKey] = { nowGame: activeGame, nextGame: null }
@@ -305,31 +503,43 @@ export const buildDiverseEPGSchedule = (
         const canReusePrev =
             prevNow &&
             prevNowKey &&
-            seenKeys.has(prevNowKey) &&
-            !usedNowKeys.has(prevNowKey)
+            poolByKey.has(prevNowKey) &&
+            !usedNowKeys.has(prevNowKey) &&
+            isFreshCandidate(prevNowKey)
 
-        const chosenNow = canReusePrev ? prevNow : pickDistinct(usedNowKeys)
+        const chosenNow = canReusePrev ? prevNow : pickDistinct(usedNowKeys, activeFranchise)
         usedNowKeys.add(normalizeGameTitleKey(chosenNow.title))
         schedule[chKey] = { nowGame: chosenNow, nextGame: null }
     }
 
-    // 2. Atribui nextGame distinto do nowGame de cada canal
+    // 2. Atribui nextGame distinto do nowGame (priorizando anti-franquia e ordem fresca/LRU)
     const usedNextKeys = new Set()
     for (const chKey of channelKeys) {
-        const nowKey = normalizeGameTitleKey(schedule[chKey].nowGame.title)
+        const nowGame = schedule[chKey].nowGame
+        const nowKey = normalizeGameTitleKey(nowGame.title)
+        const nowFranchise = extractFranchiseKey(nowGame.title)
         const prevNext = existingSchedule?.[chKey]?.nextGame
         const prevNextKey = prevNext?.title ? normalizeGameTitleKey(prevNext.title) : ''
 
-        if (prevNext && prevNextKey && seenKeys.has(prevNextKey) && prevNextKey !== nowKey) {
+        if (
+            prevNext &&
+            prevNextKey &&
+            poolByKey.has(prevNextKey) &&
+            prevNextKey !== nowKey &&
+            !usedNextKeys.has(prevNextKey) &&
+            isFreshCandidate(prevNextKey) &&
+            (!nowFranchise || extractFranchiseKey(prevNext.title) !== nowFranchise)
+        ) {
             schedule[chKey].nextGame = prevNext
             usedNextKeys.add(prevNextKey)
             continue
         }
 
         const excludeBoth = new Set([nowKey, ...usedNextKeys])
-        let chosenNext = orderedPool.find((g) => !excludeBoth.has(normalizeGameTitleKey(g.title)))
-        if (!chosenNext) {
-            chosenNext = orderedPool.find((g) => normalizeGameTitleKey(g.title) !== nowKey) || schedule[chKey].nowGame
+        let chosenNext = pickDistinct(excludeBoth, nowFranchise)
+        if (!chosenNext || normalizeGameTitleKey(chosenNext.title) === nowKey) {
+            chosenNext =
+                orderedPool.find((g) => normalizeGameTitleKey(g.title) !== nowKey) || schedule[chKey].nowGame
         }
         usedNextKeys.add(normalizeGameTitleKey(chosenNext.title))
         schedule[chKey].nextGame = chosenNext
@@ -373,8 +583,9 @@ const shiftDateDays = (dateObj, days) => new Date(dateObj.getTime() - days * 24 
  * Monta os 3 níveis progressivos de busca para CH 202 · ESTREIAS:
  * 1) 12m + metacritic>=75, 2) 18m sem trava de metacritic, 3) 24m por rating sem trava.
  */
-export const buildRecentReleasesCascadeParams = (referenceDate = new Date()) => {
+export const buildRecentReleasesCascadeParams = (referenceDate = new Date(), page = 1) => {
     const ref = referenceDate instanceof Date && !Number.isNaN(referenceDate.getTime()) ? referenceDate : new Date()
+    const safePage = Math.max(1, Math.min(5, Math.floor(Number(page) || 1)))
     const endStr = formatIsoYmd(ref)
     return [
         {
@@ -385,7 +596,7 @@ export const buildRecentReleasesCascadeParams = (referenceDate = new Date()) => 
                 ordering: '-added',
                 metacritic: '75,100',
                 page_size: 40,
-                page: 1,
+                page: safePage,
             },
         },
         {
@@ -395,7 +606,7 @@ export const buildRecentReleasesCascadeParams = (referenceDate = new Date()) => 
                 dates: `${formatIsoYmd(shiftDateDays(ref, 545))},${endStr}`,
                 ordering: '-added',
                 page_size: 40,
-                page: 1,
+                page: safePage,
             },
         },
         {
@@ -405,7 +616,7 @@ export const buildRecentReleasesCascadeParams = (referenceDate = new Date()) => 
                 dates: `${formatIsoYmd(shiftDateDays(ref, 730))},${endStr}`,
                 ordering: '-rating',
                 page_size: 40,
-                page: 1,
+                page: safePage,
             },
         },
     ]
@@ -1097,4 +1308,514 @@ export const rankPortugueseReviewVideos = (videos = []) => {
         }))
         .sort((a, b) => b.score - a.score || a.idx - b.idx)
         .map((entry) => entry.video)
+}
+
+// =============================================================================
+// FASE 20.1 — Cooldown Multi-Sessão (7d/1d/14d/30d/7d), Shuffle Bag,
+// Anti-Franquia, Rotação de Vídeos & Circuit Breaker (Funções Puras)
+// =============================================================================
+
+export const TV_COOLDOWN_STORAGE_KEY = 'gv_tv_cooldown_v1'
+export const GAME_WATCHED_COOLDOWN_SEC = 7 * 86400 // 604800s (7 dias)
+export const GAME_SKIPPED_COOLDOWN_SEC = 1 * 86400 // 86400s (1 dia)
+export const VIDEO_WATCHED_COOLDOWN_SEC = 14 * 86400 // 1209600s (14 dias)
+export const VIDEO_SKIPPED_COOLDOWN_SEC = 30 * 86400 // 2592000s (30 dias)
+export const VIDEO_ERROR_COOLDOWN_SEC = 7 * 86400 // 604800s (7 dias)
+export const MAX_COOLDOWN_GAMES = 300
+export const MAX_COOLDOWN_VIDEOS = 600
+export const WATCH_TIME_THRESHOLD_SEC = 15
+export const MAX_CONSECUTIVE_TV_FAILURES = 5
+
+const VALID_VIDEO_COOLDOWN_STATUSES = new Set(['w', 's', 'e'])
+
+export const createEmptyCooldownStore = () => ({ v: 1, games: {}, videos: {} })
+
+const resolveGameCooldownTtl = (entry) =>
+    Number(entry?.s) === 1 ? GAME_SKIPPED_COOLDOWN_SEC : GAME_WATCHED_COOLDOWN_SEC
+
+const resolveVideoCooldownTtl = (entry) => {
+    const st = String(entry?.st || 'w')
+    if (st === 's') return VIDEO_SKIPPED_COOLDOWN_SEC
+    if (st === 'e') return VIDEO_ERROR_COOLDOWN_SEC
+    return VIDEO_WATCHED_COOLDOWN_SEC
+}
+
+/**
+ * Valida, expurga entradas expiradas pelos TTLs oficiais (7d/1d jogos; 14d/30d/7d vídeos)
+ * e aplica teto LRU (300 jogos / 600 vídeos) mantendo o payload compacto (< 30 KB).
+ */
+export const normalizeAndPruneCooldownStore = (raw, nowSec = Math.floor(Date.now() / 1000)) => {
+    const safeNow = Number.isFinite(Number(nowSec)) ? Math.floor(Number(nowSec)) : Math.floor(Date.now() / 1000)
+    const rawGames = raw && typeof raw === 'object' && raw.games && typeof raw.games === 'object' ? raw.games : {}
+    const rawVideos = raw && typeof raw === 'object' && raw.videos && typeof raw.videos === 'object' ? raw.videos : {}
+
+    const validGameEntries = []
+    for (const [key, entry] of Object.entries(rawGames)) {
+        const cleanKey = String(key || '').trim()
+        if (!cleanKey || !entry || typeof entry !== 'object') continue
+        const t = Math.floor(Number(entry.t) || 0)
+        if (t <= 0) continue
+        const s = Number(entry.s) === 1 ? 1 : 0
+        const ttl = resolveGameCooldownTtl({ s })
+        if (safeNow - t >= ttl) continue
+        const f = String(entry.f || '').trim().slice(0, 60)
+        validGameEntries.push([cleanKey, { t, f, s }])
+    }
+
+    validGameEntries.sort((a, b) => b[1].t - a[1].t)
+    const games = {}
+    for (const [k, v] of validGameEntries.slice(0, MAX_COOLDOWN_GAMES)) {
+        games[k] = v
+    }
+
+    const validVideoEntries = []
+    for (const [vid, entry] of Object.entries(rawVideos)) {
+        const cleanId = String(vid || '').trim()
+        if (!cleanId || !entry || typeof entry !== 'object') continue
+        const t = Math.floor(Number(entry.t) || 0)
+        if (t <= 0) continue
+        const st = VALID_VIDEO_COOLDOWN_STATUSES.has(entry.st) ? entry.st : 'w'
+        const ttl = resolveVideoCooldownTtl({ st })
+        if (safeNow - t >= ttl) continue
+        validVideoEntries.push([cleanId, { t, st }])
+    }
+
+    validVideoEntries.sort((a, b) => b[1].t - a[1].t)
+    const videos = {}
+    for (const [k, v] of validVideoEntries.slice(0, MAX_COOLDOWN_VIDEOS)) {
+        videos[k] = v
+    }
+
+    return { v: 1, games, videos }
+}
+
+export const getGameCooldownStatus = (store, titleKey, nowSec = Math.floor(Date.now() / 1000)) => {
+    const cleanKey = String(titleKey || '').trim()
+    const entry = cleanKey && store?.games ? store.games[cleanKey] : null
+    if (!entry || typeof entry !== 'object') return { status: 'fresh', timestamp: 0 }
+    const t = Math.floor(Number(entry.t) || 0)
+    if (t <= 0) return { status: 'fresh', timestamp: 0 }
+    const ttl = resolveGameCooldownTtl(entry)
+    if (nowSec - t >= ttl) return { status: 'fresh', timestamp: 0 }
+    return {
+        status: Number(entry.s) === 1 ? 'skipped' : 'watched',
+        timestamp: t,
+    }
+}
+
+export const getVideoCooldownStatus = (store, videoId, nowSec = Math.floor(Date.now() / 1000)) => {
+    const cleanId = String(videoId || '').trim()
+    const entry = cleanId && store?.videos ? store.videos[cleanId] : null
+    if (!entry || typeof entry !== 'object') return { status: 'fresh', timestamp: 0 }
+    const t = Math.floor(Number(entry.t) || 0)
+    if (t <= 0) return { status: 'fresh', timestamp: 0 }
+    const ttl = resolveVideoCooldownTtl(entry)
+    if (nowSec - t >= ttl) return { status: 'fresh', timestamp: 0 }
+    const st = entry.st === 's' ? 'skipped' : entry.st === 'e' ? 'error' : 'watched'
+    return { status: st, timestamp: t }
+}
+
+export const recordGameCooldown = (
+    store,
+    { titleKey = '', franchiseKey = '', skippedFast = false, nowSec = Math.floor(Date.now() / 1000) } = {},
+) => {
+    const base = normalizeAndPruneCooldownStore(store, nowSec)
+    const cleanKey = String(titleKey || '').trim()
+    if (!cleanKey) return base
+
+    const existing = base.games[cleanKey]
+    const preserveWatched =
+        Boolean(skippedFast) &&
+        existing &&
+        existing.s === 0 &&
+        nowSec - existing.t < GAME_WATCHED_COOLDOWN_SEC
+
+    const nextEntry = preserveWatched
+        ? { t: existing.t, f: existing.f || String(franchiseKey || '').slice(0, 60), s: 0 }
+        : {
+              t: Math.floor(Number(nowSec) || Math.floor(Date.now() / 1000)),
+              f: String(franchiseKey || '').trim().slice(0, 60),
+              s: skippedFast ? 1 : 0,
+          }
+
+    return normalizeAndPruneCooldownStore(
+        {
+            v: 1,
+            games: { ...base.games, [cleanKey]: nextEntry },
+            videos: { ...base.videos },
+        },
+        nowSec,
+    )
+}
+
+export const recordVideoCooldown = (
+    store,
+    { videoId = '', status = 'w', nowSec = Math.floor(Date.now() / 1000) } = {},
+) => {
+    const base = normalizeAndPruneCooldownStore(store, nowSec)
+    const cleanId = String(videoId || '').trim()
+    if (!cleanId) return base
+    const safeStatus = VALID_VIDEO_COOLDOWN_STATUSES.has(status) ? status : 'w'
+    const safeNow = Math.floor(Number(nowSec) || Math.floor(Date.now() / 1000))
+
+    return normalizeAndPruneCooldownStore(
+        {
+            v: 1,
+            games: { ...base.games },
+            videos: { ...base.videos, [cleanId]: { t: safeNow, st: safeStatus } },
+        },
+        safeNow,
+    )
+}
+
+/**
+ * Reordena uma lista de candidatos para evitar 2 jogos consecutivos da mesma franquia
+ * (e evita repetir `prevFranchiseKey` logo na posição 0) usando interleaving pelo maior
+ * grupo restante (garante 0 colisões sempre que matematicamente possível, preservando a
+ * ordem aleatória original em empates).
+ */
+export const reorderAvoidingConsecutiveFranchise = (games = [], prevFranchiseKey = '') => {
+    if (!Array.isArray(games) || games.length <= 1) return Array.isArray(games) ? [...games] : []
+
+    const buckets = new Map()
+    games.forEach((game, idx) => {
+        const rawKey = extractFranchiseKey(game?.title || game?.name || '')
+        const bucketKey = rawKey || `__unique_${idx}`
+        if (!buckets.has(bucketKey)) {
+            buckets.set(bucketKey, { key: rawKey, items: [], firstOrder: idx })
+        }
+        buckets.get(bucketKey).items.push(game)
+    })
+
+    const ordered = []
+    let lastFranchise = String(prevFranchiseKey || '').trim()
+    const total = games.length
+
+    while (ordered.length < total) {
+        const remainingTotal = total - ordered.length
+        const urgentThreshold = Math.ceil(remainingTotal / 2)
+        let urgentBucket = null
+        let earliestBucket = null
+
+        for (const bucket of buckets.values()) {
+            if (bucket.items.length === 0) continue
+            const conflicts = Boolean(lastFranchise && bucket.key && bucket.key === lastFranchise)
+            if (conflicts) continue
+
+            if (bucket.items.length >= urgentThreshold) {
+                if (
+                    !urgentBucket ||
+                    bucket.items.length > urgentBucket.items.length ||
+                    (bucket.items.length === urgentBucket.items.length && bucket.firstOrder < urgentBucket.firstOrder)
+                ) {
+                    urgentBucket = bucket
+                }
+            }
+            if (!earliestBucket || bucket.firstOrder < earliestBucket.firstOrder) {
+                earliestBucket = bucket
+            }
+        }
+
+        let bestBucket = urgentBucket || earliestBucket
+        if (!bestBucket) {
+            for (const bucket of buckets.values()) {
+                if (bucket.items.length === 0) continue
+                if (!bestBucket || bucket.firstOrder < bestBucket.firstOrder) {
+                    bestBucket = bucket
+                }
+            }
+        }
+
+        const chosen = bestBucket.items.shift()
+        ordered.push(chosen)
+        lastFranchise = bestBucket.key
+    }
+    return ordered
+}
+
+const fisherYatesWithRng = (list, rng = Math.random) => {
+    const copy = [...list]
+    const rand = typeof rng === 'function' ? rng : Math.random
+    for (let i = copy.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(rand() * (i + 1))
+        const tmp = copy[i]
+        copy[i] = copy[j]
+        copy[j] = tmp
+    }
+    return copy
+}
+
+/**
+ * Ranqueia o pool em 3 camadas:
+ * - Tier 1 (Fresco): fora do cooldown persistido e dos recentes da sessão -> Fisher-Yates + anti-franquia;
+ * - Tier 2 (Cooldown Leve): skip rápido (<15s) ou recente da sessão não assistido -> LRU + anti-franquia;
+ * - Tier 3 (LRU Fallback): assistido nos últimos 7d -> estritamente LRU (mais antigo primeiro) + anti-franquia.
+ */
+export const rankPoolWithCooldownAndAntiFranchise = (
+    pool = [],
+    {
+        cooldownStore = null,
+        sessionRecentKeys = [],
+        currentTitleKey = '',
+        currentFranchiseKey = '',
+        nowSec = Math.floor(Date.now() / 1000),
+        rng = Math.random,
+        includeCurrentAtEnd = false,
+    } = {},
+) => {
+    if (!Array.isArray(pool) || pool.length === 0) return []
+
+    const deduped = []
+    const seenKeys = new Set()
+    const seenBaseKeys = new Set()
+    let currentGameObj = null
+
+    for (const game of pool) {
+        const rawTitle = game?.title || game?.name || ''
+        const key = normalizeGameTitleKey(rawTitle)
+        const baseKey = normalizeBaseWorkKey(rawTitle)
+        if (!key || seenKeys.has(key) || (baseKey && seenBaseKeys.has(baseKey))) continue
+        seenKeys.add(key)
+        if (baseKey) seenBaseKeys.add(baseKey)
+        if (currentTitleKey && key === currentTitleKey) {
+            currentGameObj = game
+            continue
+        }
+        deduped.push({ game, key })
+    }
+
+    if (deduped.length === 0) {
+        return currentGameObj ? [currentGameObj] : []
+    }
+
+    const recentIndexMap = new Map()
+    if (Array.isArray(sessionRecentKeys)) {
+        sessionRecentKeys.forEach((raw, idx) => {
+            const k = normalizeGameTitleKey(raw)
+            if (k) recentIndexMap.set(k, idx)
+        })
+    }
+
+    const tier1 = []
+    const tier2 = []
+    const tier3 = []
+
+    for (const item of deduped) {
+        const cd = getGameCooldownStatus(cooldownStore, item.key, nowSec)
+        const sessIdx = recentIndexMap.has(item.key) ? recentIndexMap.get(item.key) : -1
+
+        if (cd.status === 'watched') {
+            tier3.push({ ...item, timestamp: cd.timestamp, sessIdx })
+        } else if (cd.status === 'skipped' || sessIdx !== -1) {
+            tier2.push({ ...item, timestamp: cd.timestamp, sessIdx })
+        } else {
+            tier1.push(item)
+        }
+    }
+
+    const shuffledTier1 = reorderAvoidingConsecutiveFranchise(
+        fisherYatesWithRng(
+            tier1.map((i) => i.game),
+            rng,
+        ),
+        currentFranchiseKey,
+    )
+
+    const lastTier1Franchise =
+        shuffledTier1.length > 0
+            ? extractFranchiseKey(shuffledTier1[shuffledTier1.length - 1].title)
+            : currentFranchiseKey
+
+    tier2.sort((a, b) => a.timestamp - b.timestamp || a.sessIdx - b.sessIdx)
+    const orderedTier2 = reorderAvoidingConsecutiveFranchise(
+        tier2.map((i) => i.game),
+        lastTier1Franchise,
+    )
+
+    const lastTier2Franchise =
+        orderedTier2.length > 0
+            ? extractFranchiseKey(orderedTier2[orderedTier2.length - 1].title)
+            : lastTier1Franchise
+
+    // Tier 3 (LRU estrito: mais antigo primeiro; em pools estreitos preserva rotação justa sem ABAB)
+    tier3.sort((a, b) => a.timestamp - b.timestamp || a.sessIdx - b.sessIdx)
+    const orderedTier3 = reorderAvoidingConsecutiveFranchise(
+        tier3.map((i) => i.game),
+        lastTier2Franchise,
+    )
+
+    const combined = [...shuffledTier1, ...orderedTier2, ...orderedTier3]
+    if (includeCurrentAtEnd && currentGameObj) {
+        combined.push(currentGameObj)
+    }
+    return combined
+}
+
+/**
+ * Mantém um Shuffle Bag sem reposição por contexto, protegendo a borda contra `A -> A`
+ * e mesma franquia consecutiva ao reabastecer.
+ */
+export const createOrRefillShuffleBag = (bag = [], pool = [], opts = {}) => {
+    if (!Array.isArray(pool) || pool.length === 0) return []
+    const currentKey = opts.currentTitleKey || ''
+    const poolByKey = new Map()
+    for (const g of pool) {
+        const k = normalizeGameTitleKey(g?.title || g?.name || '')
+        if (k && !poolByKey.has(k)) poolByKey.set(k, g)
+    }
+
+    const validExisting = []
+    const seen = new Set()
+    if (Array.isArray(bag)) {
+        for (const item of bag) {
+            const k = normalizeGameTitleKey(item?.title || item?.name || '')
+            if (!k || seen.has(k) || !poolByKey.has(k)) continue
+            if (poolByKey.size > 1 && k === currentKey) continue
+            seen.add(k)
+            validExisting.push(poolByKey.get(k))
+        }
+    }
+
+    if (validExisting.length > 0) return validExisting
+
+    return rankPoolWithCooldownAndAntiFranchise(pool, {
+        ...opts,
+        includeCurrentAtEnd: poolByKey.size > 1,
+    })
+}
+
+export const drawNextFromShuffleBag = (bag = [], pool = [], opts = {}) => {
+    const readyBag = createOrRefillShuffleBag(bag, pool, opts)
+    if (readyBag.length === 0) return { game: null, bag: [] }
+
+    const currentFranchise = String(opts.currentFranchiseKey || '').trim()
+    let pickIdx = 0
+    if (currentFranchise && readyBag.length > 1) {
+        const diffIdx = readyBag.findIndex((g) => {
+            const f = extractFranchiseKey(g?.title || g?.name || '')
+            return !f || f !== currentFranchise
+        })
+        if (diffIdx !== -1) pickIdx = diffIdx
+    }
+
+    const nextBag = [...readyBag]
+    const [game] = nextBag.splice(pickIdx, 1)
+    return { game, bag: nextBag }
+}
+
+const isReviewFormatKey = (format = '') => {
+    const f = String(format || '').trim().toUpperCase()
+    return f === 'ANÁLISE' || f === 'ANALISE' || f === 'REVIEW'
+}
+
+/**
+ * Seleciona candidato de vídeo fresco respeitando cooldown multi-sessão:
+ * - 'w' (14d), 's' (30d skip rápido), 'e' (7d erro — nunca reeleito no fallback)
+ * - Em ANÁLISE rotaciona entre todos os vídeos PT-BR frescos (fim do index 0 fixo)
+ * - Sinaliza `exhausted: true` quando nenhum ID da query atual está fresco (acionando query rotation)
+ */
+export const selectFreshVideoCandidatePure = (
+    videoIds = [],
+    {
+        currentVideoId = null,
+        sessionPlayedIds = null,
+        cooldownStore = null,
+        videoMetaMap = {},
+        format = 'TRAILER',
+        nowSec = Math.floor(Date.now() / 1000),
+        rng = Math.random,
+    } = {},
+) => {
+    if (!Array.isArray(videoIds) || videoIds.length === 0) {
+        return { videoId: null, candidateIds: [], exhausted: true }
+    }
+
+    const rand = typeof rng === 'function' ? rng : Math.random
+    const playedSet = sessionPlayedIds instanceof Set ? sessionPlayedIds : new Set(sessionPlayedIds || [])
+    const isPlayedInSession = (id) => playedSet.has(`yt:${id}`) || playedSet.has(id)
+
+    const uniqueIds = []
+    const seen = new Set()
+    for (const raw of videoIds) {
+        const id = String(raw || '').trim()
+        if (!id || seen.has(id)) continue
+        seen.add(id)
+        uniqueIds.push(id)
+    }
+    if (uniqueIds.length === 0) {
+        return { videoId: null, candidateIds: [], exhausted: true }
+    }
+
+    const fresh = []
+    const watchedFallback = []
+    const skippedFallback = []
+
+    for (const id of uniqueIds) {
+        const cd = getVideoCooldownStatus(cooldownStore, id, nowSec)
+        if (cd.status === 'error') continue
+
+        const isCurrent = Boolean(currentVideoId && id === currentVideoId)
+        if (!isCurrent && !isPlayedInSession(id) && cd.status === 'fresh') {
+            fresh.push(id)
+        } else if (cd.status === 'skipped') {
+            skippedFallback.push({ id, t: cd.timestamp, isCurrent })
+        } else {
+            watchedFallback.push({ id, t: cd.timestamp, isCurrent })
+        }
+    }
+
+    const nonErrorOrdered = [
+        ...fresh,
+        ...watchedFallback.map((x) => x.id),
+        ...skippedFallback.map((x) => x.id),
+    ]
+
+    if (fresh.length > 0) {
+        let candidatePool = fresh
+        if (isReviewFormatKey(format)) {
+            const ptFresh = fresh.filter((id) => isLikelyPortugueseVideo(videoMetaMap?.[id] || {}))
+            if (ptFresh.length > 0) candidatePool = ptFresh
+        }
+        const windowSize = Math.min(6, candidatePool.length)
+        const chosenIdx = Math.floor(rand() * windowSize)
+        const chosenId = candidatePool[chosenIdx]
+        const remaining = nonErrorOrdered.filter((id) => id !== chosenId)
+        return {
+            videoId: chosenId,
+            candidateIds: [chosenId, ...remaining],
+            exhausted: false,
+        }
+    }
+
+    // Todos os vídeos desta query estão em cooldown/vistos -> sinaliza exhausted=true para query rotation
+    // e prepara fallback LRU seguro (nunca vídeos 'e' erro; prefere 'w' mais antigo antes de 's' de 30d)
+    const pickLru = (bucket) => {
+        if (bucket.length === 0) return null
+        const sorted = [...bucket].sort((a, b) => Number(a.isCurrent) - Number(b.isCurrent) || a.t - b.t)
+        return sorted[0].id
+    }
+
+    const fallbackId = pickLru(watchedFallback) || pickLru(skippedFallback) || null
+    if (!fallbackId) {
+        return { videoId: null, candidateIds: [], exhausted: true }
+    }
+    const rest = nonErrorOrdered.filter((id) => id !== fallbackId)
+    return {
+        videoId: fallbackId,
+        candidateIds: [fallbackId, ...rest],
+        exhausted: true,
+    }
+}
+
+const RETRY_BACKOFF_SCHEDULE_MS = [4000, 8000, 16000, 30000]
+
+/**
+ * Calcula backoff exponencial para falhas consecutivas na Game TV.
+ * Retorna `null` quando o circuit breaker abre (>= MAX_CONSECUTIVE_TV_FAILURES = 5).
+ */
+export const computeRetryBackoffMs = (consecutiveFailures = 0) => {
+    const count = Math.max(0, Math.floor(Number(consecutiveFailures) || 0))
+    if (count <= 0) return 0
+    if (count >= MAX_CONSECUTIVE_TV_FAILURES) return null
+    return RETRY_BACKOFF_SCHEDULE_MS[Math.min(count - 1, RETRY_BACKOFF_SCHEDULE_MS.length - 1)]
 }

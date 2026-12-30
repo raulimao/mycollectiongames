@@ -13,11 +13,14 @@ import { sanitizeUrl } from '../../utils/sanitize.js'
 import {
     filterUndiscoveredGames,
     normalizeGameTitleKey,
+    normalizeBaseWorkKey,
     buildRecentReleasesCascadeParams,
     filterQualityRecentCandidates,
     buildDiscoveryFilterCacheKey,
+    DISCOVERY_CHANNELS,
 } from '../../utils/tvHelpers.js'
 import { PLATFORM_TO_RAWG_IDS, mapGenreToRawgSlug } from '../../utils/dnaEngine.js'
+import { tvState } from './state.js'
 import {
     buildDNA,
     resolveCollectionPlatforms,
@@ -29,7 +32,26 @@ import {
 import { showToast } from '../ui/modals.js'
 
 const DISCOVERY_CACHE_TTL_MS = 6 * 60 * 60 * 1000 // 6h
+const DISCOVERY_CACHE_MAX_KEYS = 24
+const MAX_DISCOVERY_PAGES = 5
 const discoveryMemoryCache = new Map()
+const pageByCacheKey = new Map()
+
+const setDiscoveryCacheEntry = (cacheKey, items) => {
+    if (discoveryMemoryCache.has(cacheKey)) {
+        discoveryMemoryCache.delete(cacheKey)
+    }
+    discoveryMemoryCache.set(cacheKey, {
+        items,
+        expiry: Date.now() + DISCOVERY_CACHE_TTL_MS,
+    })
+    while (discoveryMemoryCache.size > DISCOVERY_CACHE_MAX_KEYS) {
+        const oldestKey = discoveryMemoryCache.keys().next().value
+        if (!oldestKey) break
+        discoveryMemoryCache.delete(oldestKey)
+        pageByCacheKey.delete(oldestKey)
+    }
+}
 
 const GENRE_NAME_TO_RAWG_SLUG = {
     action: 'action',
@@ -82,11 +104,12 @@ const resolveExplicitGenreSlug = (genreFilter) => {
 const buildDiscoverPayloadForChannel = (
     channelKey,
     userGames,
-    { platformFilter = 'all', genreFilter = 'all' } = {},
+    { platformFilter = 'all', genreFilter = 'all', page = 1 } = {},
 ) => {
     const rawgPlatformsParam = resolveExplicitPlatformParam(platformFilter, userGames)
     const explicitGenreSlug = resolveExplicitGenreSlug(genreFilter)
-    const base = { page_size: 40, page: 1, exclude_additions: true }
+    const safePage = Math.max(1, Math.min(MAX_DISCOVERY_PAGES, Math.floor(Number(page) || 1)))
+    const base = { page_size: 40, page: safePage, exclude_additions: true }
     if (rawgPlatformsParam) base.platforms = rawgPlatformsParam
 
     if (channelKey === 'DISCOVER_NEW') {
@@ -218,23 +241,118 @@ export const clearTVDiscoveryCache = (channelKey = null) => {
     if (channelKey) {
         const prefix = `${channelKey}::`
         for (const k of Array.from(discoveryMemoryCache.keys())) {
-            if (k === channelKey || k.startsWith(prefix)) discoveryMemoryCache.delete(k)
+            if (k === channelKey || k.startsWith(prefix)) {
+                discoveryMemoryCache.delete(k)
+                pageByCacheKey.delete(k)
+            }
         }
     } else {
         discoveryMemoryCache.clear()
+        pageByCacheKey.clear()
     }
+}
+
+/**
+ * Sincronia bidirecional (Coleção / Descoberta DNA -> Game TV):
+ * Purga jogos adicionados/ignorados dos pools, cache e Shuffle Bags sem encerrar a TV/PiP ativa.
+ */
+export const invalidateDiscoveryCaches = ({ removedTitleKey = '', removedRawgId = null, clearAll = false } = {}) => {
+    const cleanTitleKey = normalizeGameTitleKey(removedTitleKey)
+    const cleanBaseKey = normalizeBaseWorkKey(removedTitleKey)
+    const rawgIdStr = removedRawgId !== undefined && removedRawgId !== null ? String(removedRawgId) : ''
+
+    const matchesRemoved = (item) => {
+        if (!item) return false
+        if (rawgIdStr) {
+            const itemId = item.rawgId ?? item.id
+            if (itemId !== undefined && itemId !== null && String(itemId) === rawgIdStr) return true
+        }
+        if (cleanTitleKey) {
+            const k = normalizeGameTitleKey(item.title || item.name || '')
+            if (k && k === cleanTitleKey) return true
+        }
+        if (cleanBaseKey) {
+            const bk = normalizeBaseWorkKey(item.title || item.name || '')
+            if (bk && bk === cleanBaseKey) return true
+        }
+        return false
+    }
+
+    if (clearAll || (!cleanTitleKey && !rawgIdStr)) {
+        clearTVDiscoveryCache()
+        Object.keys(DISCOVERY_CHANNELS).forEach((chKey) => {
+            tvState.discoveryPools[chKey] = null
+            tvState.epgSchedule[chKey] = null
+        })
+        if (tvState.shuffleBags && typeof tvState.shuffleBags === 'object') {
+            Object.keys(tvState.shuffleBags).forEach((bagKey) => {
+                if (bagKey.startsWith('DISCOVER_')) delete tvState.shuffleBags[bagKey]
+            })
+        }
+        return
+    }
+
+    for (const [cacheKey, entry] of discoveryMemoryCache.entries()) {
+        if (entry && Array.isArray(entry.items)) {
+            entry.items = entry.items.filter((item) => !matchesRemoved(item))
+            discoveryMemoryCache.set(cacheKey, entry)
+        }
+    }
+
+    Object.keys(DISCOVERY_CHANNELS).forEach((chKey) => {
+        const pool = tvState.discoveryPools[chKey]
+        if (Array.isArray(pool)) {
+            tvState.discoveryPools[chKey] = pool.filter((item) => !matchesRemoved(item))
+        }
+        const sched = tvState.epgSchedule[chKey]
+        if (sched && (matchesRemoved(sched.nowGame) || matchesRemoved(sched.nextGame))) {
+            tvState.epgSchedule[chKey] = null
+        }
+    })
+
+    if (tvState.shuffleBags && typeof tvState.shuffleBags === 'object') {
+        Object.keys(tvState.shuffleBags).forEach((bagKey) => {
+            if (bagKey.startsWith('DISCOVER_') && Array.isArray(tvState.shuffleBags[bagKey])) {
+                tvState.shuffleBags[bagKey] = tvState.shuffleBags[bagKey].filter((item) => !matchesRemoved(item))
+            }
+        })
+    }
+}
+
+const mergeUniqueNormalizedItems = (existing = [], incoming = []) => {
+    const merged = []
+    const seenIds = new Set()
+    const seenKeys = new Set()
+    const seenBaseKeys = new Set()
+
+    for (const item of [...existing, ...incoming]) {
+        if (!item) continue
+        const idStr = item.rawgId !== undefined && item.rawgId !== null ? String(item.rawgId) : ''
+        const titleKey = normalizeGameTitleKey(item.title || item.name || '')
+        const baseKey = normalizeBaseWorkKey(item.title || item.name || '')
+        if (!titleKey) continue
+        if ((idStr && seenIds.has(idStr)) || seenKeys.has(titleKey) || (baseKey && seenBaseKeys.has(baseKey))) {
+            continue
+        }
+        if (idStr) seenIds.add(idStr)
+        seenKeys.add(titleKey)
+        if (baseKey) seenBaseKeys.add(baseKey)
+        merged.push(item)
+    }
+    return merged
 }
 
 const fetchRecentReleasesWithCascade = async (
     userGames,
     ignoredIds,
-    { platformFilter = 'all', genreFilter = 'all', signal = null } = {},
+    { platformFilter = 'all', genreFilter = 'all', page = 1, signal = null } = {},
 ) => {
     const rawgPlatformsParam = resolveExplicitPlatformParam(platformFilter, userGames)
     const explicitGenreSlug = resolveExplicitGenreSlug(genreFilter)
-    const levels = buildRecentReleasesCascadeParams(new Date())
+    const levels = buildRecentReleasesCascadeParams(new Date(), page)
     const mergedNormalized = []
     const seenIds = new Set()
+    let rawCountReceived = 0
 
     for (const stage of levels) {
         if (signal?.aborted) break
@@ -248,6 +366,7 @@ const fetchRecentReleasesWithCascade = async (
             const data = await postProxyJson('/proxy/rawg/discover', payload, 7000)
             if (signal?.aborted) break
             const rawResults = Array.isArray(data?.results) ? data.results : []
+            rawCountReceived += rawResults.length
             const qualityFiltered =
                 stage.level >= 2 ? filterQualityRecentCandidates(rawResults) : rawResults
 
@@ -266,7 +385,7 @@ const fetchRecentReleasesWithCascade = async (
                 { platformFilter, genreFilter },
             )
             if (undiscovered.length >= 6) {
-                return { normalized: mergedNormalized, undiscovered }
+                return { normalized: mergedNormalized, undiscovered, rawCountReceived }
             }
         } catch (err) {
             console.warn(`[GameTV Discovery] CH 202 nível ${stage.level} falhou:`, err?.message || err)
@@ -279,12 +398,13 @@ const fetchRecentReleasesWithCascade = async (
             filterUndiscoveredGames(mergedNormalized, userGames, ignoredIds),
             { platformFilter, genreFilter },
         ),
+        rawCountReceived,
     }
 }
 
 export const fetchDiscoveryPool = async (
     channelKey = 'DISCOVER_DNA',
-    { platformFilter = 'all', genreFilter = 'all', signal = null } = {},
+    { platformFilter = 'all', genreFilter = 'all', signal = null, loadNextPage = false } = {},
 ) => {
     if (!Config.isProxyAvailable()) return []
     if (signal?.aborted) return []
@@ -298,31 +418,53 @@ export const fetchDiscoveryPool = async (
     const cacheKey = buildDiscoveryFilterCacheKey(channelKey, platformFilter, genreFilter)
 
     const cached = discoveryMemoryCache.get(cacheKey)
-    if (cached && Date.now() < cached.expiry) {
+    const hasValidCache = Boolean(cached && Date.now() < cached.expiry)
+    const pageMeta = pageByCacheKey.get(cacheKey) || { page: 1, exhausted: false }
+
+    if (hasValidCache && !loadNextPage) {
         return prioritizeDiscoveryDimensionMatches(
             filterUndiscoveredGames(cached.items, userGames, ignoredIds),
             { platformFilter, genreFilter },
         )
     }
 
+    let targetPage = 1
+    if (loadNextPage && hasValidCache) {
+        if (pageMeta.exhausted || pageMeta.page >= MAX_DISCOVERY_PAGES) {
+            return prioritizeDiscoveryDimensionMatches(
+                filterUndiscoveredGames(cached.items, userGames, ignoredIds),
+                { platformFilter, genreFilter },
+            )
+        }
+        targetPage = pageMeta.page + 1
+    }
+
+    const baseItems = hasValidCache && targetPage > 1 ? cached.items : []
+
     if (channelKey === 'DISCOVER_NEW') {
-        const { normalized, undiscovered } = await fetchRecentReleasesWithCascade(userGames, ignoredIds, {
+        const { normalized, rawCountReceived } = await fetchRecentReleasesWithCascade(userGames, ignoredIds, {
             platformFilter,
             genreFilter,
+            page: targetPage,
             signal,
         })
-        if (!signal?.aborted && normalized.length > 0) {
-            discoveryMemoryCache.set(cacheKey, {
-                items: normalized,
-                expiry: Date.now() + DISCOVERY_CACHE_TTL_MS,
-            })
+        if (signal?.aborted) return []
+        const merged = mergeUniqueNormalizedItems(baseItems, normalized)
+        const exhausted = rawCountReceived === 0 || (targetPage > 1 && merged.length === baseItems.length)
+        pageByCacheKey.set(cacheKey, { page: targetPage, exhausted })
+        if (merged.length > 0) {
+            setDiscoveryCacheEntry(cacheKey, merged)
         }
-        return undiscovered
+        return prioritizeDiscoveryDimensionMatches(
+            filterUndiscoveredGames(merged, userGames, ignoredIds),
+            { platformFilter, genreFilter },
+        )
     }
 
     const payload = buildDiscoverPayloadForChannel(channelKey, userGames, {
         platformFilter,
         genreFilter,
+        page: targetPage,
     })
     try {
         const data = await postProxyJson('/proxy/rawg/discover', payload, 7000)
@@ -332,32 +474,63 @@ export const fetchDiscoveryPool = async (
             .filter((item) => item && item.id && item.name)
             .map((item) => normalizeRawgCandidate(item, userGames, channelKey, platformFilter))
 
-        if (normalized.length > 0) {
-            discoveryMemoryCache.set(cacheKey, {
-                items: normalized,
-                expiry: Date.now() + DISCOVERY_CACHE_TTL_MS,
-            })
+        const merged = mergeUniqueNormalizedItems(baseItems, normalized)
+        const exhausted =
+            rawResults.length === 0 ||
+            (targetPage > 1 && merged.length === baseItems.length)
+        pageByCacheKey.set(cacheKey, { page: targetPage, exhausted })
+        if (merged.length > 0) {
+            setDiscoveryCacheEntry(cacheKey, merged)
         }
 
         return prioritizeDiscoveryDimensionMatches(
-            filterUndiscoveredGames(normalized, userGames, ignoredIds),
+            filterUndiscoveredGames(merged, userGames, ignoredIds),
             { platformFilter, genreFilter },
         )
     } catch (err) {
         console.warn('[GameTV Discovery] Falha ao consultar /proxy/rawg/discover:', err?.message || err)
+        if (baseItems.length > 0) {
+            return prioritizeDiscoveryDimensionMatches(
+                filterUndiscoveredGames(baseItems, userGames, ignoredIds),
+                { platformFilter, genreFilter },
+            )
+        }
         return []
     }
 }
 
-export const dismissDiscoveryGame = (discoveryGame) => {
+const sanitizeRawDiscoveryTags = (discoveryGame) => {
+    const rawSource = Array.isArray(discoveryGame?.rawTags)
+        ? discoveryGame.rawTags
+        : Array.isArray(discoveryGame?.tags)
+          ? discoveryGame.tags
+          : []
+    return rawSource
+        .map((t) => (typeof t === 'string' ? t : t?.name || ''))
+        .map((t) => String(t).trim())
+        .filter((t) => t && !/^(?:genre|sub|hltb|time):/i.test(t))
+        .slice(0, 6)
+}
+
+export const dismissDiscoveryGame = (discoveryGame, { penalize = true } = {}) => {
     const rawgId = discoveryGame?.rawgId ?? discoveryGame?.id
+    const shouldPenalize = penalize !== false
     if (rawgId !== undefined && rawgId !== null) {
-        ignoreGame(rawgId, {
-            genres: discoveryGame?.genres || [],
-            tags: discoveryGame?.rawTags || discoveryGame?.tags || [],
-        })
+        ignoreGame(
+            rawgId,
+            shouldPenalize
+                ? {
+                      genres: discoveryGame?.genres || [],
+                      tags: sanitizeRawDiscoveryTags(discoveryGame),
+                  }
+                : null,
+            { penalize: shouldPenalize },
+        )
     }
-    clearTVDiscoveryCache()
+    invalidateDiscoveryCaches({
+        removedTitleKey: discoveryGame?.title || discoveryGame?.name || '',
+        removedRawgId: rawgId,
+    })
 }
 
 export const addDiscoveryGameToWishlist = async (discoveryGame, selectedPlatform = null) => {
@@ -429,7 +602,7 @@ export const addDiscoveryGameToWishlist = async (discoveryGame, selectedPlatform
         const updatedGames = Array.isArray(state.games) ? [...state.games, saved] : updatedStats
         appStore.setState({ allGamesStats: updatedStats, games: updatedGames })
         clearRecommendationCache()
-        clearTVDiscoveryCache()
+        invalidateDiscoveryCaches({ removedTitleKey: title, removedRawgId: discoveryGame?.rawgId })
         showToast(`${title} adicionado aos Desejados (${targetPlatform})!`, 'success')
         return { ok: true, game: saved }
     } catch (err) {

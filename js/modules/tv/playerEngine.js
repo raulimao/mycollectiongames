@@ -14,9 +14,11 @@ import {
     TV_CHANNELS,
     DISCOVERY_CHANNELS,
     ALL_TV_CHANNELS,
+    WATCH_TIME_THRESHOLD_SEC,
     buildDiverseEPGSchedule,
     detectPlaybackLoopWrap,
     normalizeGameTitleKey,
+    extractFranchiseKey,
     buildGallerySlides,
     resolveGallerySlideAtTime,
     createVideoPlaylistSession,
@@ -25,9 +27,14 @@ import {
     resolveDiscoveryForcedFormat,
     filterTVPoolByDimensions,
     resolveVideoMetadataById,
-    isLikelyPortugueseVideo,
     rankPortugueseReviewVideos,
     buildYouTubeCaptionParams,
+    getGameCooldownStatus,
+    getVideoCooldownStatus,
+    rankPoolWithCooldownAndAntiFranchise,
+    createOrRefillShuffleBag,
+    selectFreshVideoCandidatePure,
+    computeRetryBackoffMs,
 } from '../../utils/tvHelpers.js'
 import { loadScriptOnce } from '../../utils/lazyLoader.js'
 import {
@@ -39,6 +46,9 @@ import {
     clearAllTimers,
     recordHistoryEntry,
     mergeVideoMetadata,
+    addPlayedMediaSignature,
+    saveCooldownGame,
+    saveCooldownVideo,
     setVideoPlaylist,
     clearVideoPlaylist,
     isVideoPlaylistActive,
@@ -59,7 +69,147 @@ import { showToast } from '../ui/modals.js'
 const YT_IFRAME_API_URL = 'https://www.youtube.com/iframe_api'
 const MAX_LOFI_ERROR_RETRIES = 3
 const STARTUP_STALL_TIMEOUT_MS = 15000
+const DISCOVERY_AUTOPAGINATE_FRESH_THRESHOLD = 4
 let discoveryHydrateAbortController = null
+
+export const getShuffleBagContextKey = (channelKey = tvState.currentTVChannel) =>
+    `${channelKey}::${tvState.currentTVScope}::${tvState.platformFilter}::${tvState.genreFilter}`
+
+const getSessionRecentKeys = () =>
+    (Array.isArray(tvState.recentGameTitles) ? tvState.recentGameTitles : [])
+        .map((t) => normalizeGameTitleKey(t))
+        .filter(Boolean)
+
+export const ensureShuffleBagForChannel = (channelKey = tvState.currentTVChannel, pool = null) => {
+    const activePool = Array.isArray(pool) ? pool : getActiveChannelPool(channelKey)
+    if (!Array.isArray(activePool) || activePool.length === 0) return []
+    const bagKey = getShuffleBagContextKey(channelKey)
+    const currentTitle = tvState.currentActiveResult?.game?.title || ''
+    const currentTitleKey = currentTitle ? normalizeGameTitleKey(currentTitle) : ''
+    const currentFranchiseKey = currentTitle ? extractFranchiseKey(currentTitle) : ''
+    const existing = tvState.shuffleBags[bagKey] || []
+    const ready = createOrRefillShuffleBag(existing, activePool, {
+        cooldownStore: tvState.cooldown,
+        sessionRecentKeys: getSessionRecentKeys(),
+        currentTitleKey,
+        currentFranchiseKey,
+        nowSec: Math.floor(Date.now() / 1000),
+    })
+    tvState.shuffleBags[bagKey] = ready
+    return ready
+}
+
+const consumeGameFromShuffleBag = (channelKey, game) => {
+    const targetKey = normalizeGameTitleKey(game?.title || game?.name || '')
+    if (!targetKey) return
+    const bagKey = getShuffleBagContextKey(channelKey)
+    const existing = tvState.shuffleBags[bagKey]
+    if (Array.isArray(existing) && existing.length > 0) {
+        tvState.shuffleBags[bagKey] = existing.filter(
+            (g) => normalizeGameTitleKey(g?.title || g?.name || '') !== targetKey,
+        )
+    }
+}
+
+export const startActiveWatchTracker = (result) => {
+    if (!result?.game?.title) {
+        tvState.activeWatchTracker = null
+        return
+    }
+    const titleKey = normalizeGameTitleKey(result.game.title)
+    const franchiseKey = extractFranchiseKey(result.game.title)
+    tvState.activeWatchTracker = {
+        titleKey,
+        franchiseKey,
+        videoId: result.type === 'youtube' ? String(result.id || '').trim() : '',
+        watchedSec: 0,
+        lastTickMs: Date.now(),
+        isPlaying: result.type === 'artwork' && !result.startPaused,
+        startedPlayingOnce: result.type === 'artwork' && !result.startPaused,
+        finalized: false,
+    }
+}
+
+const flushWatchDelta = () => {
+    const tr = tvState.activeWatchTracker
+    if (!tr || tr.finalized || !tr.isPlaying) return
+    const now = Date.now()
+    const deltaSec = Math.max(0, Math.min(2, (now - tr.lastTickMs) / 1000))
+    tr.watchedSec += deltaSec
+    tr.lastTickMs = now
+}
+
+export const markActiveWatchPlaying = () => {
+    const tr = tvState.activeWatchTracker
+    tvState.consecutiveFailures = 0
+    if (!tr || tr.finalized) return
+    tr.isPlaying = true
+    tr.startedPlayingOnce = true
+    tr.lastTickMs = Date.now()
+}
+
+export const markActiveWatchPaused = () => {
+    const tr = tvState.activeWatchTracker
+    if (!tr || tr.finalized) return
+    flushWatchDelta()
+    tr.isPlaying = false
+}
+
+export const tickActiveWatchTracker = () => {
+    const tr = tvState.activeWatchTracker
+    if (!tr || tr.finalized || !tr.isPlaying) return
+    flushWatchDelta()
+}
+
+/**
+ * Finaliza a sessão de reprodução do vídeo ativo aplicando as regras de cooldown:
+ * - reason === 'error': apenas vídeo 'e' (7d), SEM punir o jogo;
+ * - watchedSec >= 15s ou reason === 'ended': jogo (7d) + vídeo 'w' (14d);
+ * - watchedSec < 15s (skip rápido): vídeo 's' (30d) + jogo cooldown leve (1d).
+ */
+export const finalizeActiveWatch = ({ reason = 'switch' } = {}) => {
+    const tr = tvState.activeWatchTracker
+    if (!tr || tr.finalized) return
+    flushWatchDelta()
+    tr.finalized = true
+    tr.isPlaying = false
+
+    if (reason === 'error') {
+        if (tr.videoId) saveCooldownVideo({ videoId: tr.videoId, status: 'e' })
+        return
+    }
+
+    const effectiveWatched = tr.watchedSec >= WATCH_TIME_THRESHOLD_SEC || reason === 'ended'
+    if (effectiveWatched) {
+        if (tr.titleKey) {
+            saveCooldownGame({
+                titleKey: tr.titleKey,
+                franchiseKey: tr.franchiseKey,
+                skippedFast: false,
+            })
+        }
+        if (tr.videoId) {
+            saveCooldownVideo({ videoId: tr.videoId, status: 'w' })
+        }
+        return
+    }
+
+    // Skip rápido (< 15s): bloqueia o vídeo por 30d e aplica apenas cooldown leve (1d) ao jogo
+    const isIntentionalSkip =
+        reason === 'next' || reason === 'switch' || tr.startedPlayingOnce || tr.watchedSec > 0
+    if (!isIntentionalSkip) return
+
+    if (tr.titleKey) {
+        saveCooldownGame({
+            titleKey: tr.titleKey,
+            franchiseKey: tr.franchiseKey,
+            skippedFast: true,
+        })
+    }
+    if (tr.videoId) {
+        saveCooldownVideo({ videoId: tr.videoId, status: 's' })
+    }
+}
 
 const isReviewFormat = (format = '') => {
     const f = String(format || '').trim().toUpperCase()
@@ -189,12 +339,43 @@ export const getActiveChannelPool = (channelKey = tvState.currentTVChannel) => {
 
 export const ensureDiscoveryPool = async (channelKey = tvState.currentTVChannel, { signal = null } = {}) => {
     if (!isDiscoveryChannel(channelKey)) return getFilteredPool()
-    const pool = await fetchDiscoveryPool(channelKey, {
+    let pool = await fetchDiscoveryPool(channelKey, {
         platformFilter: tvState.platformFilter,
         genreFilter: tvState.genreFilter,
         signal,
     })
     if (signal?.aborted) return []
+
+    // Auto-paginação transparente: enquanto restarem < 4 jogos frescos fora do cooldown/sessão,
+    // avança páginas disponíveis (page 2..5) e renova o Shuffle Bag para priorizar os novos títulos.
+    if (Array.isArray(pool) && pool.length > 0) {
+        const nowSec = Math.floor(Date.now() / 1000)
+        const recentSet = new Set(getSessionRecentKeys())
+        const countFresh = (list) =>
+            list.filter((g) => {
+                const k = normalizeGameTitleKey(g?.title || g?.name || '')
+                if (!k || recentSet.has(k)) return false
+                return getGameCooldownStatus(tvState.cooldown, k, nowSec).status === 'fresh'
+            }).length
+
+        let safetyPages = 0
+        while (countFresh(pool) < DISCOVERY_AUTOPAGINATE_FRESH_THRESHOLD && safetyPages < 4) {
+            safetyPages += 1
+            const prevLen = pool.length
+            const expanded = await fetchDiscoveryPool(channelKey, {
+                platformFilter: tvState.platformFilter,
+                genreFilter: tvState.genreFilter,
+                signal,
+                loadNextPage: true,
+            })
+            if (signal?.aborted) return []
+            if (!Array.isArray(expanded) || expanded.length <= prevLen) break
+            pool = expanded
+            const bagKey = getShuffleBagContextKey(channelKey)
+            delete tvState.shuffleBags[bagKey]
+        }
+    }
+
     tvState.discoveryPools[channelKey] = Array.isArray(pool) ? pool : []
     return tvState.discoveryPools[channelKey]
 }
@@ -227,8 +408,10 @@ export const hydrateDiscoveryChannelPreviews = async ({ force = false, onUpdate 
         )
         if (signal?.aborted || !tvState.tvBox) return
 
-        // Distribui capas e títulos distintos entre os 4 canais CH 201–204
+        // Distribui capas e títulos frescos/distintos (com cooldown + anti-franquia) entre os 4 canais CH 201–204
         const usedTitles = new Set()
+        const nowSec = Math.floor(Date.now() / 1000)
+        const sessionRecentKeys = getSessionRecentKeys()
         keys.forEach((chKey) => {
             const pool = Array.isArray(tvState.discoveryPools[chKey]) ? tvState.discoveryPools[chKey] : []
             if (pool.length === 0) {
@@ -236,14 +419,22 @@ export const hydrateDiscoveryChannelPreviews = async ({ force = false, onUpdate 
                 return
             }
             const withImg = pool.filter((g) => Boolean(g?.image_url))
-            const ordered = withImg.length > 0 ? withImg : pool
+            const baseList = withImg.length > 0 ? withImg : pool
+            const ranked = rankPoolWithCooldownAndAntiFranchise(baseList, {
+                cooldownStore: tvState.cooldown,
+                sessionRecentKeys,
+                nowSec,
+            })
+            const ordered = ranked.length > 0 ? ranked : baseList
             const distinctNow = ordered.find((g) => !usedTitles.has(normalizeGameTitleKey(g.title))) || ordered[0]
             usedTitles.add(normalizeGameTitleKey(distinctNow.title))
+            const nowFranchise = extractFranchiseKey(distinctNow.title)
             const nextGame =
                 ordered.find(
                     (g) =>
                         normalizeGameTitleKey(g.title) !== normalizeGameTitleKey(distinctNow.title) &&
-                        !usedTitles.has(normalizeGameTitleKey(g.title)),
+                        !usedTitles.has(normalizeGameTitleKey(g.title)) &&
+                        (!nowFranchise || extractFranchiseKey(g.title) !== nowFranchise),
                 ) ||
                 ordered.find((g) => normalizeGameTitleKey(g.title) !== normalizeGameTitleKey(distinctNow.title)) ||
                 null
@@ -277,16 +468,29 @@ export const removeGameFromDiscoveryPools = (game) => {
             tvState.epgSchedule[chKey] = null
         }
     })
+    Object.keys(tvState.shuffleBags || {}).forEach((bagKey) => {
+        if (bagKey.startsWith('DISCOVER_') && Array.isArray(tvState.shuffleBags[bagKey])) {
+            tvState.shuffleBags[bagKey] = tvState.shuffleBags[bagKey].filter(
+                (item) => normalizeGameTitleKey(item?.title || item?.name || '') !== targetKey,
+            )
+        }
+    })
 }
 
 export const refreshEPGSchedule = (activeGame = null) => {
+    const nowSec = Math.floor(Date.now() / 1000)
     const vaultPool = getFilteredPool()
     if (vaultPool.length > 0) {
+        const activeVaultChannel = !isDiscoveryChannel(tvState.currentTVChannel) ? tvState.currentTVChannel : null
+        const activeBag = activeVaultChannel ? ensureShuffleBagForChannel(activeVaultChannel, vaultPool) : null
         const schedule = buildDiverseEPGSchedule(TV_CHANNELS, vaultPool, {
-            activeChannel: !isDiscoveryChannel(tvState.currentTVChannel) ? tvState.currentTVChannel : null,
-            activeGame: !isDiscoveryChannel(tvState.currentTVChannel) ? activeGame : null,
+            activeChannel: activeVaultChannel,
+            activeGame: activeVaultChannel ? activeGame : null,
             recentTitles: tvState.recentGameTitles,
             existingSchedule: tvState.epgSchedule,
+            cooldownStore: tvState.cooldown,
+            shuffleBag: activeBag,
+            nowSec,
         })
         Object.keys(TV_CHANNELS).forEach((chKey) => {
             tvState.epgSchedule[chKey] = schedule[chKey] || tvState.epgSchedule[chKey]
@@ -296,6 +500,7 @@ export const refreshEPGSchedule = (activeGame = null) => {
     Object.keys(DISCOVERY_CHANNELS).forEach((chKey) => {
         const discPool = tvState.discoveryPools[chKey]
         if (Array.isArray(discPool) && discPool.length > 0) {
+            const discBag = chKey === tvState.currentTVChannel ? ensureShuffleBagForChannel(chKey, discPool) : null
             const discSched = buildDiverseEPGSchedule(
                 { [chKey]: DISCOVERY_CHANNELS[chKey] },
                 discPool,
@@ -304,6 +509,9 @@ export const refreshEPGSchedule = (activeGame = null) => {
                     activeGame: chKey === tvState.currentTVChannel ? activeGame : null,
                     recentTitles: tvState.recentGameTitles,
                     existingSchedule: tvState.epgSchedule,
+                    cooldownStore: tvState.cooldown,
+                    shuffleBag: discBag,
+                    nowSec,
                 },
             )
             if (discSched[chKey]) tvState.epgSchedule[chKey] = discSched[chKey]
@@ -390,40 +598,17 @@ export const buildCategoryQueries = (game, format) => {
 
 export const selectFreshVideoCandidate = (videoIds, format, sameGameMode = false) => {
     if (!Array.isArray(videoIds) || videoIds.length === 0) return null
-
-    const currentVideoId = tvState.currentActiveResult?.id || null
-    const unseen = videoIds.filter(
-        (id) => id && id !== currentVideoId && !tvState.playedMediaSignatures.has(`yt:${id}`),
-    )
-
-    if (unseen.length > 0) {
-        let candidatePool = unseen
-        if (isReviewFormat(format)) {
-            const ptUnseen = unseen.filter((id) => isLikelyPortugueseVideo(tvState.videoMetaMap[id] || {}))
-            if (ptUnseen.length > 0) candidatePool = ptUnseen
-        }
-        const windowSize = isReviewFormat(format)
-            ? Math.min(2, candidatePool.length)
-            : sameGameMode || format !== 'TRAILER'
-              ? Math.min(4, candidatePool.length)
-              : Math.min(2, candidatePool.length)
-        const chosenIdx = isReviewFormat(format) && !sameGameMode ? 0 : Math.floor(Math.random() * windowSize)
-        const chosenId = candidatePool[chosenIdx]
-        const remainingUnseen = unseen.filter((id) => id !== chosenId)
-        const alreadySeen = videoIds.filter((id) => id && id !== chosenId && !remainingUnseen.includes(id))
-        return {
-            videoId: chosenId,
-            candidateIds: [chosenId, ...remainingUnseen, ...alreadySeen],
-        }
-    }
-
-    const nonCurrent = videoIds.filter((id) => id && id !== currentVideoId)
-    const fallbackPool = nonCurrent.length > 0 ? nonCurrent : videoIds
-    const chosenId = fallbackPool[Math.floor(Math.random() * fallbackPool.length)]
-    return {
-        videoId: chosenId,
-        candidateIds: videoIds,
-    }
+    const picked = selectFreshVideoCandidatePure(videoIds, {
+        currentVideoId: tvState.currentActiveResult?.id || null,
+        sessionPlayedIds: tvState.playedMediaSignatures,
+        cooldownStore: tvState.cooldown,
+        videoMetaMap: tvState.videoMetaMap,
+        format,
+        sameGameMode,
+        nowSec: Math.floor(Date.now() / 1000),
+    })
+    if (!picked.videoId) return null
+    return picked
 }
 
 export const resolveMediaForGameAndFormat = async (game, format, options = {}) => {
@@ -490,6 +675,8 @@ export const resolveMediaForGameAndFormat = async (game, format, options = {}) =
     }
 
     const reviewMode = isReviewFormat(format)
+    let bestExhaustedFallback = null
+
     for (let qIdx = 0; qIdx < queries.length; qIdx++) {
         const query = queries[(startVariant + qIdx) % queries.length]
         const videoIds = await fetchYoutubeVideoIds(query, {
@@ -498,26 +685,38 @@ export const resolveMediaForGameAndFormat = async (game, format, options = {}) =
         })
         if (videoIds.length === 0) continue
 
-        const hasUnseenInBatch = videoIds.some(
-            (id) => id && id !== tvState.currentActiveResult?.id && !tvState.playedMediaSignatures.has(`yt:${id}`),
-        )
-        if (!hasUnseenInBatch && qIdx + 1 < queries.length) {
+        const picked = selectFreshVideoCandidate(videoIds, format, sameGameMode)
+        if (!picked || !picked.videoId) continue
+
+        // Rotação automática de query mesmo fora de sameGameMode quando todos os IDs da query atual estão em cooldown
+        if (picked.exhausted && qIdx + 1 < queries.length) {
+            if (!bestExhaustedFallback) bestExhaustedFallback = picked
             continue
         }
 
-        const picked = selectFreshVideoCandidate(videoIds, format, sameGameMode)
-        if (picked && picked.videoId) {
-            const embedUrl = buildYouTubeEmbedUrlWithPrefs(picked.videoId, tvState.captionsEnabled)
-            return {
-                game,
-                format,
-                type: 'youtube',
-                url: embedUrl,
-                id: picked.videoId,
-                candidateIds: picked.candidateIds,
-                currentCandidateIdx: 0,
-                isSameGameZap: sameGameMode,
-            }
+        const embedUrl = buildYouTubeEmbedUrlWithPrefs(picked.videoId, tvState.captionsEnabled)
+        return {
+            game,
+            format,
+            type: 'youtube',
+            url: embedUrl,
+            id: picked.videoId,
+            candidateIds: picked.candidateIds,
+            currentCandidateIdx: 0,
+            isSameGameZap: sameGameMode,
+        }
+    }
+
+    if (bestExhaustedFallback && bestExhaustedFallback.videoId) {
+        return {
+            game,
+            format,
+            type: 'youtube',
+            url: buildYouTubeEmbedUrlWithPrefs(bestExhaustedFallback.videoId, tvState.captionsEnabled),
+            id: bestExhaustedFallback.videoId,
+            candidateIds: bestExhaustedFallback.candidateIds,
+            currentCandidateIdx: 0,
+            isSameGameZap: sameGameMode,
         }
     }
     return null
@@ -577,32 +776,27 @@ export const pickRandomGameWithVideo = async (
         return null
     }
 
-    const shuffled = [...pool]
-    for (let i = shuffled.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1))
-        ;[shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]
-    }
-
     const currentTitle = tvState.currentActiveResult?.game?.title || null
-    shuffled.sort((a, b) => {
-        const aIsCurrent = a.title === currentTitle ? 1 : 0
-        const bIsCurrent = b.title === currentTitle ? 1 : 0
-        if (aIsCurrent !== bIsCurrent) return aIsCurrent - bIsCurrent
-
-        const aRecentIdx = tvState.recentGameTitles.indexOf(a.title)
-        const bRecentIdx = tvState.recentGameTitles.indexOf(b.title)
-        const aScore = aRecentIdx === -1 ? -1 : aRecentIdx
-        const bScore = bRecentIdx === -1 ? -1 : bRecentIdx
-        return aScore - bScore
-    })
+    const readyBag = ensureShuffleBagForChannel(tvState.currentTVChannel, pool)
+    const orderedCandidates =
+        readyBag.length > 0
+            ? [...readyBag]
+            : rankPoolWithCooldownAndAntiFranchise(pool, {
+                  cooldownStore: tvState.cooldown,
+                  sessionRecentKeys: getSessionRecentKeys(),
+                  currentTitleKey: currentTitle ? normalizeGameTitleKey(currentTitle) : '',
+                  currentFranchiseKey: currentTitle ? extractFranchiseKey(currentTitle) : '',
+                  nowSec: Math.floor(Date.now() / 1000),
+              })
 
     if (preferredGame && (!currentTitle || preferredGame.title !== currentTitle || pool.length === 1)) {
-        const idx = shuffled.findIndex((g) => g.title === preferredGame.title)
+        const prefKey = normalizeGameTitleKey(preferredGame.title)
+        const idx = orderedCandidates.findIndex((g) => normalizeGameTitleKey(g.title) === prefKey)
         if (idx > 0) {
-            const [item] = shuffled.splice(idx, 1)
-            shuffled.unshift(item)
+            const [item] = orderedCandidates.splice(idx, 1)
+            orderedCandidates.unshift(item)
         } else if (idx === -1) {
-            shuffled.unshift(preferredGame)
+            orderedCandidates.unshift(preferredGame)
         }
     }
 
@@ -622,12 +816,12 @@ export const pickRandomGameWithVideo = async (
         if (nonRepeating.length > 0) allowedFormats = nonRepeating
     }
 
-    const maxAttempts = Math.min(10, shuffled.length)
+    const maxAttempts = Math.min(6, orderedCandidates.length)
     for (let i = 0; i < maxAttempts; i++) {
         if (!isBackgroundPrefetch && (sessionId !== tvState.currentZapSessionId || !tvState.tvBox)) return null
         if (isBackgroundPrefetch && !tvState.tvBox) return null
 
-        const game = shuffled[i]
+        const game = orderedCandidates[i]
         const format = allowedFormats[Math.floor(Math.random() * allowedFormats.length)]
         const resolved = await resolveMediaForGameAndFormat(game, format, { sameGameMode: false })
         if (resolved) return tagDiscoveryIfNeeded(resolved)
@@ -805,16 +999,19 @@ export const handleDocPiPHostStateChange = (stateCode) => {
     if (!tvState.tvBox) return
     const PS = window.YT?.PlayerState || { ENDED: 0, PLAYING: 1, PAUSED: 2 }
     if (stateCode === PS.ENDED) {
+        finalizeActiveWatch({ reason: 'ended' })
         if (isVideoPlaylistActive()) {
             playPlaylistStep(1)
             return
         }
         playNext()
     } else if (stateCode === PS.PAUSED) {
+        markActiveWatchPaused()
         tvState.isTVPaused = true
         syncPlayPauseIcons()
         syncTVMediaSession({ isPlaying: false })
     } else if (stateCode === PS.PLAYING) {
+        markActiveWatchPlaying()
         tvState.isTVPaused = false
         syncPlayPauseIcons()
         syncTVMediaSession({ isPlaying: true })
@@ -822,6 +1019,7 @@ export const handleDocPiPHostStateChange = (stateCode) => {
 }
 
 export const handleDocPiPHostTimeUpdate = (currentTime, durationTime) => {
+    tickActiveWatchTracker()
     if (!tvState.tvBox?.body) return
     const fill = tvState.tvBox.body.querySelector('#tvProgressFill')
     const timeEl = tvState.tvBox.body.querySelector('#tvProgressTime')
@@ -836,6 +1034,9 @@ export const handleDocPiPHostTimeUpdate = (currentTime, durationTime) => {
 export const handleDocPiPHostError = () => {
     if (!tvState.tvBox) return
     const active = tvState.currentActiveResult
+    if (active?.id) {
+        saveCooldownVideo({ videoId: active.id, status: 'e' })
+    }
     if (isVideoPlaylistActive() && active?.id) {
         const nextSession = markPlaylistVideoFailed(tvState.videoPlaylist, active.id)
         if (nextSession) {
@@ -850,27 +1051,42 @@ export const handleDocPiPHostError = () => {
         }
         clearVideoPlaylist()
         showToast('Vídeos desta playlist indisponíveis para incorporação. Voltando ao canal.', 'warning')
+        finalizeActiveWatch({ reason: 'error' })
         playNext()
         return
     }
 
-    if (
-        active &&
-        Array.isArray(active.candidateIds) &&
-        typeof active.currentCandidateIdx === 'number' &&
-        active.currentCandidateIdx + 1 < active.candidateIds.length
-    ) {
-        active.currentCandidateIdx += 1
-        active.id = active.candidateIds[active.currentCandidateIdx]
-        const channelMeta = ALL_TV_CHANNELS[tvState.currentTVChannel] || TV_CHANNELS.MIX
-        updateDocumentPiPVideo({
-            videoId: active.id,
-            title: `${channelMeta.num} • ${active.game?.title || 'GameVault TV'}`,
-            startSeconds: 0,
-            muted: Boolean(tvState.isTVMuted),
-            paused: false,
-            captions: Boolean(tvState.captionsEnabled),
-        })
+    if (active && Array.isArray(active.candidateIds) && typeof active.currentCandidateIdx === 'number') {
+        const nowSec = Math.floor(Date.now() / 1000)
+        while (active.currentCandidateIdx + 1 < active.candidateIds.length) {
+            active.currentCandidateIdx += 1
+            const nextId = active.candidateIds[active.currentCandidateIdx]
+            if (!nextId) continue
+            if (getVideoCooldownStatus(tvState.cooldown, nextId, nowSec).status === 'error') continue
+            active.id = nextId
+            addPlayedMediaSignature(`yt:${nextId}`)
+            if (tvState.activeWatchTracker) {
+                tvState.activeWatchTracker.videoId = nextId
+                tvState.activeWatchTracker.watchedSec = 0
+                tvState.activeWatchTracker.startedPlayingOnce = false
+            }
+            const channelMeta = ALL_TV_CHANNELS[tvState.currentTVChannel] || TV_CHANNELS.MIX
+            updateDocumentPiPVideo({
+                videoId: active.id,
+                title: `${channelMeta.num} • ${active.game?.title || 'GameVault TV'}`,
+                startSeconds: 0,
+                muted: Boolean(tvState.isTVMuted),
+                paused: false,
+                captions: Boolean(tvState.captionsEnabled),
+            })
+            tvState.tvBox?.renderRail?.()
+            return
+        }
+    }
+    finalizeActiveWatch({ reason: 'error' })
+    tvState.consecutiveFailures += 1
+    if (computeRetryBackoffMs(tvState.consecutiveFailures) === null) {
+        renderTVResult(null)
         return
     }
     playNext()
@@ -1138,8 +1354,25 @@ export const mountNormalYouTubePlayer = (result, onEnded) => {
     if (safeStart > 0) playerVarsCommon.start = safeStart
 
     let playbackStarted = false
+    const armStartupWatchdog = (targetPlayer) => {
+        clearNamedTimer('startupStallTimeout')
+        if (playbackStarted || !tvState.tvBox || tvState.isTVPaused) return
+        registerTimeout(
+            () => {
+                if (!playbackStarted && tvState.tvBox && !tvState.isTVPaused) {
+                    recoverFromBrokenEmbed(targetPlayer)
+                }
+            },
+            STARTUP_STALL_TIMEOUT_MS,
+            'startupStallTimeout',
+        )
+    }
+
     const recoverFromBrokenEmbed = (targetPlayer = null) => {
         clearNamedTimer('startupStallTimeout')
+        if (result.id) {
+            saveCooldownVideo({ videoId: result.id, status: 'e' })
+        }
         if (isVideoPlaylistActive()) {
             const nextSession = markPlaylistVideoFailed(tvState.videoPlaylist, result.id)
             if (nextSession) {
@@ -1154,6 +1387,7 @@ export const mountNormalYouTubePlayer = (result, onEnded) => {
             }
             clearVideoPlaylist()
             showToast('Vídeos desta playlist indisponíveis para incorporação. Voltando ao canal.', 'warning')
+            finalizeActiveWatch({ reason: 'error' })
             if (tvState.tvBox) playNext()
             return
         }
@@ -1162,19 +1396,41 @@ export const mountNormalYouTubePlayer = (result, onEnded) => {
             targetPlayer &&
             typeof targetPlayer.loadVideoById === 'function' &&
             Array.isArray(result.candidateIds) &&
-            typeof result.currentCandidateIdx === 'number' &&
-            result.currentCandidateIdx + 1 < result.candidateIds.length
+            typeof result.currentCandidateIdx === 'number'
         ) {
-            result.currentCandidateIdx += 1
-            result.id = result.candidateIds[result.currentCandidateIdx]
-            try {
-                targetPlayer.loadVideoById(result.id)
-                return
-            } catch {
-                // Se falhar ao trocar ID, avança para o próximo jogo
+            const nowSec = Math.floor(Date.now() / 1000)
+            while (result.currentCandidateIdx + 1 < result.candidateIds.length) {
+                result.currentCandidateIdx += 1
+                const nextId = result.candidateIds[result.currentCandidateIdx]
+                if (!nextId) continue
+                if (getVideoCooldownStatus(tvState.cooldown, nextId, nowSec).status === 'error') continue
+                result.id = nextId
+                result.url = buildYouTubeEmbedUrlWithPrefs(nextId, tvState.captionsEnabled)
+                tvState.mainPlayerVideoId = nextId
+                addPlayedMediaSignature(`yt:${nextId}`)
+                if (tvState.activeWatchTracker) {
+                    tvState.activeWatchTracker.videoId = nextId
+                    tvState.activeWatchTracker.watchedSec = 0
+                    tvState.activeWatchTracker.startedPlayingOnce = false
+                }
+                playbackStarted = false
+                try {
+                    targetPlayer.loadVideoById(nextId)
+                    armStartupWatchdog(targetPlayer)
+                    tvState.tvBox?.renderRail?.()
+                    return
+                } catch {
+                    // Tenta próximo candidato ou cai no avanço de jogo
+                }
             }
         }
-        if (tvState.tvBox) onEnded()
+        finalizeActiveWatch({ reason: 'error' })
+        tvState.consecutiveFailures += 1
+        if (computeRetryBackoffMs(tvState.consecutiveFailures) === null) {
+            renderTVResult(null)
+            return
+        }
+        if (tvState.tvBox) onEnded('error')
     }
 
     const initYT = () => {
@@ -1204,27 +1460,18 @@ export const mountNormalYouTubePlayer = (result, onEnded) => {
                             return
                         }
                         // Watchdog estritamente de arranque inicial (cancelado no 1º PLAYING/PAUSED — NUNCA corta vídeo longo!)
-                        if (!playbackStarted) {
-                            registerTimeout(
-                                () => {
-                                    if (!playbackStarted && tvState.tvBox && !tvState.isTVPaused) {
-                                        recoverFromBrokenEmbed(event.target)
-                                    }
-                                },
-                                STARTUP_STALL_TIMEOUT_MS,
-                                'startupStallTimeout',
-                            )
-                        }
+                        armStartupWatchdog(event.target)
                     },
                     onStateChange: (event) => {
                         if (isYouTubeDocPiPActive()) return
                         if (event.data === window.YT.PlayerState.ENDED) {
                             playbackStarted = true
                             clearNamedTimer('startupStallTimeout')
-                            if (tvState.tvBox) onEnded()
+                            if (tvState.tvBox) onEnded('ended')
                         } else if (event.data === window.YT.PlayerState.PAUSED) {
                             playbackStarted = true
                             clearNamedTimer('startupStallTimeout')
+                            markActiveWatchPaused()
                             tvState.isTVPaused = true
                             syncPlayPauseIcons()
                             syncTVMediaSession({ isPlaying: false })
@@ -1232,6 +1479,7 @@ export const mountNormalYouTubePlayer = (result, onEnded) => {
                             const wasFirstPlay = !playbackStarted
                             playbackStarted = true
                             clearNamedTimer('startupStallTimeout')
+                            markActiveWatchPlaying()
                             tvState.isTVPaused = false
                             syncPlayPauseIcons()
                             syncTVMediaSession({ isPlaying: true })
@@ -1310,10 +1558,10 @@ export const attachMediaRuntime = (result, onEnded) => {
     if (!root || !result) return
 
     let endedDispatched = false
-    const triggerEndedOnce = () => {
+    const triggerEndedOnce = (endReason = 'ended') => {
         if (endedDispatched || !tvState.tvBox) return
         endedDispatched = true
-        onEnded()
+        onEnded(endReason)
     }
 
     if (result.type === 'artwork') {
@@ -1345,6 +1593,7 @@ export const attachMediaRuntime = (result, onEnded) => {
             () => {
                 const gs = tvState.galleryState
                 if (!gs || !tvState.tvBox?.body || tvState.isTVPaused) return
+                tickActiveWatchTracker()
                 gs.elapsedSec += 0.5
                 syncGalleryProgressUI()
 
@@ -1378,14 +1627,16 @@ export const attachMediaRuntime = (result, onEnded) => {
         const videoEl = root.querySelector('#tvVideoPlayer')
         if (videoEl) {
             videoEl.muted = tvState.isTVMuted
-            videoEl.addEventListener('ended', triggerEndedOnce)
-            videoEl.addEventListener('error', triggerEndedOnce)
+            videoEl.addEventListener('ended', () => triggerEndedOnce('ended'))
+            videoEl.addEventListener('error', () => triggerEndedOnce('error'))
             videoEl.addEventListener('pause', () => {
+                markActiveWatchPaused()
                 tvState.isTVPaused = true
                 syncPlayPauseIcons()
                 syncTVMediaSession({ isPlaying: false })
             })
             videoEl.addEventListener('play', () => {
+                markActiveWatchPlaying()
                 tvState.isTVPaused = false
                 syncPlayPauseIcons()
                 syncTVMediaSession({ isPlaying: true })
@@ -1399,6 +1650,7 @@ export const attachMediaRuntime = (result, onEnded) => {
     registerInterval(
         () => {
             if (!tvState.tvBox?.body) return
+            tickActiveWatchTracker()
             const fill = tvState.tvBox.body.querySelector('#tvProgressFill')
             const timeEl = tvState.tvBox.body.querySelector('#tvProgressTime')
             if (!fill) return
@@ -1539,28 +1791,34 @@ export const renderTVResult = (result) => {
     tvState.currentActiveResult = result
 
     if (!result) {
+        tvState.activeWatchTracker = null
         if (!Config.isProxyAvailable()) return shell.renderStaticProxyNotice()
         if (isDiscoveryChannel(tvState.currentTVChannel)) {
             const meta = ALL_TV_CHANNELS[tvState.currentTVChannel] || DISCOVERY_CHANNELS.DISCOVER_DNA
             shell.renderDiscoveryEmpty(meta)
             return
         }
-        shell.renderNoSignal()
-        if (getFilteredPool().length > 0) {
-            registerTimeout(() => tvState.tvBox && playNext(), 5000, 'retrySignalTimeout')
+        tvState.consecutiveFailures += 1
+        const retryDelayMs = computeRetryBackoffMs(tvState.consecutiveFailures)
+        const circuitOpen = retryDelayMs === null
+        shell.renderNoSignal({ circuitOpen })
+        if (!circuitOpen && getFilteredPool().length > 0) {
+            registerTimeout(() => tvState.tvBox && playNext(), retryDelayMs, 'retrySignalTimeout')
         }
         return
     }
 
-    if (result.type === 'youtube' && result.id) tvState.playedMediaSignatures.add(`yt:${result.id}`)
-    else if (result.type === 'rawg' && result.url) tvState.playedMediaSignatures.add(`rawg:${result.url}`)
+    if (result.type === 'youtube' && result.id) addPlayedMediaSignature(`yt:${result.id}`)
+    else if (result.type === 'rawg' && result.url) addPlayedMediaSignature(`rawg:${result.url}`)
     if (result.game?.title) {
         const idx = tvState.recentGameTitles.indexOf(result.game.title)
         if (idx !== -1) tvState.recentGameTitles.splice(idx, 1)
         tvState.recentGameTitles.push(result.game.title)
         if (tvState.recentGameTitles.length > MAX_RECENT_GAMES_MEMORY) tvState.recentGameTitles.shift()
+        consumeGameFromShuffleBag(tvState.currentTVChannel, result.game)
     }
 
+    startActiveWatchTracker(result)
     refreshEPGSchedule(result.game)
     shell.renderMediaAndContext(result)
 
@@ -1599,7 +1857,8 @@ export const renderTVResult = (result) => {
         isPaused: Boolean(result.startPaused),
     })
 
-    attachMediaRuntime(result, () => {
+    attachMediaRuntime(result, (endReason = 'ended') => {
+        finalizeActiveWatch({ reason: endReason })
         if (isVideoPlaylistActive()) {
             playPlaylistStep(1)
             return

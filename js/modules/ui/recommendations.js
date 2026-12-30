@@ -40,6 +40,7 @@ import {
     buildAffinityBreakdown,
 } from '../recommender.js'
 import { modalFocusManager, showToast } from './modals.js'
+import { invalidateDiscoveryCaches } from '../tv/discovery.js'
 
 const TRACK_CONFIG = [
     { key: 'top', label: 'Para Você' },
@@ -1112,6 +1113,7 @@ const performUndoDismiss = (hubEl) => {
     hideUndoBar()
 
     unignoreGame(rec.id)
+    invalidateDiscoveryCaches({ clearAll: true })
     hubState.itemsMap.set(String(rec.id), rec)
     hubState.lastRenderSignature = buildLibrarySignature(getLibrarySource())
 
@@ -1247,6 +1249,7 @@ const saveRecommendationToLibrary = async (rec, targetStatus, chosenPlatform = n
     hubState.lastRenderSignature = buildLibrarySignature(nextAllStats)
     appStore.setState({ allGamesStats: nextAllStats })
     clearRecommendationCache()
+    invalidateDiscoveryCaches({ removedTitleKey: rec.name, removedRawgId: rec.id })
 
     return { ok: true, platform, row: savedRow }
 }
@@ -1326,6 +1329,7 @@ const handleIgnoreAction = (recId, hubEl, { mode = 'negative' } = {}) => {
     const penalize = mode !== 'neutral'
 
     ignoreGame(rec.id, penalize ? { genres: rec.genres, tags: rec.tags } : null, { penalize })
+    invalidateDiscoveryCaches({ removedTitleKey: rec.name, removedRawgId: rec.id })
     hubState.lastRenderSignature = buildLibrarySignature(getLibrarySource())
     const snapshots = removeRecNonDestructively(hubEl, rec.id)
 
@@ -1647,6 +1651,7 @@ const attachHubDelegation = (hubEl) => {
         if (action === 'clear-ignored') {
             hideUndoBar()
             clearIgnoredGames()
+            invalidateDiscoveryCaches({ clearAll: true })
             hubState.itemsByKey.clear()
             hubState.hasMoreByKey.clear()
             hubState.lastRenderSignature = buildLibrarySignature(getLibrarySource())

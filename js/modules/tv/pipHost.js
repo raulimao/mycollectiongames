@@ -7,10 +7,11 @@
  */
 
 import { loadScriptOnce } from '../../utils/lazyLoader.js'
-import { buildYouTubeCaptionParams } from '../../utils/tvHelpers.js'
+import { buildYouTubeCaptionParams, detectPlaybackLoopWrap } from '../../utils/tvHelpers.js'
 
 const YT_IFRAME_API_URL = 'https://www.youtube.com/iframe_api'
 const VALID_VIDEO_ID_RE = /^[a-zA-Z0-9_-]{6,20}$/
+const HOST_STARTUP_STALL_TIMEOUT_MS = 15000
 
 export const sanitizeYouTubeVideoId = (rawId) => {
     const clean = String(rawId || '').trim()
@@ -106,9 +107,32 @@ export const createPipHostController = (rootEl) => {
     let currentCaptions = false
     let lastKnownTime = 0
     let lastKnownDuration = 0
+    let prevObservedTime = 0
+    let lastManualSeekAt = 0
+    let playbackStarted = false
+    let endedDispatched = false
+    let startupStallTimerId = null
     let loadSeq = 0
     let timeIntervalId = null
     let callbacks = {}
+
+    const clearStartupWatchdog = () => {
+        if (startupStallTimerId !== null && typeof window !== 'undefined') {
+            window.clearTimeout(startupStallTimerId)
+            startupStallTimerId = null
+        }
+    }
+
+    const armStartupWatchdog = (seqToken) => {
+        clearStartupWatchdog()
+        if (typeof window === 'undefined' || currentPaused) return
+        startupStallTimerId = window.setTimeout(() => {
+            startupStallTimerId = null
+            if (seqToken !== loadSeq || playbackStarted || currentPaused) return
+            callbacks.onError?.(150)
+            postToParent({ type: 'gv-pip:error', code: 150 })
+        }, HOST_STARTUP_STALL_TIMEOUT_MS)
+    }
 
     const postToParent = (payload) => {
         if (typeof window === 'undefined') return
@@ -140,6 +164,25 @@ export const createPipHostController = (rootEl) => {
                 const d = typeof ytPlayer.getDuration === 'function' ? Number(ytPlayer.getDuration()) || 0 : 0
                 if (t > 0 || lastKnownTime === 0) lastKnownTime = t
                 if (d > 0) lastKnownDuration = d
+
+                if (
+                    !currentPaused &&
+                    !endedDispatched &&
+                    detectPlaybackLoopWrap({
+                        prevTime: prevObservedTime,
+                        currentTime: t,
+                        duration: d,
+                        manualSeekAt: lastManualSeekAt,
+                        now: Date.now(),
+                    })
+                ) {
+                    endedDispatched = true
+                    callbacks.onStateChange?.(0)
+                    postToParent({ type: 'gv-pip:state', state: 0 })
+                    return
+                }
+                if (t > 0) prevObservedTime = t
+
                 callbacks.onTimeUpdate?.(lastKnownTime, lastKnownDuration)
                 postToParent({ type: 'gv-pip:time', currentTime: lastKnownTime, duration: lastKnownDuration })
             } catch {
@@ -149,6 +192,7 @@ export const createPipHostController = (rootEl) => {
     }
 
     const destroyPlayerInstance = () => {
+        clearStartupWatchdog()
         stopTimePolling()
         if (ytPlayer) {
             try {
@@ -216,6 +260,7 @@ export const createPipHostController = (rootEl) => {
                                 // Ignora restrição de autoplay
                             }
                             startTimePolling()
+                            if (!playbackStarted && !currentPaused) armStartupWatchdog(seqToken)
                             callbacks.onReady?.({ videoId: currentVideoId })
                             postToParent({ type: 'gv-pip:ready', videoId: currentVideoId })
                         },
@@ -223,13 +268,26 @@ export const createPipHostController = (rootEl) => {
                             if (seqToken !== loadSeq) return
                             const stateCode = event?.data
                             const PS = window.YT?.PlayerState || { ENDED: 0, PLAYING: 1, PAUSED: 2 }
-                            if (stateCode === PS.PLAYING) currentPaused = false
-                            else if (stateCode === PS.PAUSED) currentPaused = true
+                            if (stateCode === PS.PLAYING) {
+                                playbackStarted = true
+                                clearStartupWatchdog()
+                                currentPaused = false
+                            } else if (stateCode === PS.PAUSED) {
+                                playbackStarted = true
+                                clearStartupWatchdog()
+                                currentPaused = true
+                            } else if (stateCode === PS.ENDED) {
+                                playbackStarted = true
+                                clearStartupWatchdog()
+                                if (endedDispatched) return
+                                endedDispatched = true
+                            }
                             callbacks.onStateChange?.(stateCode)
                             postToParent({ type: 'gv-pip:state', state: stateCode })
                         },
                         onError: (event) => {
                             if (seqToken !== loadSeq) return
+                            clearStartupWatchdog()
                             callbacks.onError?.(event?.data)
                             postToParent({ type: 'gv-pip:error', code: event?.data })
                         },
@@ -251,9 +309,14 @@ export const createPipHostController = (rootEl) => {
         currentPaused = Boolean(paused)
         currentCaptions = Boolean(captions)
         lastKnownTime = safeStart
+        prevObservedTime = safeStart
+        playbackStarted = false
+        endedDispatched = false
 
         // Se o YT.Player já está ativo no iframe same-origin, troca o vídeo sem recriar o iframe
         if (ytPlayer && iframeEl && iframeEl.isConnected && typeof ytPlayer.loadVideoById === 'function') {
+            loadSeq += 1
+            const seqToken = loadSeq
             try {
                 if (currentMuted && typeof ytPlayer.mute === 'function') ytPlayer.mute()
                 else if (!currentMuted && typeof ytPlayer.unMute === 'function') ytPlayer.unMute()
@@ -265,6 +328,7 @@ export const createPipHostController = (rootEl) => {
                 }
                 applyHostCaptions(ytPlayer, currentCaptions)
                 startTimePolling()
+                if (!currentPaused) armStartupWatchdog(seqToken)
                 return true
             } catch {
                 // Fallback para recriação limpa do iframe
@@ -363,6 +427,7 @@ export const createPipHostController = (rootEl) => {
     const seekBy = (deltaSeconds = 0) => {
         const delta = Number(deltaSeconds) || 0
         if (!delta) return
+        lastManualSeekAt = Date.now()
         try {
             const curr =
                 typeof ytPlayer?.getCurrentTime === 'function' ? Number(ytPlayer.getCurrentTime()) || lastKnownTime : lastKnownTime

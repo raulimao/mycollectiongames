@@ -46,6 +46,7 @@ import {
     getActiveChannelPool,
     getFilteredPool,
     isDiscoveryChannel,
+    ensureShuffleBagForChannel,
     buildLiveTickerMessages,
     syncMuteIcons,
     syncPlayPauseIcons,
@@ -783,6 +784,7 @@ const renderUpNextTabHtml = () => {
     const currentGame = tvState.currentActiveResult?.game || null
 
     let queue
+    const activeBag = ensureShuffleBagForChannel(tvState.currentTVChannel, effectivePool)
     if (Array.isArray(tvState.customQueueOrder) && tvState.customQueueOrder.length > 0) {
         const currentKey = currentGame?.title ? normalizeGameTitleKey(currentGame.title) : ''
         queue = tvState.customQueueOrder.filter(
@@ -792,10 +794,20 @@ const renderUpNextTabHtml = () => {
                 !tvState.skippedQueueKeys.has(normalizeGameTitleKey(g.title)),
         )
         if (queue.length === 0) {
-            queue = buildUpNextQueue(effectivePool, currentGame, { recentTitles: tvState.recentGameTitles, limit: 6 })
+            queue = buildUpNextQueue(effectivePool, currentGame, {
+                recentTitles: tvState.recentGameTitles,
+                cooldownStore: tvState.cooldown,
+                shuffleBag: activeBag,
+                limit: 6,
+            })
         }
     } else {
-        queue = buildUpNextQueue(effectivePool, currentGame, { recentTitles: tvState.recentGameTitles, limit: 6 })
+        queue = buildUpNextQueue(effectivePool, currentGame, {
+            recentTitles: tvState.recentGameTitles,
+            cooldownStore: tvState.cooldown,
+            shuffleBag: activeBag,
+            limit: 6,
+        })
     }
     tvState.upNextGames = queue
 
@@ -1055,10 +1067,29 @@ export const mountTVShell = (callbacks) => {
     const detachDrag = attachDraggablePip({
         containerEl: overlay,
         handleEl: pipBarEl,
+        isSharedMode: () => Boolean(appStore.get().isSharedMode),
         onCornerChange: (corner) => {
             tvState.pipCorner = corner
         },
     })
+
+    const closeDismissPopover = () => {
+        const pop = overlay.querySelector('#tvDismissPopover')
+        if (!pop || pop.classList.contains('hidden')) return false
+        pop.classList.add('hidden')
+        const trigger = overlay.querySelector('#btnTvDismissDiscovery')
+        trigger?.setAttribute('aria-expanded', 'false')
+        return true
+    }
+
+    const toggleDismissPopover = () => {
+        const pop = overlay.querySelector('#tvDismissPopover')
+        const trigger = overlay.querySelector('#btnTvDismissDiscovery')
+        if (!pop) return
+        const nextOpen = pop.classList.contains('hidden')
+        pop.classList.toggle('hidden', !nextOpen)
+        trigger?.setAttribute('aria-expanded', nextOpen ? 'true' : 'false')
+    }
 
     const scheduleHudAutoHide = () => {
         clearNamedTimer('hudIdleTimeout')
@@ -1254,10 +1285,16 @@ export const mountTVShell = (callbacks) => {
     // Delegação única de cliques para 100% dos controles da Game TV
     overlay.addEventListener('click', (e) => {
         const btn = e.target.closest('[data-tv-action]')
-        if (!btn || !overlay.contains(btn)) return
+        if (!btn || !overlay.contains(btn)) {
+            if (!e.target.closest('#tvDismissPopover')) closeDismissPopover()
+            return
+        }
 
         wakeHud()
         const action = btn.dataset.tvAction
+        if (action !== 'dismiss-discovery' && action !== 'dismiss-discovery-mode') {
+            closeDismissPopover()
+        }
         if (action === 'close') callbacks.onClose()
         else if (action === 'toggle-pip') callbacks.onTogglePiP(undefined, { fromUserGesture: true })
         else if (action === 'open-doc-pip') callbacks.onOpenDocPiP?.()
@@ -1336,8 +1373,12 @@ export const mountTVShell = (callbacks) => {
             if (fav) callbacks.onToggleFavoriteItem?.(fav)
         } else if (action === 'focus-channels') callbacks.onFocusChannels()
         else if (action === 'add-wishlist') callbacks.onAddWishlist?.()
-        else if (action === 'dismiss-discovery') callbacks.onDismissDiscovery?.()
-        else if (action === 'back-to-vault') callbacks.onSetChannel('MIX')
+        else if (action === 'dismiss-discovery') toggleDismissPopover()
+        else if (action === 'dismiss-discovery-mode') {
+            const penalize = btn.dataset.tvDismissMode !== 'neutral'
+            closeDismissPopover()
+            callbacks.onDismissDiscovery?.({ penalize })
+        } else if (action === 'back-to-vault') callbacks.onSetChannel('MIX')
         else if (action === 'retry-channel') callbacks.onRetryChannel?.()
         else if (action === 'gallery-prev') callbacks.onGalleryPrev?.()
         else if (action === 'gallery-next') callbacks.onGalleryNext?.()
@@ -1386,7 +1427,7 @@ export const mountTVShell = (callbacks) => {
         const msgs = buildLiveTickerMessages()
         const singleChunk = msgs.map((m) => `<span class="tv-ticker-item">${escapeHtml(m)}</span>`).join('')
         track.innerHTML = singleChunk + singleChunk
-        const durSec = computeTickerDurationSeconds(msgs.join(' • ').length)
+        const durSec = computeTickerDurationSeconds(msgs)
         track.style.animationDuration = `${durSec}s`
     }
 
@@ -1630,15 +1671,22 @@ export const mountTVShell = (callbacks) => {
         `
     }
 
-    const renderNoSignal = () => {
+    const renderNoSignal = ({ circuitOpen = false } = {}) => {
         resetContextForEmptyState(ALL_TV_CHANNELS[tvState.currentTVChannel] || TV_CHANNELS.MIX, 'Sinal indisponível')
         const slot = overlay.querySelector('#tvStageOverlay')
         if (!slot) return
+        const desc = circuitOpen
+            ? 'Várias tentativas seguidas falharam. Pausamos a reconexão automática para proteger o servidor.'
+            : 'Não encontramos vídeos ou jogos compatíveis neste filtro. Tente outro canal ou escopo no Guia.'
         slot.innerHTML = `
             <div class="tv-state-screen">
                 <div class="tv-state-icon is-violet">${TV_SVG.satellite}</div>
                 <h3>Sinal temporariamente indisponível</h3>
-                <p>Não encontramos vídeos ou jogos compatíveis neste filtro. Tente outro canal ou escopo no Guia.</p>
+                <p>${escapeHtml(desc)}</p>
+                <div class="tv-state-actions">
+                    <button type="button" id="btnTvRetrySignal" class="tv-action-btn is-primary" data-tv-action="retry-channel">Tentar novamente</button>
+                    <button type="button" class="tv-action-btn" data-tv-action="back-to-vault">Voltar ao Meu Cofre</button>
+                </div>
             </div>
         `
     }
@@ -1696,10 +1744,22 @@ export const mountTVShell = (callbacks) => {
                 ${alreadyInWishlist ? TV_SVG.check : TV_SVG.heartPlus}
                 <span>${alreadyInWishlist ? 'Nos Desejados' : '+ Desejados'}</span>
             </button>
-            <button type="button" id="btnTvDismissDiscovery" class="tv-action-btn is-ghost" data-tv-action="dismiss-discovery" title="Ocultar este jogo das descobertas" aria-label="Não Tenho Interesse">
-                ${TV_SVG.eyeOff}
-                <span class="tv-dismiss-label">Dispensar</span>
-            </button>
+            <div class="tv-dismiss-wrap">
+                <button type="button" id="btnTvDismissDiscovery" class="tv-action-btn is-ghost" data-tv-action="dismiss-discovery" title="Ocultar este jogo das descobertas" aria-label="Não Tenho Interesse" aria-haspopup="menu" aria-expanded="false">
+                    ${TV_SVG.eyeOff}
+                    <span class="tv-dismiss-label">Dispensar</span>
+                </button>
+                <div id="tvDismissPopover" class="tv-dismiss-popover hidden" role="menu" aria-label="Opções ao dispensar">
+                    <button type="button" class="tv-dismiss-option" role="menuitem" data-tv-action="dismiss-discovery-mode" data-tv-dismiss-mode="neutral">
+                        <span class="tv-dismiss-option-title">Já joguei / Outra versão</span>
+                        <span class="tv-dismiss-option-sub">Só ocultar · mantém seu perfil intacto</span>
+                    </button>
+                    <button type="button" class="tv-dismiss-option is-negative" role="menuitem" data-tv-action="dismiss-discovery-mode" data-tv-dismiss-mode="negative">
+                        <span class="tv-dismiss-option-title">Não faz meu estilo</span>
+                        <span class="tv-dismiss-option-sub">Ocultar e evitar jogos parecidos</span>
+                    </button>
+                </div>
+            </div>
         `
     }
 
@@ -1999,6 +2059,7 @@ export const mountTVShell = (callbacks) => {
         setGallerySlide,
         setGalleryAudioLabel,
         syncPlaylistUI,
+        closeDismissPopover,
         flashFeedback,
         focusSearchInput,
         wakeHud,

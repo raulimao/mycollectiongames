@@ -12,7 +12,9 @@
  */
 
 import { escapeHtml } from './sanitize.js'
-import { normalizeGameTitleKey } from './tvHelpers.js'
+import { normalizeGameTitleKey, extractFranchiseKey, normalizeBaseWorkKey } from './tvHelpers.js'
+
+export { extractFranchiseKey, normalizeBaseWorkKey }
 
 export const STATUS_WEIGHTS = {
     platinado: 4.5,
@@ -79,50 +81,6 @@ export const RAWG_VALID_GENRE_SLUGS = new Set([
     'card',
     'massively-multiplayer',
 ])
-
-const KNOWN_FRANCHISE_PREFIXES = [
-    'the legend of zelda',
-    'assassins creed',
-    'final fantasy',
-    'grand theft auto',
-    'resident evil',
-    'metal gear',
-    'dark souls',
-    'super mario',
-    'mario kart',
-    'monster hunter',
-    'call of duty',
-    'red dead',
-    'god of war',
-    'the elder scrolls',
-    'elder scrolls',
-    'street fighter',
-    'mortal kombat',
-    'dragon quest',
-    'fire emblem',
-    'kingdom hearts',
-    'tomb raider',
-    'far cry',
-    'mega man',
-    'hollow knight',
-    'metroid',
-    'persona',
-    'pokemon',
-    'witcher',
-    'xenoblade',
-    'splatoon',
-    'borderlands',
-    'bioshock',
-    'castlevania',
-    'diablo',
-    'fallout',
-    'kirby',
-    'yakuza',
-    'sonic',
-    'forza',
-    'halo',
-    'hades',
-]
 
 export const getStatusWeight = (status) => {
     const key = String(status || '')
@@ -546,34 +504,6 @@ export const buildUserDNAProfile = (allGames = [], ignoredMetaList = []) => {
     }
 }
 
-export const extractFranchiseKey = (title = '') => {
-    const cleaned = String(title || '')
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .toLowerCase()
-        .replace(/['’`]/g, '')
-        .replace(/[^a-z0-9:\-\s]/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim()
-
-    if (!cleaned) return ''
-
-    for (const prefix of KNOWN_FRANCHISE_PREFIXES) {
-        if (cleaned === prefix || cleaned.startsWith(`${prefix} `) || cleaned.startsWith(`${prefix}:`)) {
-            return prefix
-        }
-    }
-
-    const head = cleaned.split(/[:\-–—]/)[0].trim()
-    const words = head
-        .replace(/\b(ii|iii|iv|v|vi|vii|viii|ix|x|\d+)\b/g, '')
-        .trim()
-        .split(/\s+/)
-        .filter(Boolean)
-
-    return words.slice(0, 2).join(' ')
-}
-
 const computeCosineWithUnitQuery = (featureKeys, userL2Vector) => {
     if (!featureKeys.length) return 0
     const unique = Array.from(new Set(featureKeys))
@@ -906,40 +836,6 @@ export const rerankWithMMR = (scoredItems, { limit = 10, lambda = 0.78, maxPerFr
     }
 
     return selected.map((s) => s.item)
-}
-
-const BASE_WORK_TRAILING_SUFFIX_PATTERNS = [
-    /\s*\((?:19|20)\d{2}\)\s*$/i,
-    /[\s:\-–—/|]+(?:the\s+complete\s+story|game\s+of\s+the\s+year\s+edition|game\s+of\s+the\s+year|definitive\s+edition|complete\s+edition|ultimate\s+edition|anniversary\s+edition|deluxe\s+edition|switch\s+edition|director['’]?s\s+cut|directors\s+cut|next[\s-]gen|remastered|remake|definitive|complete|ultimate|anniversary|deluxe|goty|royal|golden|reload|vengeance|portable|fes|hd|dx|3d)\s*$/i,
-]
-
-/**
- * Normaliza o título para chave de obra-base removendo anos entre parênteses no final
- * e sufixos canônicos de remake/edição/relançamento sem afetar spin-offs ou sequências.
- */
-export const normalizeBaseWorkKey = (title = '') => {
-    let normalized = String(title || '')
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/[’‘]/g, "'")
-        .toLowerCase()
-        .trim()
-
-    let changed = true
-    let guard = 0
-    while (changed && guard < 6) {
-        changed = false
-        guard += 1
-        for (const pattern of BASE_WORK_TRAILING_SUFFIX_PATTERNS) {
-            const next = normalized.replace(pattern, '').trim()
-            if (next && next !== normalized) {
-                normalized = next
-                changed = true
-            }
-        }
-    }
-
-    return normalized.replace(/[^a-z0-9]/g, '')
 }
 
 /**

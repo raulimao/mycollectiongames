@@ -67,8 +67,9 @@ export const loadSavedPipCorner = () => {
     return 'bottom-right'
 }
 
-export const savePipCorner = (corner) => {
+export const savePipCorner = (corner, { skipPersist = false } = {}) => {
     const normalized = normalizePipCorner(corner)
+    if (skipPersist) return normalized
     try {
         if (typeof localStorage !== 'undefined') {
             localStorage.setItem(PIP_CORNER_STORAGE_KEY, normalized)
@@ -541,7 +542,7 @@ export const openDocumentPiP = async ({
 /**
  * Habilita arraste por Pointer Events no Mini-Player in-app com snap suave nos 4 cantos.
  */
-export const attachDraggablePip = ({ containerEl, handleEl, onCornerChange = null } = {}) => {
+export const attachDraggablePip = ({ containerEl, handleEl, onCornerChange = null, isSharedMode = null } = {}) => {
     if (!containerEl || !handleEl) return () => {}
 
     let dragging = false
@@ -608,7 +609,8 @@ export const attachDraggablePip = ({ containerEl, handleEl, onCornerChange = nul
         containerEl.style.right = ''
         containerEl.style.bottom = ''
         containerEl.dataset.pipCorner = corner
-        savePipCorner(corner)
+        const skipPersist = typeof isSharedMode === 'function' ? Boolean(isSharedMode()) : Boolean(isSharedMode)
+        savePipCorner(corner, { skipPersist })
         onCornerChange?.(corner)
     }
 

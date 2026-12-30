@@ -44,7 +44,7 @@ import {
     getLastRenderedCount,
 } from './modules/ui.js'
 import { initMobileTouchHandlers, handleOrientationChange, initNetworkDetection } from './modules/mobile.js'
-import './modules/tv.js'
+import { invalidateDiscoveryCaches } from './modules/tv.js'
 
 let editingId = null
 let formCollectibleTags = []
@@ -1810,6 +1810,7 @@ const handleFormSubmit = async (e) => {
 
         if (editingId) await GameService.updateGame(editingId, sanitized.payload)
         else await GameService.addGame(sanitized.payload)
+        invalidateDiscoveryCaches({ removedTitleKey: sanitized.payload.title })
         showToast('Jogo salvo com sucesso!')
         toggleModal(false)
         if (currentUser) loadData(currentUser.id)
@@ -1844,6 +1845,7 @@ const handleDelete = async (e) => {
 
     try {
         await GameService.deleteGame(editingId)
+        invalidateDiscoveryCaches({ clearAll: true })
         toggleModal(false)
         const { user } = appStore.get()
         if (user) loadData(user.id)
