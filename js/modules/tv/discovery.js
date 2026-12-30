@@ -15,7 +15,9 @@ import {
     normalizeGameTitleKey,
     buildRecentReleasesCascadeParams,
     filterQualityRecentCandidates,
+    buildDiscoveryFilterCacheKey,
 } from '../../utils/tvHelpers.js'
+import { PLATFORM_TO_RAWG_IDS, mapGenreToRawgSlug } from '../../utils/dnaEngine.js'
 import {
     buildDNA,
     resolveCollectionPlatforms,
@@ -53,14 +55,44 @@ const buildLast365DaysRange = () => {
     return `${formatIsoDate(start)},${formatIsoDate(end)}`
 }
 
-const buildDiscoverPayloadForChannel = (channelKey, userGames) => {
+const resolveExplicitPlatformParam = (platformFilter, userGames) => {
+    const clean = String(platformFilter || 'all').trim()
+    if (clean && clean.toLowerCase() !== 'all' && clean.toLowerCase() !== 'owned') {
+        const mapped = PLATFORM_TO_RAWG_IDS[clean]
+        if (Array.isArray(mapped) && mapped.length > 0) {
+            return mapped.join(',')
+        }
+    }
     const { rawgPlatformsParam } = resolveCollectionPlatforms(userGames)
+    return rawgPlatformsParam || ''
+}
+
+const resolveExplicitGenreSlug = (genreFilter) => {
+    const clean = String(genreFilter || 'all').trim()
+    if (!clean || clean.toLowerCase() === 'all') return ''
+    const mapped = mapGenreToRawgSlug(clean)
+    if (mapped) return mapped
+    const low = clean.toLowerCase()
+    for (const [key, slug] of Object.entries(GENRE_NAME_TO_RAWG_SLUG)) {
+        if (low.includes(key)) return slug
+    }
+    return ''
+}
+
+const buildDiscoverPayloadForChannel = (
+    channelKey,
+    userGames,
+    { platformFilter = 'all', genreFilter = 'all' } = {},
+) => {
+    const rawgPlatformsParam = resolveExplicitPlatformParam(platformFilter, userGames)
+    const explicitGenreSlug = resolveExplicitGenreSlug(genreFilter)
     const base = { page_size: 40, page: 1, exclude_additions: true }
     if (rawgPlatformsParam) base.platforms = rawgPlatformsParam
 
     if (channelKey === 'DISCOVER_NEW') {
         return {
             ...base,
+            ...(explicitGenreSlug ? { genres: explicitGenreSlug } : {}),
             dates: buildLast365DaysRange(),
             ordering: '-added',
             metacritic: '75,100',
@@ -70,21 +102,33 @@ const buildDiscoverPayloadForChannel = (channelKey, userGames) => {
     if (channelKey === 'DISCOVER_ELITE') {
         return {
             ...base,
+            ...(explicitGenreSlug ? { genres: explicitGenreSlug } : {}),
             metacritic: '85,100',
             ordering: '-metacritic',
         }
     }
 
     if (channelKey === 'DISCOVER_INDIE') {
+        const indieGenres =
+            explicitGenreSlug && explicitGenreSlug !== 'indie' ? `indie,${explicitGenreSlug}` : 'indie'
         return {
             ...base,
-            genres: 'indie',
+            genres: indieGenres,
             metacritic: '80,100',
             ordering: '-rating',
         }
     }
 
-    // DISCOVER_DNA (CH 201) — herda slugs oficiais DNA 2.0 (inclui role-playing-games-rpg)
+    // DISCOVER_DNA (CH 201) — respeita gênero explícito do usuário ou herda slugs oficiais DNA 2.0
+    if (explicitGenreSlug) {
+        return {
+            ...base,
+            genres: explicitGenreSlug,
+            ordering: '-rating',
+            metacritic: '78,100',
+        }
+    }
+
     const dna = buildDNA(userGames)
     const slugs =
         Array.isArray(dna.topGenreSlugs) && dna.topGenreSlugs.length > 0
@@ -108,13 +152,20 @@ const buildDiscoverPayloadForChannel = (channelKey, userGames) => {
     }
 }
 
-const normalizeRawgCandidate = (raw, userGames, channelKey) => {
+const normalizeRawgCandidate = (raw, userGames, channelKey, explicitPlatform = 'all') => {
     const platforms = Array.isArray(raw.platforms)
         ? raw.platforms.map((p) => p?.platform?.name).filter(Boolean)
         : []
     const genres = Array.isArray(raw.genres) ? raw.genres.map((g) => g?.name).filter(Boolean) : []
     const tags = Array.isArray(raw.tags) ? raw.tags.slice(0, 6).map((t) => t?.name).filter(Boolean) : []
-    const targetPlatform = resolveTargetPlatformForRec({ platforms }, userGames)
+    const cleanExplicit = String(explicitPlatform || 'all').trim()
+    const matchesExplicit =
+        cleanExplicit &&
+        cleanExplicit.toLowerCase() !== 'all' &&
+        platforms.some((p) => String(p || '').toLowerCase().includes(cleanExplicit.toLowerCase()))
+    const targetPlatform = matchesExplicit
+        ? cleanExplicit
+        : resolveTargetPlatformForRec({ platforms }, userGames)
 
     return {
         id: `disc_${raw.id}`,
@@ -137,25 +188,65 @@ const normalizeRawgCandidate = (raw, userGames, channelKey) => {
     }
 }
 
-export const clearTVDiscoveryCache = (channelKey = null) => {
-    if (channelKey) discoveryMemoryCache.delete(channelKey)
-    else discoveryMemoryCache.clear()
+const prioritizeDiscoveryDimensionMatches = (items, { platformFilter = 'all', genreFilter = 'all' } = {}) => {
+    const platNeedle = String(platformFilter || 'all').trim().toLowerCase()
+    const genNeedle = String(genreFilter || 'all').trim().toLowerCase()
+    const hasPlat = Boolean(platNeedle && platNeedle !== 'all' && platNeedle !== 'owned')
+    const hasGen = Boolean(genNeedle && genNeedle !== 'all')
+    if (!hasPlat && !hasGen) return items
+
+    const matchesPlat = (item) =>
+        !hasPlat ||
+        String(item.targetPlatform || item.platform || '').toLowerCase().includes(platNeedle) ||
+        (Array.isArray(item.platforms) &&
+            item.platforms.some((p) => String(p || '').toLowerCase().includes(platNeedle)))
+
+    const matchesGen = (item) =>
+        !hasGen ||
+        (Array.isArray(item.genres) &&
+            item.genres.some((g) => {
+                const gl = String(g || '').toLowerCase()
+                return gl === genNeedle || gl.includes(genNeedle) || genNeedle.includes(gl)
+            }))
+
+    const exact = items.filter((it) => matchesPlat(it) && matchesGen(it))
+    if (exact.length > 0) return exact
+    return items
 }
 
-const fetchRecentReleasesWithCascade = async (userGames, ignoredIds) => {
-    const { rawgPlatformsParam } = resolveCollectionPlatforms(userGames)
+export const clearTVDiscoveryCache = (channelKey = null) => {
+    if (channelKey) {
+        const prefix = `${channelKey}::`
+        for (const k of Array.from(discoveryMemoryCache.keys())) {
+            if (k === channelKey || k.startsWith(prefix)) discoveryMemoryCache.delete(k)
+        }
+    } else {
+        discoveryMemoryCache.clear()
+    }
+}
+
+const fetchRecentReleasesWithCascade = async (
+    userGames,
+    ignoredIds,
+    { platformFilter = 'all', genreFilter = 'all', signal = null } = {},
+) => {
+    const rawgPlatformsParam = resolveExplicitPlatformParam(platformFilter, userGames)
+    const explicitGenreSlug = resolveExplicitGenreSlug(genreFilter)
     const levels = buildRecentReleasesCascadeParams(new Date())
     const mergedNormalized = []
     const seenIds = new Set()
 
     for (const stage of levels) {
+        if (signal?.aborted) break
         const payload = {
             exclude_additions: true,
             ...stage.params,
             ...(rawgPlatformsParam && stage.level < 3 ? { platforms: rawgPlatformsParam } : {}),
+            ...(explicitGenreSlug ? { genres: explicitGenreSlug } : {}),
         }
         try {
             const data = await postProxyJson('/proxy/rawg/discover', payload, 7000)
+            if (signal?.aborted) break
             const rawResults = Array.isArray(data?.results) ? data.results : []
             const qualityFiltered =
                 stage.level >= 2 ? filterQualityRecentCandidates(rawResults) : rawResults
@@ -165,10 +256,15 @@ const fetchRecentReleasesWithCascade = async (userGames, ignoredIds) => {
                 .forEach((item) => {
                     if (seenIds.has(item.id)) return
                     seenIds.add(item.id)
-                    mergedNormalized.push(normalizeRawgCandidate(item, userGames, 'DISCOVER_NEW'))
+                    mergedNormalized.push(
+                        normalizeRawgCandidate(item, userGames, 'DISCOVER_NEW', platformFilter),
+                    )
                 })
 
-            const undiscovered = filterUndiscoveredGames(mergedNormalized, userGames, ignoredIds)
+            const undiscovered = prioritizeDiscoveryDimensionMatches(
+                filterUndiscoveredGames(mergedNormalized, userGames, ignoredIds),
+                { platformFilter, genreFilter },
+            )
             if (undiscovered.length >= 6) {
                 return { normalized: mergedNormalized, undiscovered }
             }
@@ -179,12 +275,19 @@ const fetchRecentReleasesWithCascade = async (userGames, ignoredIds) => {
 
     return {
         normalized: mergedNormalized,
-        undiscovered: filterUndiscoveredGames(mergedNormalized, userGames, ignoredIds),
+        undiscovered: prioritizeDiscoveryDimensionMatches(
+            filterUndiscoveredGames(mergedNormalized, userGames, ignoredIds),
+            { platformFilter, genreFilter },
+        ),
     }
 }
 
-export const fetchDiscoveryPool = async (channelKey = 'DISCOVER_DNA') => {
+export const fetchDiscoveryPool = async (
+    channelKey = 'DISCOVER_DNA',
+    { platformFilter = 'all', genreFilter = 'all', signal = null } = {},
+) => {
     if (!Config.isProxyAvailable()) return []
+    if (signal?.aborted) return []
 
     const state = appStore.get()
     const userGames =
@@ -192,16 +295,24 @@ export const fetchDiscoveryPool = async (channelKey = 'DISCOVER_DNA') => {
             ? state.allGamesStats
             : state.games || []
     const ignoredIds = getIgnoredGames()
+    const cacheKey = buildDiscoveryFilterCacheKey(channelKey, platformFilter, genreFilter)
 
-    const cached = discoveryMemoryCache.get(channelKey)
+    const cached = discoveryMemoryCache.get(cacheKey)
     if (cached && Date.now() < cached.expiry) {
-        return filterUndiscoveredGames(cached.items, userGames, ignoredIds)
+        return prioritizeDiscoveryDimensionMatches(
+            filterUndiscoveredGames(cached.items, userGames, ignoredIds),
+            { platformFilter, genreFilter },
+        )
     }
 
     if (channelKey === 'DISCOVER_NEW') {
-        const { normalized, undiscovered } = await fetchRecentReleasesWithCascade(userGames, ignoredIds)
-        if (normalized.length > 0) {
-            discoveryMemoryCache.set(channelKey, {
+        const { normalized, undiscovered } = await fetchRecentReleasesWithCascade(userGames, ignoredIds, {
+            platformFilter,
+            genreFilter,
+            signal,
+        })
+        if (!signal?.aborted && normalized.length > 0) {
+            discoveryMemoryCache.set(cacheKey, {
                 items: normalized,
                 expiry: Date.now() + DISCOVERY_CACHE_TTL_MS,
             })
@@ -209,22 +320,29 @@ export const fetchDiscoveryPool = async (channelKey = 'DISCOVER_DNA') => {
         return undiscovered
     }
 
-    const payload = buildDiscoverPayloadForChannel(channelKey, userGames)
+    const payload = buildDiscoverPayloadForChannel(channelKey, userGames, {
+        platformFilter,
+        genreFilter,
+    })
     try {
         const data = await postProxyJson('/proxy/rawg/discover', payload, 7000)
+        if (signal?.aborted) return []
         const rawResults = Array.isArray(data?.results) ? data.results : []
         const normalized = rawResults
             .filter((item) => item && item.id && item.name)
-            .map((item) => normalizeRawgCandidate(item, userGames, channelKey))
+            .map((item) => normalizeRawgCandidate(item, userGames, channelKey, platformFilter))
 
         if (normalized.length > 0) {
-            discoveryMemoryCache.set(channelKey, {
+            discoveryMemoryCache.set(cacheKey, {
                 items: normalized,
                 expiry: Date.now() + DISCOVERY_CACHE_TTL_MS,
             })
         }
 
-        return filterUndiscoveredGames(normalized, userGames, ignoredIds)
+        return prioritizeDiscoveryDimensionMatches(
+            filterUndiscoveredGames(normalized, userGames, ignoredIds),
+            { platformFilter, genreFilter },
+        )
     } catch (err) {
         console.warn('[GameTV Discovery] Falha ao consultar /proxy/rawg/discover:', err?.message || err)
         return []

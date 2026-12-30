@@ -695,3 +695,291 @@ def test_get_game_details_hybrid_fetches_rawg_screenshots_and_merges_unique():
     assert len(shot_urls) == len(set(shot_urls))
     assert details.get("screenshots") == details.get("short_screenshots")
     server.GAME_DETAILS_CACHE.clear()
+
+
+# ---------------------------------------------------------------------------
+# Fase 19.1 — Bloco 1 (TDD): Metadados Reais YouTube em /proxy/youtube
+# ---------------------------------------------------------------------------
+
+
+def test_extract_youtube_videos_metadata_parses_real_fields_and_filters_shorts():
+    html_payload = """
+    {"reelItemRenderer":{"videoId":"SHRT1111111","navigationEndpoint":{"reelWatchEndpoint":{"videoId":"SHRT1111111"}}}}
+    {"shortsLockupViewModel":{"entityId":"shorts-shelf-item-SHRT2222222","onTap":{"innertubeCommand":{"reelWatchEndpoint":{"videoId":"SHRT2222222"}}}}}
+    {"videoRenderer":{"videoId":"VIDMETA0001","title":{"runs":[{"text":"Elden Ring — Análise Completa PT-BR \\u0026 Veredito"}]},"ownerText":{"runs":[{"text":"Nautilus"}]},"lengthText":{"simpleText":"18:42"},"shortViewCountText":{"simpleText":"420 mil visualizações"},"navigationEndpoint":{"watchEndpoint":{"videoId":"VIDMETA0001"}}}}
+    {"videoRenderer":{"videoId":"SHRT3333333","title":{"runs":[{"text":"Short Clip"}]},"thumbnailOverlays":[{"thumbnailOverlayTimeStatusRenderer":{"style":"SHORTS"}}],"navigationEndpoint":{"commandMetadata":{"webCommandMetadata":{"url":"/shorts/SHRT3333333"}}}}}
+    {"videoRenderer":{"videoId":"VIDMETA0002","title":{"runs":[{"text":"Elden Ring Official Launch Trailer 4K"}]},"longBylineText":{"runs":[{"text":"BANDAI NAMCO"}]},"lengthText":{"simpleText":"2:59"},"shortViewCountText":{"simpleText":"12 mi visualizações"},"navigationEndpoint":{"watchEndpoint":{"videoId":"VIDMETA0002"}}}}
+    {"videoRenderer":{"videoId":"VIDMETA0001","title":{"runs":[{"text":"Duplicado Ignorado"}]}}}
+    """
+    videos = server.extract_youtube_videos_metadata(html_payload, limit=15)
+    assert [v["id"] for v in videos] == ["VIDMETA0001", "VIDMETA0002"]
+    assert videos[0]["title"] == "Elden Ring — Análise Completa PT-BR & Veredito"
+    assert videos[0]["channel"] == "Nautilus"
+    assert videos[0]["duration"] == "18:42"
+    assert videos[0]["views"] == "420 mil visualizações"
+    assert videos[0]["thumbnail"] == "https://i.ytimg.com/vi/VIDMETA0001/hqdefault.jpg"
+    assert videos[1]["channel"] == "BANDAI NAMCO"
+    assert videos[1]["duration"] == "2:59"
+
+
+def test_proxy_youtube_endpoint_returns_retrocompatible_ids_plus_videos_metadata(
+    security_server_port,
+):
+    server.reset_rate_limiter()
+    server.YOUTUBE_CACHE.clear()
+    fake_videos = [
+        {
+            "id": "VIDMETA0001",
+            "title": "Zelda Tears of the Kingdom — Gameplay 4K",
+            "channel": "Nintendo",
+            "duration": "14:25",
+            "views": "2,1 mi",
+            "thumbnail": "https://i.ytimg.com/vi/VIDMETA0001/hqdefault.jpg",
+        },
+        {
+            "id": "VIDMETA0002",
+            "title": "Zelda OST Main Theme",
+            "channel": "Vault OST",
+            "duration": "5:10",
+            "views": "500 mil",
+            "thumbnail": "https://i.ytimg.com/vi/VIDMETA0002/hqdefault.jpg",
+        },
+    ]
+    payload = json.dumps({"query": "zelda gameplay"}).encode("utf-8")
+    with patch("server.search_youtube_videos", return_value=fake_videos):
+        status, _, raw_body = _raw_request_full(
+            security_server_port,
+            "POST",
+            "/proxy/youtube",
+            body=payload,
+            headers={"Content-Type": "application/json"},
+        )
+    assert status == 200
+    body = json.loads(raw_body.decode("utf-8"))
+    assert body["videoId"] == "VIDMETA0001"
+    assert body["videoIds"] == ["VIDMETA0001", "VIDMETA0002"]
+    assert body["videos"] == fake_videos
+    server.YOUTUBE_CACHE.clear()
+
+
+# ---------------------------------------------------------------------------
+# Micro-Patch 19.1b (TDD): Parser JSON ytInitialData + lang="pt-BR" (hl=pt&gl=BR)
+# ---------------------------------------------------------------------------
+
+
+def test_extract_youtube_videos_metadata_parses_yt_initial_data_json_and_ignores_shorts():
+    yt_initial_data = {
+        "contents": {
+            "twoColumnSearchResultsRenderer": {
+                "primaryContents": {
+                    "sectionListRenderer": {
+                        "contents": [
+                            {
+                                "itemSectionRenderer": {
+                                    "contents": [
+                                        {
+                                            "reelShelfRenderer": {
+                                                "items": [
+                                                    {
+                                                        "reelItemRenderer": {
+                                                            "videoId": "SHRT1111111",
+                                                            "navigationEndpoint": {
+                                                                "reelWatchEndpoint": {
+                                                                    "videoId": "SHRT1111111"
+                                                                }
+                                                            },
+                                                        }
+                                                    },
+                                                    {
+                                                        "shortsLockupViewModel": {
+                                                            "entityId": "shorts-shelf-item-SHRT2222222",
+                                                            "onTap": {
+                                                                "innertubeCommand": {
+                                                                    "reelWatchEndpoint": {
+                                                                        "videoId": "SHRT2222222"
+                                                                    }
+                                                                }
+                                                            },
+                                                        }
+                                                    },
+                                                ]
+                                            }
+                                        },
+                                        {
+                                            "videoRenderer": {
+                                                "videoId": "JDATA000001",
+                                                "title": {
+                                                    "runs": [
+                                                        {"text": "Hollow Knight — "},
+                                                        {"text": "Análise Completa PT-BR"},
+                                                    ]
+                                                },
+                                                "ownerText": {"runs": [{"text": "Nautilus"}]},
+                                                "lengthText": {"simpleText": "21:14"},
+                                                "shortViewCountText": {
+                                                    "simpleText": "850 mil visualizações"
+                                                },
+                                                "thumbnail": {
+                                                    "thumbnails": [
+                                                        {
+                                                            "url": "https://i.ytimg.com/vi/JDATA000001/hqdefault.jpg?sqp=abc"
+                                                        }
+                                                    ]
+                                                },
+                                                "navigationEndpoint": {
+                                                    "watchEndpoint": {"videoId": "JDATA000001"}
+                                                },
+                                            }
+                                        },
+                                        {
+                                            "videoRenderer": {
+                                                "videoId": "SHRT3333333",
+                                                "title": {"runs": [{"text": "Short Viral"}]},
+                                                "thumbnailOverlays": [
+                                                    {
+                                                        "thumbnailOverlayTimeStatusRenderer": {
+                                                            "style": "SHORTS"
+                                                        }
+                                                    }
+                                                ],
+                                                "navigationEndpoint": {
+                                                    "commandMetadata": {
+                                                        "webCommandMetadata": {
+                                                            "url": "/shorts/SHRT3333333"
+                                                        }
+                                                    }
+                                                },
+                                            }
+                                        },
+                                        {
+                                            "videoRenderer": {
+                                                "videoId": "JDATA000002",
+                                                "title": {
+                                                    "runs": [
+                                                        {"text": "Hollow Knight Vale a Pena?"}
+                                                    ]
+                                                },
+                                                "longBylineText": {
+                                                    "runs": [{"text": "Cogumelando"}]
+                                                },
+                                                "lengthText": {"simpleText": "15:08"},
+                                                "viewCountText": {
+                                                    "simpleText": "320.000 visualizações"
+                                                },
+                                                "navigationEndpoint": {
+                                                    "watchEndpoint": {"videoId": "JDATA000002"}
+                                                },
+                                            }
+                                        },
+                                    ]
+                                }
+                            }
+                        ]
+                    }
+                }
+            }
+        }
+    }
+    html = (
+        "<!doctype html><html><head></head><body>"
+        f"<script>var ytInitialData = {json.dumps(yt_initial_data, ensure_ascii=False)};</script>"
+        "</body></html>"
+    )
+    videos = server.extract_youtube_videos_metadata(html, limit=15)
+    assert [v["id"] for v in videos] == ["JDATA000001", "JDATA000002"]
+    assert videos[0]["title"] == "Hollow Knight — Análise Completa PT-BR"
+    assert videos[0]["channel"] == "Nautilus"
+    assert videos[0]["duration"] == "21:14"
+    assert videos[0]["views"] == "850 mil visualizações"
+    assert videos[0]["thumbnail"] == "https://i.ytimg.com/vi/JDATA000001/hqdefault.jpg"
+    assert videos[1]["title"] == "Hollow Knight Vale a Pena?"
+    assert videos[1]["channel"] == "Cogumelando"
+    assert videos[1]["duration"] == "15:08"
+
+
+def test_proxy_youtube_lang_pt_br_sends_hl_gl_headers_and_keys_cache(security_server_port):
+    server.reset_rate_limiter()
+    server.YOUTUBE_CACHE.clear()
+    seen_requests = []
+
+    class _FakeResp:
+        def __init__(self, vid: str, title: str):
+            payload = {
+                "contents": {
+                    "twoColumnSearchResultsRenderer": {
+                        "primaryContents": {
+                            "sectionListRenderer": {
+                                "contents": [
+                                    {
+                                        "itemSectionRenderer": {
+                                            "contents": [
+                                                {
+                                                    "videoRenderer": {
+                                                        "videoId": vid,
+                                                        "title": {"runs": [{"text": title}]},
+                                                        "ownerText": {"runs": [{"text": "Canal"}]},
+                                                        "lengthText": {"simpleText": "10:00"},
+                                                    }
+                                                }
+                                            ]
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+            self._data = f"<script>var ytInitialData = {json.dumps(payload)};</script>".encode()
+
+        def read(self):
+            return self._data
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def _fake_urlopen(req, timeout=6):
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        accept_lang = req.get_header("Accept-language") or ""
+        seen_requests.append((url, accept_lang))
+        if "hl=pt" in url:
+            return _FakeResp("PTBRVID0001", "Hollow Knight Análise PT-BR")
+        return _FakeResp("GLOBVID0001", "Hollow Knight Global Review")
+
+    with patch("server._safe_https_urlopen", side_effect=_fake_urlopen):
+        st1, _, body1 = _raw_request_full(
+            security_server_port,
+            "POST",
+            "/proxy/youtube",
+            body=json.dumps({"query": "hollow knight analise", "lang": "pt-BR"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        # 2ª chamada sem lang NÃO pode colidir com o cache de pt-BR
+        st2, _, body2 = _raw_request_full(
+            security_server_port,
+            "POST",
+            "/proxy/youtube",
+            body=json.dumps({"query": "hollow knight analise"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        # 3ª chamada repetida com pt-BR usa o cache (não gera nova requisição)
+        st3, _, body3 = _raw_request_full(
+            security_server_port,
+            "POST",
+            "/proxy/youtube",
+            body=json.dumps({"query": "hollow knight analise", "lang": "pt-BR"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+
+    assert st1 == 200 and st2 == 200 and st3 == 200
+    assert json.loads(body1.decode("utf-8"))["videoId"] == "PTBRVID0001"
+    assert json.loads(body2.decode("utf-8"))["videoId"] == "GLOBVID0001"
+    assert json.loads(body3.decode("utf-8"))["videoId"] == "PTBRVID0001"
+    assert len(seen_requests) == 2
+    assert "hl=pt" in seen_requests[0][0] and "gl=BR" in seen_requests[0][0]
+    assert "pt-BR" in seen_requests[0][1]
+    assert "hl=pt" not in seen_requests[1][0]
+    server.YOUTUBE_CACHE.clear()

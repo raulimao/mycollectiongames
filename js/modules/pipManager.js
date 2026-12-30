@@ -126,7 +126,7 @@ export const getDocumentPiPCurrentTime = () => {
     return docPipState.lastKnownTime
 }
 
-const buildPipHostSrc = ({ videoId, startSeconds = 0, muted = false, paused = false } = {}) => {
+const buildPipHostSrc = ({ videoId, startSeconds = 0, muted = false, paused = false, captions = false } = {}) => {
     const cleanId = String(videoId || '').trim()
     const params = new URLSearchParams()
     if (VALID_YT_ID_RE.test(cleanId)) params.set('videoId', cleanId)
@@ -134,6 +134,7 @@ const buildPipHostSrc = ({ videoId, startSeconds = 0, muted = false, paused = fa
     if (safeStart > 0) params.set('start', String(safeStart))
     if (muted) params.set('muted', '1')
     if (paused) params.set('paused', '1')
+    if (captions) params.set('captions', '1')
     const qs = params.toString()
     const originPrefix =
         typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null'
@@ -160,6 +161,10 @@ const applyHostCommand = (hostApi, command, payload) => {
     }
     if (command === 'unmute') {
         hostApi.setMuted?.(false)
+        return true
+    }
+    if (command === 'captions') {
+        hostApi.setCaptionsEnabled?.(Boolean(payload))
         return true
     }
     if (command === 'seekBy') {
@@ -201,7 +206,14 @@ const bindLoadedHostApi = () => {
     return true
 }
 
-export const updateDocumentPiPVideo = ({ videoId, title, startSeconds = 0, muted = false, paused = false } = {}) => {
+export const updateDocumentPiPVideo = ({
+    videoId,
+    title,
+    startSeconds = 0,
+    muted = false,
+    paused = false,
+    captions = false,
+} = {}) => {
     if (!isDocumentPiPActive() || docPipState.mode !== 'youtube-host') return false
     const cleanId = String(videoId || '').trim()
     if (!VALID_YT_ID_RE.test(cleanId)) return false
@@ -219,6 +231,7 @@ export const updateDocumentPiPVideo = ({ videoId, title, startSeconds = 0, muted
         startSeconds: safeStart,
         muted: Boolean(muted),
         paused: Boolean(paused),
+        captions: Boolean(captions),
     }
 
     const hostApi = getHostApi()

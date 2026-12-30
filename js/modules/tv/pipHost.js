@@ -7,6 +7,7 @@
  */
 
 import { loadScriptOnce } from '../../utils/lazyLoader.js'
+import { buildYouTubeCaptionParams } from '../../utils/tvHelpers.js'
 
 const YT_IFRAME_API_URL = 'https://www.youtube.com/iframe_api'
 const VALID_VIDEO_ID_RE = /^[a-zA-Z0-9_-]{6,20}$/
@@ -21,6 +22,7 @@ export const buildYouTubeEmbedUrl = ({
     startSeconds = 0,
     muted = false,
     paused = false,
+    captions = false,
     origin = '',
 } = {}) => {
     const cleanId = sanitizeYouTubeVideoId(videoId)
@@ -28,6 +30,7 @@ export const buildYouTubeEmbedUrl = ({
 
     const resolvedOrigin =
         origin || (typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '')
+    const cap = buildYouTubeCaptionParams(Boolean(captions))
     const params = new URLSearchParams({
         autoplay: paused ? '0' : '1',
         controls: '0',
@@ -39,6 +42,9 @@ export const buildYouTubeEmbedUrl = ({
         rel: '0',
         iv_load_policy: '3',
         playsinline: '1',
+        cc_load_policy: String(cap.cc_load_policy),
+        cc_lang_pref: cap.cc_lang_pref,
+        hl: cap.hl,
     })
     const safeStart = Math.max(0, Math.floor(Number(startSeconds) || 0))
     if (safeStart > 0) params.set('start', String(safeStart))
@@ -97,6 +103,7 @@ export const createPipHostController = (rootEl) => {
     let currentVideoId = ''
     let currentMuted = false
     let currentPaused = false
+    let currentCaptions = false
     let lastKnownTime = 0
     let lastKnownDuration = 0
     let loadSeq = 0
@@ -163,6 +170,34 @@ export const createPipHostController = (rootEl) => {
         if (rootEl) rootEl.innerHTML = ''
     }
 
+    const applyHostCaptions = (player, enabled) => {
+        if (!player) return false
+        try {
+            if (enabled) {
+                player.loadModule?.('captions')
+                const list = typeof player.getOption === 'function' ? player.getOption('captions', 'tracklist') : null
+                if (Array.isArray(list) && list.length > 0) {
+                    const pt =
+                        list.find((t) => String(t?.languageCode || '').toLowerCase().startsWith('pt-br')) ||
+                        list.find((t) => String(t?.languageCode || '').toLowerCase().startsWith('pt'))
+                    player.setOption?.(
+                        'captions',
+                        'track',
+                        pt || { ...list[0], translationLanguage: { languageCode: 'pt', languageName: 'Português' } },
+                    )
+                    return true
+                }
+                player.setOption?.('captions', 'track', { languageCode: 'pt' })
+                return false
+            }
+            player.setOption?.('captions', 'track', {})
+            player.unloadModule?.('captions')
+            return true
+        } catch {
+            return false
+        }
+    }
+
     const attachYTPlayerToFrame = (frame, seqToken) => {
         ensureHostYouTubeAPI().then((ready) => {
             if (!ready || seqToken !== loadSeq || !frame || !frame.isConnected) return
@@ -174,6 +209,7 @@ export const createPipHostController = (rootEl) => {
                             try {
                                 if (currentMuted) event.target.mute()
                                 else event.target.unMute()
+                                applyHostCaptions(event.target, currentCaptions)
                                 if (currentPaused) event.target.pauseVideo()
                                 else event.target.playVideo()
                             } catch {
@@ -205,7 +241,7 @@ export const createPipHostController = (rootEl) => {
         })
     }
 
-    const loadVideo = ({ videoId, startSeconds = 0, muted = false, paused = false } = {}) => {
+    const loadVideo = ({ videoId, startSeconds = 0, muted = false, paused = false, captions = currentCaptions } = {}) => {
         const cleanId = sanitizeYouTubeVideoId(videoId)
         if (!cleanId || !rootEl) return false
 
@@ -213,6 +249,7 @@ export const createPipHostController = (rootEl) => {
         currentVideoId = cleanId
         currentMuted = Boolean(muted)
         currentPaused = Boolean(paused)
+        currentCaptions = Boolean(captions)
         lastKnownTime = safeStart
 
         // Se o YT.Player já está ativo no iframe same-origin, troca o vídeo sem recriar o iframe
@@ -226,6 +263,7 @@ export const createPipHostController = (rootEl) => {
                 } else {
                     ytPlayer.loadVideoById({ videoId: cleanId, startSeconds: safeStart })
                 }
+                applyHostCaptions(ytPlayer, currentCaptions)
                 startTimePolling()
                 return true
             } catch {
@@ -242,6 +280,7 @@ export const createPipHostController = (rootEl) => {
             startSeconds: safeStart,
             muted: currentMuted,
             paused: currentPaused,
+            captions: currentCaptions,
         })
         if (!embedUrl) return false
 
@@ -286,6 +325,38 @@ export const createPipHostController = (rootEl) => {
             else ytPlayer?.unMute?.()
         } catch {
             // Ignora
+        }
+    }
+
+    const setCaptionsEnabled = (enabled) => {
+        currentCaptions = Boolean(enabled)
+        const applied = applyHostCaptions(ytPlayer, currentCaptions)
+        if (!applied && currentVideoId && rootEl) {
+            const currTime = Math.max(0, Math.floor(getCurrentTime()))
+            loadSeq += 1
+            const seqToken = loadSeq
+            destroyPlayerInstance()
+            const embedUrl = buildYouTubeEmbedUrl({
+                videoId: currentVideoId,
+                startSeconds: currTime,
+                muted: currentMuted,
+                paused: currentPaused,
+                captions: currentCaptions,
+            })
+            if (embedUrl) {
+                const frame = document.createElement('iframe')
+                frame.id = 'pipYtIframe'
+                frame.className = 'pip-host-iframe'
+                frame.title = 'GameVault TV — Vídeo Flutuante'
+                frame.allow = 'autoplay; fullscreen; encrypted-media; picture-in-picture'
+                frame.allowFullscreen = true
+                frame.referrerPolicy = 'strict-origin-when-cross-origin'
+                frame.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin')
+                frame.src = embedUrl
+                iframeEl = frame
+                rootEl.appendChild(frame)
+                attachYTPlayerToFrame(frame, seqToken)
+            }
         }
     }
 
@@ -342,6 +413,7 @@ export const createPipHostController = (rootEl) => {
         play,
         pause,
         setMuted,
+        setCaptionsEnabled,
         seekBy,
         getCurrentTime,
         getState,
@@ -376,6 +448,7 @@ const bootPipHostPage = () => {
         else if (msg.type === 'gv-pip:play') controller.play()
         else if (msg.type === 'gv-pip:pause') controller.pause()
         else if (msg.type === 'gv-pip:mute') controller.setMuted(Boolean(msg.muted))
+        else if (msg.type === 'gv-pip:captions') controller.setCaptionsEnabled(Boolean(msg.captions))
         else if (msg.type === 'gv-pip:seek-by') controller.seekBy(Number(msg.delta) || 0)
         else if (msg.type === 'gv-pip:destroy') controller.destroy()
     })
@@ -390,6 +463,7 @@ const bootPipHostPage = () => {
             startSeconds: Number(params.get('start') || 0),
             muted: params.get('muted') === '1',
             paused: params.get('paused') === '1',
+            captions: params.get('captions') === '1',
         })
     }
 }

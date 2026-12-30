@@ -6,7 +6,7 @@
 
 @layer components {
     #gameDetailModal {
-        z-index: 3500;
+        z-index: 3700;
         opacity: 1;
         transition: opacity 0.22s ease, display 0.22s allow-discrete;
     }
@@ -970,7 +970,7 @@
     .dm-lightbox {
         position: fixed;
         inset: 0;
-        z-index: 3800;
+        z-index: 3900;
         background: oklch(5% 0.01 265 / 0.94);
         backdrop-filter: blur(14px);
         display: flex;

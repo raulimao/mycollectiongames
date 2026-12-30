@@ -4,40 +4,36 @@
  */
 
 export const TV_CHANNELS = {
-    MIX: { num: 'CH 101', label: 'VAULT MIX', icon: 'fa-shuffle', desc: 'Programação Variada 24h' },
-    TRAILER: { num: 'CH 102', label: 'CINE VAULT', icon: 'fa-film', desc: 'Estreias & Trailers Oficiais' },
-    GAMEPLAY: { num: 'CH 103', label: 'ARENA PLAY', icon: 'fa-gamepad', desc: 'Gameplay Puro Sem Comentários' },
-    ANÁLISE: { num: 'CH 104', label: 'VAULT REVIEWS', icon: 'fa-brain', desc: 'Análises & Vereditos em PT-BR' },
-    ARTWORK: { num: 'CH 105', label: 'MUSEU HD', icon: 'fa-palette', desc: 'Galeria Ken Burns & Lo-Fi Beats' },
-    OST: { num: 'CH 106', label: 'VAULT OST', icon: 'fa-music', desc: 'Trilhas Sonoras & Temas Clássicos' },
+    MIX: { num: 'CH 101', label: 'VAULT MIX', desc: 'Programação Variada 24h' },
+    TRAILER: { num: 'CH 102', label: 'CINE VAULT', desc: 'Estreias & Trailers Oficiais' },
+    GAMEPLAY: { num: 'CH 103', label: 'ARENA PLAY', desc: 'Gameplay Puro Sem Comentários' },
+    ANÁLISE: { num: 'CH 104', label: 'VAULT REVIEWS', desc: 'Análises & Vereditos em PT-BR' },
+    ARTWORK: { num: 'CH 105', label: 'MUSEU HD', desc: 'Galeria Ken Burns & Lo-Fi Beats' },
+    OST: { num: 'CH 106', label: 'VAULT OST', desc: 'Trilhas Sonoras & Temas Clássicos' },
 }
 
 export const DISCOVERY_CHANNELS = {
     DISCOVER_DNA: {
         num: 'CH 201',
         label: 'RADAR DNA',
-        icon: 'fa-dna',
         desc: 'Descobertas Personalizadas pelo seu DNA Gamer',
         isDiscovery: true,
     },
     DISCOVER_NEW: {
         num: 'CH 202',
         label: 'ESTREIAS',
-        icon: 'fa-rocket',
         desc: 'Lançamentos Recentes Fora da Coleção',
         isDiscovery: true,
     },
     DISCOVER_ELITE: {
         num: 'CH 203',
         label: 'ACLAMADOS 85+',
-        icon: 'fa-award',
         desc: 'Obras-Primas Aclamadas pela Crítica',
         isDiscovery: true,
     },
     DISCOVER_INDIE: {
         num: 'CH 204',
         label: 'PÉROLAS INDIE',
-        icon: 'fa-gem',
         desc: 'Destaques Independentes & Cults',
         isDiscovery: true,
     },
@@ -703,4 +699,402 @@ export const buildRadioModeDisplayModel = (currentResult = null, channelMeta = n
         metacritic: Number.isFinite(mc) && mc > 0 ? Math.round(mc) : null,
         isDiscovery: Boolean(currentResult.isDiscovery || game.isDiscovery),
     }
+}
+
+export const TV_FAVORITES_STORAGE_KEY = 'gv_tv_favorites_v1'
+export const TV_HISTORY_STORAGE_KEY = 'gv_tv_history_v1'
+export const MAX_TV_FAVORITES_ITEMS = 60
+export const MAX_PERSISTED_HISTORY_ITEMS = 30
+
+export const TV_MARATHON_MOODS = Object.freeze([
+    Object.freeze({ key: 'relax', label: 'Relax & OST', channel: 'OST', scope: 'ALL', radioSuggested: true }),
+    Object.freeze({ key: 'reviews', label: 'Reviews', channel: 'ANÁLISE', scope: 'ALL', radioSuggested: false }),
+    Object.freeze({ key: 'gameplay', label: 'Gameplay', channel: 'GAMEPLAY', scope: 'ALL', radioSuggested: false }),
+    Object.freeze({ key: 'backlog', label: 'Backlog', channel: 'MIX', scope: 'BACKLOG', radioSuggested: false }),
+    Object.freeze({ key: 'favorites', label: 'Favoritos', channel: null, scope: null, isFavorites: true }),
+])
+
+const extractGenresFromGame = (game) => {
+    const out = []
+    if (Array.isArray(game?.tags)) {
+        game.tags.forEach((rawTag) => {
+            const tag = String(rawTag || '').trim()
+            if (/^genre:/i.test(tag)) {
+                const clean = tag.slice(6).trim()
+                if (clean) out.push(clean)
+            }
+        })
+    }
+    if (Array.isArray(game?.genres)) {
+        game.genres.forEach((g) => {
+            const name = typeof g === 'string' ? g.trim() : String(g?.name || '').trim()
+            if (name) out.push(name)
+        })
+    }
+    return out
+}
+
+export const extractTVFilterDimensions = (games = []) => {
+    if (!Array.isArray(games) || games.length === 0) return { platforms: [], genres: [] }
+    const platSet = new Set()
+    const genreSet = new Set()
+    for (const g of games) {
+        if (!g) continue
+        const plat = String(g.platform || '').trim()
+        if (plat) platSet.add(plat)
+        for (const genre of extractGenresFromGame(g)) {
+            genreSet.add(genre)
+        }
+    }
+    return {
+        platforms: Array.from(platSet).sort((a, b) => a.localeCompare(b, 'pt-BR')),
+        genres: Array.from(genreSet).sort((a, b) => a.localeCompare(b, 'pt-BR')),
+    }
+}
+
+export const filterTVPoolByDimensions = (
+    games = [],
+    { scope = 'ALL', platform = 'all', genre = 'all', allowEmpty = false } = {},
+) => {
+    if (!Array.isArray(games) || games.length === 0) return []
+    const notSold = games.filter((g) => g && g.status !== 'Vendido')
+    const basePool = notSold.length > 0 ? notSold : games.filter(Boolean)
+    if (basePool.length === 0) return []
+
+    const normScope = String(scope || 'ALL').toUpperCase()
+    let scoped = basePool
+    if (normScope === 'BACKLOG') {
+        scoped = basePool.filter((g) => ['Backlog', 'Jogando', 'Coleção'].includes(g.status))
+    } else if (normScope === 'WISHLIST') {
+        scoped = games.filter((g) => g && g.status === 'Desejado')
+    } else if (normScope === 'ELITE') {
+        scoped = basePool.filter(
+            (g) => ['Platinado', 'Jogo Zerado', 'Zerado'].includes(g.status) || Number(g.metacritic) >= 85,
+        )
+    }
+    if (scoped.length === 0 && !allowEmpty) scoped = basePool
+
+    const platNeedle = normalizeSearchText(platform)
+    const genreNeedle = normalizeSearchText(genre)
+    const hasPlatformFilter = Boolean(platNeedle && platNeedle !== 'all')
+    const hasGenreFilter = Boolean(genreNeedle && genreNeedle !== 'all')
+
+    let narrowed = scoped
+    if (hasPlatformFilter) {
+        narrowed = narrowed.filter((g) => normalizeSearchText(g.platform) === platNeedle)
+    }
+    if (hasGenreFilter) {
+        narrowed = narrowed.filter((g) =>
+            extractGenresFromGame(g).some((gen) => normalizeSearchText(gen) === genreNeedle),
+        )
+    }
+
+    if (narrowed.length > 0 || allowEmpty) return narrowed
+    return scoped.length > 0 ? scoped : basePool
+}
+
+export const searchTVGuide = (
+    query = '',
+    { games = [], channels = TV_CHANNELS, discoveryChannels = DISCOVERY_CHANNELS, maxGames = 10 } = {},
+) => {
+    const needle = normalizeSearchText(query)
+    if (!needle) return { channels: [], games: [] }
+
+    const allCh = [
+        ...Object.entries(channels || {}).map(([key, meta]) => ({ key, ...meta, isDiscovery: false })),
+        ...Object.entries(discoveryChannels || {}).map(([key, meta]) => ({ key, ...meta, isDiscovery: true })),
+    ]
+
+    const matchedChannels = allCh.filter((ch) => {
+        const hay = normalizeSearchText(`${ch.key} ${ch.num} ${ch.label} ${ch.desc}`)
+        return hay.includes(needle)
+    })
+
+    const matchedGames = filterTVGamesByQuery(games, query, maxGames)
+    return { channels: matchedChannels, games: matchedGames }
+}
+
+const sanitizeFavoriteUrl = (url) => {
+    const s = String(url || '').trim()
+    return /^(https?:\/\/|data:image\/)/i.test(s) ? s : ''
+}
+
+export const buildTVFavoriteKey = (item = {}) => {
+    const vid = String(item?.videoId || '').trim()
+    if (vid) return `video:${vid}`
+    const titleKey = normalizeGameTitleKey(item?.gameTitle || item?.title || '')
+    return titleKey ? `game:${titleKey}` : ''
+}
+
+export const normalizeTVFavorites = (raw = []) => {
+    if (!Array.isArray(raw)) return []
+    const out = []
+    const seen = new Set()
+    for (const entry of raw) {
+        if (!entry || typeof entry !== 'object') continue
+        const key = String(entry.key || '').trim() || buildTVFavoriteKey(entry)
+        if (!key || seen.has(key)) continue
+        seen.add(key)
+        out.push({
+            key,
+            videoId: String(entry.videoId || '').trim(),
+            gameTitle: String(entry.gameTitle || entry.title || 'GameVault').slice(0, 140),
+            videoTitle: String(entry.videoTitle || '').slice(0, 140),
+            channel: String(entry.channel || '').slice(0, 60),
+            duration: String(entry.duration || '').slice(0, 16),
+            format: String(entry.format || 'TRAILER').slice(0, 20),
+            platform: String(entry.platform || 'Vault').slice(0, 60),
+            coverUrl: sanitizeFavoriteUrl(entry.coverUrl || entry.thumbnail || ''),
+            addedAt: Number(entry.addedAt) || Date.now(),
+        })
+        if (out.length >= MAX_TV_FAVORITES_ITEMS) break
+    }
+    return out
+}
+
+export const isTVFavorite = (favorites = [], key = '') => {
+    const target = String(key || '').trim()
+    if (!target || !Array.isArray(favorites)) return false
+    return favorites.some((f) => f && f.key === target)
+}
+
+export const toggleTVFavoriteItem = (favorites = [], item = {}) => {
+    const normalized = normalizeTVFavorites(favorites)
+    const key = buildTVFavoriteKey(item)
+    if (!key) return normalized
+
+    if (isTVFavorite(normalized, key)) {
+        return normalized.filter((f) => f.key !== key)
+    }
+
+    const nextEntry = normalizeTVFavorites([{ ...item, key, addedAt: Date.now() }])[0]
+    if (!nextEntry) return normalized
+    return [nextEntry, ...normalized].slice(0, MAX_TV_FAVORITES_ITEMS)
+}
+
+export const shuffleQueuePreservingCurrent = (queue = [], seed = undefined) => {
+    if (!Array.isArray(queue) || queue.length <= 1) return Array.isArray(queue) ? [...queue] : []
+    const copy = [...queue]
+
+    let rng
+    if (typeof seed === 'number' && Number.isFinite(seed)) {
+        let s = Math.floor(seed) % 2147483647
+        if (s <= 0) s += 2147483646
+        rng = () => {
+            s = (s * 16807) % 2147483647
+            return (s - 1) / 2147483646
+        }
+    } else {
+        rng = Math.random
+    }
+
+    for (let i = copy.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(rng() * (i + 1))
+        const tmp = copy[i]
+        copy[i] = copy[j]
+        copy[j] = tmp
+    }
+
+    const sameOrder = copy.every((item, idx) => item === queue[idx])
+    if (sameOrder && copy.length > 1) {
+        const first = copy.shift()
+        copy.push(first)
+    }
+    return copy
+}
+
+export const resolveVideoMetadataById = (videoId = '', videoMetaMap = {}, fallbackTitle = 'GameVault', index = 0) => {
+    const cleanId = String(videoId || '').trim()
+    const meta = cleanId && videoMetaMap && typeof videoMetaMap === 'object' ? videoMetaMap[cleanId] : null
+    const safeThumb =
+        meta?.thumbnail && /^https?:\/\//i.test(meta.thumbnail)
+            ? meta.thumbnail
+            : cleanId
+              ? `https://i.ytimg.com/vi/${encodeURIComponent(cleanId)}/hqdefault.jpg`
+              : ''
+    const realTitle = String(meta?.title || '').trim()
+    const realChannel = String(meta?.channel || '').trim()
+    const realDuration = String(meta?.duration || '').trim()
+    const realViews = String(meta?.views || '').trim()
+    return {
+        id: cleanId,
+        title: realTitle || `${String(fallbackTitle || 'Vídeo')} — Vídeo ${Number(index) + 1}`,
+        channel: realChannel || 'YouTube',
+        duration: realDuration,
+        views: realViews,
+        thumbnail: safeThumb,
+        hasRealTitle: Boolean(realTitle),
+    }
+}
+
+export const TV_CAPTIONS_STORAGE_KEY = 'gv_tv_captions_pt'
+
+export const TV_DISCOVERY_PLATFORMS = Object.freeze([
+    'PC',
+    'PlayStation 5',
+    'PlayStation 4',
+    'PlayStation 3',
+    'Xbox Series X/S',
+    'Xbox One',
+    'Xbox 360',
+    'Nintendo Switch',
+    'Nintendo Switch 2',
+    'Steam Deck',
+    'Mobile',
+])
+
+export const TV_DISCOVERY_GENRES = Object.freeze([
+    'Action',
+    'Adventure',
+    'RPG',
+    'Indie',
+    'Strategy',
+    'Shooter',
+    'Platformer',
+    'Puzzle',
+    'Racing',
+    'Sports',
+    'Fighting',
+    'Simulation',
+])
+
+export const buildDiscoveryFilterCacheKey = (channelKey = 'DISCOVER_DNA', platform = 'all', genre = 'all') => {
+    const ch = String(channelKey || 'DISCOVER_DNA').trim()
+    const plat = normalizeSearchText(platform || 'all') || 'all'
+    const gen = normalizeSearchText(genre || 'all') || 'all'
+    return `${ch}::${plat}::${gen}`
+}
+
+export const resolveTVChannelsMode = (channelKey = 'MIX') => (DISCOVERY_CHANNELS[channelKey] ? 'discover' : 'vault')
+
+export const buildYouTubeCaptionParams = (captionsEnabled = false) => ({
+    cc_load_policy: captionsEnabled ? 1 : 0,
+    cc_lang_pref: 'pt',
+    hl: 'pt',
+})
+
+export const buildYouTubeThumbnailFallbackChain = (videoId = '', gameImageUrl = '', defaultCover = '') => {
+    const cleanId = String(videoId || '').trim()
+    const chain = []
+    if (cleanId) {
+        const enc = encodeURIComponent(cleanId)
+        chain.push(`https://i.ytimg.com/vi/${enc}/hqdefault.jpg`)
+        chain.push(`https://i.ytimg.com/vi/${enc}/mqdefault.jpg`)
+    }
+    const cleanGameImg = String(gameImageUrl || '').trim()
+    if (cleanGameImg && /^https?:\/\//i.test(cleanGameImg) && !chain.includes(cleanGameImg)) {
+        chain.push(cleanGameImg)
+    }
+    const cleanDefault = String(defaultCover || '').trim()
+    if (cleanDefault && !chain.includes(cleanDefault)) {
+        chain.push(cleanDefault)
+    }
+    return chain
+}
+
+const PT_STRONG_PATTERNS = [
+    /\ban[aá]lise\b/i,
+    /\bvale\s+a\s+pena\b/i,
+    /\bcr[ií]tica\b/i,
+    /\bpt[\s-]?br\b/i,
+    /\bportugu[eê]s\b/i,
+    /\bresenha\b/i,
+    /\bopini[aã]o\b/i,
+    /\bjogando\b/i,
+    /\bzerando\b/i,
+    /\bhist[oó]ria\b/i,
+    /\bveredito\b/i,
+    /\bdublado\b/i,
+    /\blegendado\b/i,
+    /\bbrasil(?:eiro)?\b/i,
+    /\bsem\s+spoilers?\b/i,
+    /\bminha\s+opini[aã]o\b/i,
+    /\bmelhor(?:es)?\s+jogos?\b/i,
+    /\bobra[\s-]prima\b/i,
+]
+
+const PT_CHANNEL_HINTS = [
+    'nautilus',
+    'cogumelando',
+    'brksedu',
+    'voxel',
+    'flow games',
+    'davy jones',
+    'combo infinito',
+    'meuplaystation',
+    'adrenaline',
+    'jogabilidade',
+    'overloadr',
+    'central',
+    'funkyblackcat',
+    'alanzoka',
+    'gameplayrj',
+    'nintendo boy',
+    'coelho no japao',
+]
+
+const EN_REVIEW_PATTERNS = [
+    /\bbefore\s+you\s+buy\b/i,
+    /\bshould\s+you\s+buy\b/i,
+    /\bis\s+it\s+worth\s+it\b/i,
+    /\bworth\s+it\b/i,
+    /\bign\s+review\b/i,
+    /\bgamespot\s+review\b/i,
+    /\bacg\s+review\b/i,
+    /\bskill\s+up\b/i,
+    /\bgameranx\b/i,
+    /\beasy\s+allies\b/i,
+    /\bhonest\s+review\b/i,
+    /\breview\s*[-–|:]\s*(ign|gamespot|eurogamer|polygon|kotaku|pc gamer|nintendo life)/i,
+    /\bvideo\s+review\b/i,
+]
+
+const PT_DIACRITIC_RE = /[ãõçéêáíóúâôà]/i
+
+const scorePortugueseReviewVideo = ({ title = '', channel = '' } = {}) => {
+    const rawTitle = String(title || '').trim()
+    const rawChannel = String(channel || '').trim()
+    const combined = `${rawTitle} ${rawChannel}`.trim()
+    if (!combined) return 0
+
+    let score = 0
+    for (const pat of PT_STRONG_PATTERNS) {
+        if (pat.test(combined)) score += 30
+    }
+
+    const normChannel = normalizeSearchText(rawChannel)
+    if (normChannel && PT_CHANNEL_HINTS.some((hint) => normChannel.includes(hint))) {
+        score += 35
+    }
+
+    if (PT_DIACRITIC_RE.test(rawTitle)) {
+        score += 18
+    }
+
+    let enPenalty = 0
+    for (const pat of EN_REVIEW_PATTERNS) {
+        if (pat.test(combined)) enPenalty += 40
+    }
+
+    if (score > 0) return score
+    if (enPenalty > 0) return -enPenalty
+    return 0
+}
+
+export const isLikelyPortugueseVideo = ({ title = '', channel = '' } = {}) =>
+    scorePortugueseReviewVideo({ title, channel }) > 0
+
+export const rankPortugueseReviewVideos = (videos = []) => {
+    if (!Array.isArray(videos) || videos.length === 0) return []
+    return videos
+        .map((video, idx) => ({
+            video,
+            idx,
+            score: scorePortugueseReviewVideo({
+                title: video?.title || '',
+                channel: video?.channel || '',
+            }),
+        }))
+        .sort((a, b) => b.score - a.score || a.idx - b.idx)
+        .map((entry) => entry.video)
 }

@@ -170,6 +170,7 @@ describe('pipManager.js — PiP Global em 2 Camadas (Fase 18.1)', () => {
             play: jest.fn(),
             pause: jest.fn(),
             setMuted: jest.fn(),
+            setCaptionsEnabled: jest.fn(),
             seekBy: jest.fn(),
             getCurrentTime: jest.fn(() => 287),
             destroy: jest.fn(),
@@ -231,18 +232,21 @@ describe('pipManager.js — PiP Global em 2 Camadas (Fase 18.1)', () => {
             startSeconds: 0,
             muted: true,
             paused: false,
+            captions: false,
         })
 
-        // Controles Play/Pause/Mute/Seek são encaminhados ao host sem acordar o player principal
+        // Controles Play/Pause/Mute/Legendas/Seek são encaminhados ao host sem acordar o player principal
         controlDocumentPiPPlayer('pause')
         controlDocumentPiPPlayer('play')
         controlDocumentPiPPlayer('mute')
         controlDocumentPiPPlayer('unmute')
+        controlDocumentPiPPlayer('captions', true)
         controlDocumentPiPPlayer('seekBy', 15)
         expect(mockHostApi.pause).toHaveBeenCalledTimes(1)
         expect(mockHostApi.play).toHaveBeenCalledTimes(1)
         expect(mockHostApi.setMuted).toHaveBeenNthCalledWith(1, true)
         expect(mockHostApi.setMuted).toHaveBeenNthCalledWith(2, false)
+        expect(mockHostApi.setCaptionsEnabled).toHaveBeenCalledWith(true)
         expect(mockHostApi.seekBy).toHaveBeenCalledWith(15)
 
         // Fechar/Expandir lê currentTime exato (287s), destrói o host e devolve controle via onClose

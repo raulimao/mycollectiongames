@@ -1,10 +1,12 @@
 /**
- * Shell UI Game TV 2.0 — Cinema Imersivo × Precision Tech (Fase 18.2)
- * - Palco full-bleed 100vw × 100dvh com HUD flutuante e auto-hide real de 3s
- * - Drawer lateral translúcido (Desktop) / Bottom Sheet (Mobile) fechado por padrão + Busca Rápida
- * - Modo Rádio / Ouvir (.is-radio-mode) preservando YT.Player + Media Session sem corte de áudio
- * - 100% SVGs inline (zero dependência FontAwesome), zero onclick=, zero atributo style estático
- * - PiP Global em 2 camadas (Document PiP + Mini-Player arrastável Desktop & Mobile)
+ * Shell UI Game TV 2.0 + Guia Visual 2.0 Unificada (Fases 18.2 + 19.1 + Micro-Patch 19.1b)
+ * - Palco full-bleed 100vw × 100dvh com HUD flutuante, auto-hide real de 3s, ★ Favoritar e Legendas PT-BR (CC)
+ * - Guia Lateral Visual (#tvGuideDrawer): seletor segmentado limpo (Meu Cofre · Descobrir · Favoritos),
+ *   filtros compartilhados Plataforma/Gênero conectados a Meu Cofre e Descobrir, capas reais 16:9 hidratadas
+ *   nos 10 canais (6 Cofre + 4 Descobrir com shimmer), grade 2 colunas em Ultrawide, Busca Unificada Full-Body,
+ *   fila A Seguir interativa, +Vídeos nível YouTube TV com títulos/durações reais e fallback encadeado de thumbs
+ * - Fix P0 Mobile Playlist Topbar: 2ª linha dedicada para pílula de Playlist mantendo canal e botão Fechar íntegros
+ * - 100% SVGs inline (zero FontAwesome), zero atributo inline de evento ou estilo
  */
 
 import { appStore } from '../store.js'
@@ -14,12 +16,19 @@ import {
     DISCOVERY_CHANNELS,
     ALL_TV_CHANNELS,
     DISCOVERY_FORMAT_FILTERS,
+    TV_DISCOVERY_PLATFORMS,
+    TV_DISCOVERY_GENRES,
     computeTickerDurationSeconds,
     buildUpNextQueue,
     normalizeGameTitleKey,
-    filterTVGamesByQuery,
     shouldAutoHideTVHud,
     buildRadioModeDisplayModel,
+    extractTVFilterDimensions,
+    searchTVGuide,
+    buildTVFavoriteKey,
+    isTVFavorite,
+    resolveVideoMetadataById,
+    buildYouTubeThumbnailFallbackChain,
 } from '../../utils/tvHelpers.js'
 import { parseCardHLTBAndVisibleTags } from '../../utils/hltbStats.js'
 import { DEFAULT_GAME_COVER_DATA_URI, applySafeImageFallback, createModalFocusManager } from '../../utils/uiHelpers.js'
@@ -29,6 +38,7 @@ import {
     registerInterval,
     clearNamedTimer,
     getHistoryItems,
+    getFavorites,
     isVideoPlaylistActive,
 } from './state.js'
 import { attachDraggablePip, isDocumentPiPSupported, normalizePipCorner } from '../pipManager.js'
@@ -60,6 +70,7 @@ const TV_SVG = Object.freeze({
     exitFullscreen:
         '<svg class="tv-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
     close: '<svg class="tv-svg" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
+    xSmall: '<svg class="tv-svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
     search: '<svg class="tv-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
     info: '<svg class="tv-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>',
     heartPlus:
@@ -72,6 +83,15 @@ const TV_SVG = Object.freeze({
     music: '<svg class="tv-svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>',
     rotateLeft: '<svg class="tv-svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>',
     satellite: '<svg class="tv-svg" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10a7.31 7.31 0 0 0 10 10Z"/><path d="m9 15 3-3"/><path d="M17 13a6 6 0 0 0-6-6"/><path d="M21 13A10 10 0 0 0 11 3"/></svg>',
+    starOutline:
+        '<svg class="tv-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
+    starFilled:
+        '<svg class="tv-svg" viewBox="0 0 24 24" width="15" height="15" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
+    shuffle:
+        '<svg class="tv-svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>',
+    trash: '<svg class="tv-svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
+    captions:
+        '<svg class="tv-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M10.5 10.2a2.2 2.2 0 1 0 0 3.6"/><path d="M17.2 10.2a2.2 2.2 0 1 0 0 3.6"/></svg>',
 })
 
 export const syncBottomNavGameTVState = (isOpen) => {
@@ -200,12 +220,18 @@ const FORMAT_MODES = [
     { key: 'TRAILER', label: 'Trailer' },
     { key: 'GAMEPLAY', label: 'Gameplay' },
     { key: 'ANÁLISE', label: 'Análise' },
-    { key: 'OST', label: 'Trilha OST' },
-    { key: 'ARTWORK', label: 'Galeria HD' },
+    { key: 'OST', label: 'OST' },
+    { key: 'ARTWORK', label: 'Galeria' },
 ]
 
 const QUICK_SEARCH_FORMATS = [
     { key: 'TRAILER', label: 'Trailer' },
+    { key: 'GAMEPLAY', label: 'Gameplay' },
+    { key: 'ANÁLISE', label: 'Análise' },
+    { key: 'OST', label: 'OST' },
+]
+
+const UPNEXT_QUICK_FORMATS = [
     { key: 'GAMEPLAY', label: 'Gameplay' },
     { key: 'ANÁLISE', label: 'Análise' },
     { key: 'OST', label: 'OST' },
@@ -231,17 +257,37 @@ const resolveGameHltbDisplay = (game) => {
     return '--'
 }
 
-const setSafeImageSrc = (img, rawSrc) => {
+const setSafeImageSrc = (img, rawSrc, fallbackUrls = []) => {
     if (!img) return
-    const safeSrc = sanitizeUrl(rawSrc, DEFAULT_GAME_COVER_DATA_URI)
-    img.onerror = () => applySafeImageFallback(img, DEFAULT_GAME_COVER_DATA_URI)
-    img.src = safeSrc
+    const candidates = []
+    const pushIfValid = (u) => {
+        const clean = sanitizeUrl(u, '')
+        if (clean && !candidates.includes(clean)) candidates.push(clean)
+    }
+    pushIfValid(rawSrc)
+    if (Array.isArray(fallbackUrls)) fallbackUrls.forEach(pushIfValid)
+
+    let idx = 0
+    const advance = () => {
+        if (idx < candidates.length) {
+            const nextUrl = candidates[idx]
+            idx += 1
+            img.src = nextUrl
+            return
+        }
+        applySafeImageFallback(img, DEFAULT_GAME_COVER_DATA_URI)
+    }
+    img.onerror = advance
+    advance()
 }
 
 const hydrateSafeThumbs = (container) => {
     if (!container) return
     container.querySelectorAll('img[data-safe-src]').forEach((img) => {
-        setSafeImageSrc(img, img.dataset.safeSrc || '')
+        const rawChain = img.dataset.fallbackChain
+            ? img.dataset.fallbackChain.split('|').filter(Boolean)
+            : []
+        setSafeImageSrc(img, img.dataset.safeSrc || '', rawChain)
     })
 }
 
@@ -294,9 +340,10 @@ const buildShellTemplate = () => `
                         <span id="tvDiscoveryPill" class="tv-discovery-pill hidden">
                             ${TV_SVG.compass}<span>DESCOBERTA</span>
                         </span>
-                        <div id="tvPlaylistPillSlot" class="tv-playlist-pill-slot"></div>
                         <span id="tvHubTitle" class="tv-hub-title">GAME TV • VAULT HUB</span>
                     </div>
+
+                    <div id="tvPlaylistPillSlot" class="tv-playlist-pill-slot"></div>
 
                     <div class="tv-topbar-actions">
                         <button type="button" id="btnTvRadioMode" class="tv-hud-btn" data-tv-action="toggle-radio" title="Modo Rádio / Ouvir (A)" aria-label="Modo Rádio" aria-pressed="false">
@@ -371,6 +418,12 @@ const buildShellTemplate = () => `
                             <button type="button" id="btnMobileMute" class="tv-action-btn tv-mobile-mute-btn" data-tv-action="mute" aria-label="Som ou Mudo">
                                 <span class="tv-mute-icon">${TV_SVG.volOn}</span><span class="tv-mute-label">Som</span>
                             </button>
+                            <button type="button" id="btnTvCaptions" class="tv-action-btn tv-cc-btn" data-tv-action="toggle-captions" title="Legendas em Português (C)" aria-label="Legendas em Português" aria-pressed="false">
+                                ${TV_SVG.captions}<span class="tv-cc-label">CC</span>
+                            </button>
+                            <button type="button" id="btnTvToggleFavorite" class="tv-action-btn tv-fav-btn" data-tv-action="toggle-favorite-current" title="Favoritar na Game TV" aria-label="Favoritar vídeo atual" aria-pressed="false">
+                                ${TV_SVG.starOutline}
+                            </button>
                             <button type="button" id="btnTvOpenDetail" class="tv-action-btn" data-tv-action="open-detail">
                                 ${TV_SVG.info}<span>Ficha</span>
                             </button>
@@ -421,26 +474,24 @@ const buildShellTemplate = () => `
 
         <div id="tvDrawerBackdrop" class="tv-drawer-backdrop" data-tv-action="close-drawer" aria-hidden="true"></div>
 
-        <aside id="tvGuideDrawer" class="tv-guide-drawer tv-side-rail" aria-label="Guia de Canais e Busca da Game TV" aria-hidden="true">
+        <aside id="tvGuideDrawer" class="tv-guide-drawer tv-side-rail" aria-label="Guia de Canais e Busca da Game TV" aria-hidden="true" inert>
             <div class="tv-drawer-handle" aria-hidden="true"><span></span></div>
             <div class="tv-drawer-header">
                 <div class="tv-drawer-title-group">
                     <span class="tv-drawer-kicker">VAULT STREAMING HUB</span>
-                    <strong class="tv-drawer-title">Guia &amp; Busca</strong>
+                    <strong class="tv-drawer-title">Guia</strong>
                 </div>
-                <div class="tv-drawer-header-actions">
-                    <button type="button" id="btnToggleTickerDrawer" class="tv-drawer-toggle-btn" data-tv-action="toggle-ticker" aria-pressed="false" title="Exibir faixa VAULT NEWS">
-                        <span>Ticker</span>
-                    </button>
-                    <button type="button" id="btnCloseTvDrawer" class="tv-drawer-close-btn" data-tv-action="close-drawer" aria-label="Fechar Guia">
-                        ${TV_SVG.close}
-                    </button>
-                </div>
+                <button type="button" id="btnCloseTvDrawer" class="tv-drawer-close-btn" data-tv-action="close-drawer" aria-label="Fechar Guia">
+                    ${TV_SVG.close}
+                </button>
             </div>
 
             <div class="tv-search-box">
                 <span class="tv-search-icon" aria-hidden="true">${TV_SVG.search}</span>
-                <input type="search" id="tvQuickSearchInput" class="tv-search-input" placeholder="Buscar jogo na coleção para assistir..." autocomplete="off" aria-label="Buscar jogo na coleção">
+                <input type="search" id="tvQuickSearchInput" class="tv-search-input" placeholder="Buscar jogo, canal ou formato..." autocomplete="off" aria-label="Buscar jogo, canal ou formato">
+                <button type="button" id="btnClearTvSearch" class="tv-search-clear-btn hidden" data-tv-action="clear-search" aria-label="Limpar busca" title="Limpar busca">
+                    ${TV_SVG.xSmall}
+                </button>
             </div>
             <div id="tvQuickSearchResults" class="tv-quick-search-results hidden" role="region" aria-label="Resultados da busca rápida"></div>
 
@@ -454,6 +505,13 @@ const buildShellTemplate = () => `
                 ).join('')}
             </div>
             <div id="tvRailBody" class="tv-rail-body" role="tabpanel"></div>
+
+            <footer class="tv-drawer-footer">
+                <span class="tv-drawer-footer-hint">Atalhos: G Guia · / Busca · C Legendas · P PiP</span>
+                <button type="button" id="btnToggleTickerDrawer" class="tv-drawer-toggle-btn" data-tv-action="toggle-ticker" aria-pressed="false" title="Exibir faixa VAULT NEWS">
+                    <span>Ticker</span>
+                </button>
+            </footer>
         </aside>
 
         <div class="tv-max-controls">
@@ -491,41 +549,212 @@ const buildShellTemplate = () => `
     </div>
 `
 
+const resolveChannelCoverUrl = (sched) => {
+    const rawGameImg = sched?.nowGame?.image_url || sched?.nextGame?.image_url || ''
+    if (rawGameImg) return sanitizeUrl(rawGameImg, DEFAULT_GAME_COVER_DATA_URI)
+    return DEFAULT_GAME_COVER_DATA_URI
+}
+
 const renderChannelRow = ([chKey, meta]) => {
     const isActive = tvState.currentTVChannel === chKey
     const sched = tvState.epgSchedule[chKey] || {}
     const isDisc = Boolean(meta.isDiscovery)
+    const isHydrating = isDisc && !sched.nowGame && Boolean(tvState.discoveryHydrating)
+    const cover = escapeHtml(resolveChannelCoverUrl(sched))
     const nowTitle = sched.nowGame
         ? escapeHtml(sched.nowGame.title)
-        : isDisc
+        : isHydrating
+          ? 'Buscando recomendações...'
+          : isDisc
             ? escapeHtml(meta.desc)
             : 'Sintonização Automática'
     const nextTitle = sched.nextGame
         ? escapeHtml(sched.nextGame.title)
-        : isDisc
-            ? 'Jogos fora da sua coleção'
+        : isHydrating
+          ? 'Carregando fila...'
+          : isDisc
+            ? 'Clique para sintonizar'
             : 'Sorteio do Cofre'
     const badgeHtml = isActive
         ? '<span class="epg-tag-live">● NO AR</span>'
         : isDisc
-            ? '<span class="epg-tag-discovery">DESCOBERTA</span>'
-            : ''
+          ? '<span class="epg-tag-discovery">DESCOBERTA</span>'
+          : ''
+    const thumbContentHtml = isHydrating
+        ? '<div class="epg-thumb-skeleton" aria-hidden="true"></div>'
+        : `<img class="epg-card-thumb" src="${DEFAULT_GAME_COVER_DATA_URI}" data-safe-src="${cover}" alt="" loading="lazy" decoding="async">`
+
     return `
-        <button type="button" class="epg-channel-row ${isActive ? 'active' : ''} ${isDisc ? 'is-discovery' : ''}" data-tv-action="set-channel" data-tv-channel="${chKey}">
-            <div class="epg-row-top">
-                <span class="epg-ch-name">
-                    <span class="epg-ch-num">${meta.num}</span>
-                    ${escapeHtml(meta.label)}
-                </span>
-                ${badgeHtml}
+        <button type="button" class="epg-channel-row ${isActive ? 'active' : ''} ${isDisc ? 'is-discovery' : ''} ${isHydrating ? 'is-hydrating' : ''}" data-tv-action="set-channel" data-tv-channel="${chKey}">
+            <div class="epg-thumb-wrap">
+                ${thumbContentHtml}
+                ${isActive ? '<span class="epg-thumb-live-dot" aria-hidden="true"></span>' : ''}
             </div>
-            <div class="epg-now" title="${nowTitle}">${nowTitle}</div>
-            <div class="epg-next">A seguir: ${nextTitle}</div>
+            <div class="epg-card-content">
+                <div class="epg-row-top">
+                    <span class="epg-ch-name">
+                        <span class="epg-ch-num">${meta.num}</span>
+                        ${escapeHtml(meta.label)}
+                    </span>
+                    ${badgeHtml}
+                </div>
+                <div class="epg-now ${isHydrating ? 'is-skeleton-text' : ''}" title="${nowTitle}">${nowTitle}</div>
+                <div class="epg-next">A seguir: ${nextTitle}</div>
+            </div>
         </button>
     `
 }
 
+const renderFavoritesModeHtml = (favs) => {
+    const headerHtml = `
+        <div class="tv-favorites-head-cta">
+            <div class="tv-section-label"><span>Favoritos salvos</span><span>${favs.length}</span></div>
+            <button type="button" id="btnTvMarathonFavorites" class="tv-favorites-cta-btn" data-tv-action="marathon-favorites" ${favs.length === 0 ? 'disabled' : ''}>
+                ${TV_SVG.play}<span>Maratonar Favoritos</span>
+            </button>
+        </div>
+    `
+    if (favs.length === 0) {
+        return `
+            ${headerHtml}
+            <div class="tv-rail-empty">Nenhum favorito salvo ainda. Toque em ★ durante qualquer vídeo para montar sua maratona.</div>
+        `
+    }
+
+    const cardsHtml = favs
+        .map((fav, fIdx) => {
+            const chain = fav.videoId
+                ? buildYouTubeThumbnailFallbackChain(fav.videoId, fav.coverUrl, '')
+                : fav.coverUrl
+                  ? [fav.coverUrl]
+                  : []
+            const primaryThumb = escapeHtml(sanitizeUrl(chain[0] || fav.coverUrl, DEFAULT_GAME_COVER_DATA_URI))
+            const fallbackAttr = escapeHtml(chain.slice(1).join('|'))
+            const label = fav.videoTitle || fav.gameTitle || 'Favorito'
+            const sub = [
+                fav.channel || (fav.gameTitle !== label ? fav.gameTitle : fav.platform),
+                fav.format,
+                fav.duration,
+            ]
+                .filter(Boolean)
+                .join(' • ')
+            return `
+            <div class="tv-queue-item tv-fav-card">
+                <button type="button" class="tv-queue-main" data-tv-action="play-favorite" data-tv-fav-index="${fIdx}">
+                    <div class="tv-video-thumb-wrap is-compact">
+                        <img class="tv-queue-thumb is-wide" src="${DEFAULT_GAME_COVER_DATA_URI}" data-safe-src="${primaryThumb}" data-fallback-chain="${fallbackAttr}" alt="" loading="lazy" decoding="async">
+                        ${fav.duration ? `<span class="tv-video-duration">${escapeHtml(fav.duration)}</span>` : ''}
+                    </div>
+                    <div class="tv-queue-body">
+                        <span class="tv-queue-title">${escapeHtml(label)}</span>
+                        <span class="tv-queue-sub">${escapeHtml(sub)}</span>
+                    </div>
+                </button>
+                <button type="button" class="tv-mini-icon-btn is-active" data-tv-action="unfav-favorite" data-tv-fav-index="${fIdx}" aria-label="Remover favorito" aria-pressed="true" title="Remover dos favoritos">${TV_SVG.starFilled}</button>
+            </div>
+        `
+        })
+        .join('')
+
+    return `
+        ${headerHtml}
+        <div id="tvFavoritesList" class="tv-upnext-list tv-favorites-list">${cardsHtml}</div>
+    `
+}
+
 const renderChannelsTabHtml = () => {
+    const state = appStore.get()
+    const isShared = Boolean(state.isSharedMode)
+    const allUserGames =
+        Array.isArray(state.allGamesStats) && state.allGamesStats.length > 0 ? state.allGamesStats : state.games || []
+    const dims = extractTVFilterDimensions(allUserGames)
+    const favs = getFavorites()
+    const activeMode =
+        isShared && tvState.channelsMode === 'favorites' ? 'vault' : tvState.channelsMode || 'vault'
+
+    const modeButtons = [
+        { key: 'vault', label: `Meu Cofre (${Object.keys(TV_CHANNELS).length})` },
+        { key: 'discover', label: `Descobrir (${Object.keys(DISCOVERY_CHANNELS).length})` },
+        ...(!isShared ? [{ key: 'favorites', label: `★ Favoritos (${favs.length})` }] : []),
+    ]
+
+    const modeSwitchHtml = `
+        <div id="tvChannelsModeSwitch" class="tv-channels-mode-switch" role="tablist" aria-label="Seção de canais">
+            ${modeButtons
+                .map(
+                    (m) => `
+                <button type="button" class="tv-mode-seg-btn ${activeMode === m.key ? 'is-active' : ''}" role="tab" aria-selected="${activeMode === m.key ? 'true' : 'false'}" data-tv-action="set-channels-mode" data-tv-channel-mode="${m.key}">
+                    ${escapeHtml(m.label)}
+                </button>
+            `,
+                )
+                .join('')}
+        </div>
+    `
+
+    if (activeMode === 'favorites') {
+        return `${modeSwitchHtml}${renderFavoritesModeHtml(favs)}`
+    }
+
+    const isDiscoverMode = activeMode === 'discover'
+    const platformList = isDiscoverMode
+        ? Array.from(new Set([...TV_DISCOVERY_PLATFORMS, ...dims.platforms])).sort((a, b) =>
+              a.localeCompare(b, 'pt-BR'),
+          )
+        : dims.platforms
+    const genreList = isDiscoverMode
+        ? Array.from(new Set([...TV_DISCOVERY_GENRES, ...dims.genres])).sort((a, b) =>
+              a.localeCompare(b, 'pt-BR'),
+          )
+        : dims.genres
+    const defaultPlatformLabel = isDiscoverMode ? 'Minhas Plataformas' : 'Todas Plataformas'
+
+    const hasDimFilter = tvState.platformFilter !== 'all' || tvState.genreFilter !== 'all'
+    const platformOptions = [
+        `<option value="all"${tvState.platformFilter === 'all' ? ' selected' : ''}>${defaultPlatformLabel}</option>`,
+        ...platformList.map(
+            (p) =>
+                `<option value="${escapeHtml(p)}"${tvState.platformFilter === p ? ' selected' : ''}>${escapeHtml(p)}</option>`,
+        ),
+    ].join('')
+    const genreOptions = [
+        `<option value="all"${tvState.genreFilter === 'all' ? ' selected' : ''}>Todos Gêneros</option>`,
+        ...genreList.map(
+            (g) =>
+                `<option value="${escapeHtml(g)}"${tvState.genreFilter === g ? ' selected' : ''}>${escapeHtml(g)}</option>`,
+        ),
+    ].join('')
+
+    const sharedFilterBarHtml = `
+        <div class="tv-zapping-bar">
+            <select id="tvFilterPlatform" class="tv-zapping-select" data-tv-filter="platform" aria-label="Filtrar por plataforma">${platformOptions}</select>
+            <select id="tvFilterGenre" class="tv-zapping-select" data-tv-filter="genre" aria-label="Filtrar por gênero">${genreOptions}</select>
+            ${
+                hasDimFilter
+                    ? `<button type="button" id="btnClearTvDimensions" class="tv-zapping-clear" data-tv-action="clear-dimensions" aria-label="Limpar filtros" title="Limpar filtros">${TV_SVG.xSmall}</button>`
+                    : ''
+            }
+        </div>
+    `
+
+    if (isDiscoverMode) {
+        const discoveryFormatHtml = DISCOVERY_FORMAT_FILTERS.map((f) => {
+            const isActive = (tvState.discoveryFormat || 'mix') === f.key
+            return `
+            <button type="button" class="tv-discovery-format-chip ${isActive ? 'is-active' : ''}" data-tv-action="set-discovery-format" data-discovery-format="${f.key}" aria-pressed="${isActive ? 'true' : 'false'}">
+                ${escapeHtml(f.label)}
+            </button>
+        `
+        }).join('')
+        const discoveryRowsHtml = Object.entries(DISCOVERY_CHANNELS).map(renderChannelRow).join('')
+        return `
+            ${modeSwitchHtml}
+            ${sharedFilterBarHtml}
+            <div id="tvDiscoveryFormatChips" class="tv-discovery-format-row" role="group" aria-label="Formato dos canais de descoberta">${discoveryFormatHtml}</div>
+            <div id="tvEPGDiscoveryList" class="tv-epg-list">${discoveryRowsHtml}</div>
+        `
+    }
+
     const scopeHtml = SCOPE_CHIPS.map(
         (s) => `
         <button type="button" class="tv-scope-chip ${tvState.currentTVScope === s.key ? 'active' : ''}" data-tv-action="set-scope" data-tv-scope="${s.key}">
@@ -533,36 +762,41 @@ const renderChannelsTabHtml = () => {
         </button>
     `,
     ).join('')
-
     const vaultRowsHtml = Object.entries(TV_CHANNELS).map(renderChannelRow).join('')
-    const discoveryFormatHtml = DISCOVERY_FORMAT_FILTERS.map((f) => {
-        const isActive = (tvState.discoveryFormat || 'mix') === f.key
-        return `
-        <button type="button" class="tv-discovery-format-chip ${isActive ? 'is-active' : ''}" data-tv-action="set-discovery-format" data-discovery-format="${f.key}" aria-pressed="${isActive ? 'true' : 'false'}">
-            ${escapeHtml(f.label)}
-        </button>
-    `
-    }).join('')
-    const discoveryRowsHtml = Object.entries(DISCOVERY_CHANNELS).map(renderChannelRow).join('')
 
     return `
-        <div class="tv-section-label"><span>MEU COFRE</span><span>6 CANAIS</span></div>
+        ${modeSwitchHtml}
+        ${sharedFilterBarHtml}
         <div class="tv-scope-row">${scopeHtml}</div>
         <div id="tvEPGChannelList" class="tv-epg-list">${vaultRowsHtml}</div>
-        <div class="tv-section-label tv-section-label-discovery"><span>DESCOBRIR NOVOS JOGOS</span><span>4 CANAIS</span></div>
-        <div id="tvDiscoveryFormatChips" class="tv-discovery-format-row" role="group" aria-label="Formato dos canais de descoberta">${discoveryFormatHtml}</div>
-        <div id="tvEPGDiscoveryList" class="tv-epg-list">${discoveryRowsHtml}</div>
     `
 }
 
 const renderUpNextTabHtml = () => {
+    const isShared = Boolean(appStore.get().isSharedMode)
     const isDisc = isDiscoveryChannel(tvState.currentTVChannel)
-    const pool = getActiveChannelPool(tvState.currentTVChannel)
+    const rawPool = getActiveChannelPool(tvState.currentTVChannel)
+    const pool = rawPool.filter(
+        (g) => !tvState.skippedQueueKeys.has(normalizeGameTitleKey(g?.title || g?.name || '')),
+    )
+    const effectivePool = pool.length > 0 ? pool : rawPool
     const currentGame = tvState.currentActiveResult?.game || null
-    const queue = buildUpNextQueue(pool, currentGame, {
-        recentTitles: tvState.recentGameTitles,
-        limit: 6,
-    })
+
+    let queue
+    if (Array.isArray(tvState.customQueueOrder) && tvState.customQueueOrder.length > 0) {
+        const currentKey = currentGame?.title ? normalizeGameTitleKey(currentGame.title) : ''
+        queue = tvState.customQueueOrder.filter(
+            (g) =>
+                g?.title &&
+                normalizeGameTitleKey(g.title) !== currentKey &&
+                !tvState.skippedQueueKeys.has(normalizeGameTitleKey(g.title)),
+        )
+        if (queue.length === 0) {
+            queue = buildUpNextQueue(effectivePool, currentGame, { recentTitles: tvState.recentGameTitles, limit: 6 })
+        }
+    } else {
+        queue = buildUpNextQueue(effectivePool, currentGame, { recentTitles: tvState.recentGameTitles, limit: 6 })
+    }
     tvState.upNextGames = queue
 
     if (queue.length === 0) {
@@ -571,33 +805,64 @@ const renderUpNextTabHtml = () => {
             : '<div class="tv-rail-empty">Adicione mais jogos à coleção para montar a fila A Seguir.</div>'
     }
 
+    const favs = getFavorites()
     const itemsHtml = queue
         .map((game, idx) => {
             const safeTitle = escapeHtml(game.title || 'Sem título')
-            const safePlat = escapeHtml(game.platform || 'Vault')
+            const safePlat = escapeHtml(game.targetPlatform || game.platform || 'Vault')
             const safeStatus = escapeHtml(isDisc ? 'Descoberta' : game.status || 'Coleção')
             const metaText = game.metacritic ? ` • META ${escapeHtml(game.metacritic)}` : ''
             const cover = escapeHtml(sanitizeUrl(game.image_url, DEFAULT_GAME_COVER_DATA_URI))
+            const favKey = buildTVFavoriteKey({ gameTitle: game.title })
+            const favored = isTVFavorite(favs, favKey)
+            const fmtChips = UPNEXT_QUICK_FORMATS.map(
+                (f) => `
+                <button type="button" class="tv-queue-fmt-chip" data-tv-action="play-upnext-format" data-tv-game-index="${idx}" data-tv-format="${f.key}">
+                    ${f.label}
+                </button>
+            `,
+            ).join('')
+
             return `
-            <button type="button" class="tv-queue-item" data-tv-action="play-upnext" data-tv-game-index="${idx}">
-                <img class="tv-queue-thumb" src="${DEFAULT_GAME_COVER_DATA_URI}" data-safe-src="${cover}" alt="" loading="lazy" decoding="async">
-                <div class="tv-queue-body">
-                    <span class="tv-queue-title">${safeTitle}</span>
-                    <span class="tv-queue-sub">${safePlat} • ${safeStatus}${metaText}</span>
+            <div class="tv-queue-item tv-upnext-card">
+                <button type="button" class="tv-queue-main" data-tv-action="play-upnext" data-tv-game-index="${idx}">
+                    <img class="tv-queue-thumb is-wide" src="${DEFAULT_GAME_COVER_DATA_URI}" data-safe-src="${cover}" alt="" loading="lazy" decoding="async">
+                    <div class="tv-queue-body">
+                        <span class="tv-queue-title">${safeTitle}</span>
+                        <span class="tv-queue-sub">${safePlat} • ${safeStatus}${metaText}</span>
+                    </div>
+                </button>
+                <div class="tv-queue-actions-bar">
+                    <div class="tv-queue-fmt-group">${fmtChips}</div>
+                    <div class="tv-queue-icon-group">
+                        ${
+                            !isShared
+                                ? `<button type="button" class="tv-mini-icon-btn ${favored ? 'is-active' : ''}" data-tv-action="fav-upnext" data-tv-game-index="${idx}" aria-label="Favoritar ${safeTitle}" aria-pressed="${favored ? 'true' : 'false'}" title="Favoritar">${favored ? TV_SVG.starFilled : TV_SVG.starOutline}</button>`
+                                : ''
+                        }
+                        <button type="button" class="tv-mini-icon-btn" data-tv-action="skip-upnext" data-tv-game-index="${idx}" aria-label="Pular ${safeTitle}" title="Remover da fila">
+                            ${TV_SVG.xSmall}
+                        </button>
+                    </div>
                 </div>
-                <span class="tv-queue-play-icon" aria-hidden="true">${TV_SVG.play}</span>
-            </button>
+            </div>
         `
         })
         .join('')
 
     return `
-        <div class="tv-section-label"><span>${isDisc ? 'Próximas Descobertas' : 'Próximos do Acervo'}</span><span>${queue.length} JOGOS</span></div>
+        <div class="tv-section-head-row">
+            <div class="tv-section-label"><span>${isDisc ? 'Próximas Descobertas' : 'Próximos do Acervo'}</span><span>${queue.length}</span></div>
+            <button type="button" id="btnTvShuffleQueue" class="tv-inline-tool-btn" data-tv-action="shuffle-queue" title="Embaralhar fila A Seguir">
+                ${TV_SVG.shuffle}<span>Embaralhar</span>
+            </button>
+        </div>
         <div id="tvUpNextList" class="tv-upnext-list">${itemsHtml}</div>
     `
 }
 
 const renderVideosTabHtml = () => {
+    const isShared = Boolean(appStore.get().isSharedMode)
     const activeResult = tvState.currentActiveResult
     const game = activeResult?.game
     if (!game) {
@@ -622,7 +887,7 @@ const renderVideosTabHtml = () => {
 
     const formatBtns = FORMAT_MODES.map(
         (m) => `
-        <button type="button" class="tv-scope-chip ${activeFmt === m.key ? 'active' : ''}" data-tv-action="play-format" data-tv-format="${m.key}">
+        <button type="button" class="tv-format-pill ${activeFmt === m.key ? 'active' : ''}" data-tv-action="play-format" data-tv-format="${m.key}">
             ${m.label}
         </button>
     `,
@@ -631,9 +896,11 @@ const renderVideosTabHtml = () => {
     const candidateIds = playlist
         ? playlist.videoIds
         : Array.isArray(activeResult.candidateIds)
-            ? activeResult.candidateIds
-            : []
+          ? activeResult.candidateIds
+          : []
     const failedSet = new Set(Array.isArray(playlist?.failedIds) ? playlist.failedIds : [])
+    const favs = getFavorites()
+
     const candidatesHtml =
         candidateIds.length > 0
             ? candidateIds
@@ -643,21 +910,36 @@ const renderVideosTabHtml = () => {
                       const isFailed = failedSet.has(vid)
                       const isSeen = tvState.playedMediaSignatures.has(`yt:${vid}`)
                       const stateLabel = isPlaying
-                          ? '● Tocando'
+                          ? '● No Ar'
                           : isFailed
-                              ? '× Indisponível'
-                              : isSeen
-                                  ? '✓ Visto'
-                                  : 'Novo'
-                      const thumbUrl = `https://i.ytimg.com/vi/${encodeURIComponent(vid)}/mqdefault.jpg`
+                            ? '× Indisponível'
+                            : isSeen
+                              ? '✓ Visto'
+                              : 'Novo'
+                      const meta = resolveVideoMetadataById(vid, tvState.videoMetaMap, game.title, idx)
+                      const thumbChain = buildYouTubeThumbnailFallbackChain(vid, game.image_url, '')
+                      const primaryThumb = escapeHtml(thumbChain[0] || meta.thumbnail)
+                      const fallbackAttr = escapeHtml(thumbChain.slice(1).join('|'))
+                      const favKey = buildTVFavoriteKey({ videoId: vid })
+                      const favored = isTVFavorite(favs, favKey)
                       return `
-                      <button type="button" class="tv-queue-item ${isPlaying ? 'is-active' : ''}" data-tv-action="play-candidate" data-tv-video-id="${escapeHtml(vid)}" aria-current="${isPlaying ? 'true' : 'false'}">
-                          <img class="tv-queue-thumb" src="${DEFAULT_GAME_COVER_DATA_URI}" data-safe-src="${thumbUrl}" alt="" loading="lazy" decoding="async">
-                          <div class="tv-queue-body">
-                              <span class="tv-queue-title">${escapeHtml(game.title)} #${idx + 1}</span>
-                              <span class="tv-queue-sub">${escapeHtml(activeFmt)} • ${stateLabel}</span>
-                          </div>
-                      </button>
+                      <div class="tv-queue-item tv-video-card ${isPlaying ? 'is-active' : ''}" aria-current="${isPlaying ? 'true' : 'false'}">
+                          <button type="button" class="tv-video-card-main" data-tv-action="play-candidate" data-tv-video-id="${escapeHtml(vid)}">
+                              <div class="tv-video-thumb-wrap">
+                                  <img class="tv-video-thumb" src="${DEFAULT_GAME_COVER_DATA_URI}" data-safe-src="${primaryThumb}" data-fallback-chain="${fallbackAttr}" alt="" loading="lazy" decoding="async">
+                                  ${meta.duration ? `<span class="tv-video-duration">${escapeHtml(meta.duration)}</span>` : ''}
+                              </div>
+                              <div class="tv-queue-body">
+                                  <span class="tv-video-title">${escapeHtml(meta.title)}</span>
+                                  <span class="tv-video-meta">${escapeHtml(meta.channel)} • ${stateLabel}</span>
+                              </div>
+                          </button>
+                          ${
+                              !isShared
+                                  ? `<button type="button" class="tv-mini-icon-btn tv-video-fav-btn ${favored ? 'is-active' : ''}" data-tv-action="fav-candidate" data-tv-video-id="${escapeHtml(vid)}" aria-label="Favoritar vídeo" aria-pressed="${favored ? 'true' : 'false'}" title="Favoritar vídeo">${favored ? TV_SVG.starFilled : TV_SVG.starOutline}</button>`
+                                  : ''
+                          }
+                      </div>
                   `
                   })
                   .join('')
@@ -666,39 +948,80 @@ const renderVideosTabHtml = () => {
     return `
         ${playlistBannerHtml}
         <div class="tv-section-label"><span>Formato para ${escapeHtml(game.title)}</span></div>
-        <div class="tv-format-grid">${formatBtns}</div>
+        <div class="tv-format-strip">${formatBtns}</div>
         <div class="tv-section-label"><span>Opções disponíveis</span><span>${candidateIds.length}</span></div>
         <div id="tvVideosCandidateList" class="tv-videos-list">${candidatesHtml}</div>
     `
 }
 
 const renderHistoryTabHtml = () => {
+    const isShared = Boolean(appStore.get().isSharedMode)
     const items = getHistoryItems()
     if (items.length === 0) {
         return '<div class="tv-rail-empty">Nenhum vídeo reproduzido nesta sessão ainda.</div>'
     }
 
     const activeCursor = tvState.history.cursor
+    const favs = getFavorites()
     const listHtml = [...items]
         .reverse()
         .map((item, revIdx) => {
             const realIdx = items.length - 1 - revIdx
             const isCurrent = realIdx === activeCursor
-            const cover = escapeHtml(sanitizeUrl(item.game?.image_url, DEFAULT_GAME_COVER_DATA_URI))
+            const chMeta = ALL_TV_CHANNELS[item.channelKey] || null
+            const meta =
+                item.type === 'youtube' && item.id
+                    ? resolveVideoMetadataById(item.id, tvState.videoMetaMap, item.game?.title || '', 0)
+                    : null
+            const thumbChain =
+                item.type === 'youtube' && item.id
+                    ? buildYouTubeThumbnailFallbackChain(item.id, item.game?.image_url, '')
+                    : item.game?.image_url
+                      ? [item.game.image_url]
+                      : []
+            const thumb = escapeHtml(
+                sanitizeUrl(thumbChain[0] || meta?.thumbnail || item.game?.image_url, DEFAULT_GAME_COVER_DATA_URI),
+            )
+            const fallbackAttr = escapeHtml(thumbChain.slice(1).join('|'))
+            const displayTitle = item.videoTitle || (meta?.hasRealTitle ? meta.title : '') || item.game?.title || 'Sem título'
+            const subParts = [
+                chMeta?.num || '',
+                item.game?.title && item.game.title !== displayTitle ? item.game.title : item.format || 'TRAILER',
+                item.videoDuration || meta?.duration || '',
+                isCurrent ? '● ATUAL' : '',
+            ].filter(Boolean)
+            const favKey = buildTVFavoriteKey({ videoId: item.type === 'youtube' ? item.id : '', gameTitle: item.game?.title })
+            const favored = isTVFavorite(favs, favKey)
+
             return `
-            <button type="button" class="tv-queue-item ${isCurrent ? 'is-active' : ''}" data-tv-action="play-history" data-tv-history-index="${realIdx}">
-                <img class="tv-queue-thumb" src="${DEFAULT_GAME_COVER_DATA_URI}" data-safe-src="${cover}" alt="" loading="lazy" decoding="async">
-                <div class="tv-queue-body">
-                    <span class="tv-queue-title">${escapeHtml(item.game?.title || 'Sem título')}</span>
-                    <span class="tv-queue-sub">${escapeHtml(item.format || 'TRAILER')}${isCurrent ? ' • ● ATUAL' : ''}</span>
-                </div>
-            </button>
+            <div class="tv-queue-item tv-history-card ${isCurrent ? 'is-active' : ''}">
+                <button type="button" class="tv-queue-main" data-tv-action="play-history" data-tv-history-index="${realIdx}">
+                    <div class="tv-video-thumb-wrap is-compact">
+                        <img class="tv-queue-thumb is-wide" src="${DEFAULT_GAME_COVER_DATA_URI}" data-safe-src="${thumb}" data-fallback-chain="${fallbackAttr}" alt="" loading="lazy" decoding="async">
+                        ${item.videoDuration || meta?.duration ? `<span class="tv-video-duration">${escapeHtml(item.videoDuration || meta.duration)}</span>` : ''}
+                    </div>
+                    <div class="tv-queue-body">
+                        <span class="tv-queue-title">${escapeHtml(displayTitle)}</span>
+                        <span class="tv-queue-sub">${escapeHtml(subParts.join(' • '))}</span>
+                    </div>
+                </button>
+                ${
+                    !isShared
+                        ? `<button type="button" class="tv-mini-icon-btn ${favored ? 'is-active' : ''}" data-tv-action="fav-history" data-tv-history-index="${realIdx}" aria-label="Favoritar item" aria-pressed="${favored ? 'true' : 'false'}" title="Favoritar">${favored ? TV_SVG.starFilled : TV_SVG.starOutline}</button>`
+                        : ''
+                }
+            </div>
         `
         })
         .join('')
 
     return `
-        <div class="tv-section-label"><span>Histórico da Sessão</span><span>${items.length}</span></div>
+        <div class="tv-section-head-row">
+            <div class="tv-section-label"><span>Histórico</span><span>${items.length}</span></div>
+            <button type="button" id="btnClearTvHistory" class="tv-inline-tool-btn" data-tv-action="clear-history" title="Limpar histórico da TV">
+                ${TV_SVG.trash}<span>Limpar</span>
+            </button>
+        </div>
         <div id="tvHistoryList" class="tv-history-list">${listHtml}</div>
     `
 }
@@ -722,10 +1045,12 @@ export const mountTVShell = (callbacks) => {
     const topbarEl = overlay.querySelector('#tvCinemaTopbar')
     const osdEl = overlay.querySelector('#tvCinemaOsd')
     const pipBarEl = overlay.querySelector('#tvPipBar')
+    const drawerEl = overlay.querySelector('#tvGuideDrawer')
     const searchInput = overlay.querySelector('#tvQuickSearchInput')
+    const clearSearchBtn = overlay.querySelector('#btnClearTvSearch')
     const searchResultsEl = overlay.querySelector('#tvQuickSearchResults')
 
-    let currentSearchMatches = []
+    let currentSearchGames = []
 
     const detachDrag = attachDraggablePip({
         containerEl: overlay,
@@ -812,51 +1137,95 @@ export const mountTVShell = (callbacks) => {
         if (!searchResultsEl) return
         tvState.quickSearchQuery = String(rawQuery || '')
         const clean = tvState.quickSearchQuery.trim()
+        clearSearchBtn?.classList.toggle('hidden', !clean)
+
         if (!clean) {
-            currentSearchMatches = []
+            currentSearchGames = []
             searchResultsEl.innerHTML = ''
             searchResultsEl.classList.add('hidden')
+            drawerEl?.classList.remove('is-search-active')
             return
         }
 
+        drawerEl?.classList.add('is-search-active')
         const pool = getFilteredPool()
-        currentSearchMatches = filterTVGamesByQuery(pool, clean, 10)
+        const { channels, games } = searchTVGuide(clean, {
+            games: pool,
+            channels: TV_CHANNELS,
+            discoveryChannels: DISCOVERY_CHANNELS,
+            maxGames: 12,
+        })
+        currentSearchGames = games
         searchResultsEl.classList.remove('hidden')
 
-        if (currentSearchMatches.length === 0) {
+        if (channels.length === 0 && games.length === 0) {
             searchResultsEl.innerHTML =
-                '<div class="tv-search-empty">Nenhum jogo encontrado na coleção para essa busca.</div>'
+                '<div class="tv-search-empty">Nenhum canal ou jogo encontrado para essa busca.</div>'
             return
         }
 
-        searchResultsEl.innerHTML = currentSearchMatches
-            .map((game, idx) => {
-                const safeTitle = escapeHtml(game.title || 'Sem título')
-                const safePlat = escapeHtml(game.platform || 'Vault')
-                const cover = escapeHtml(sanitizeUrl(game.image_url, DEFAULT_GAME_COVER_DATA_URI))
-                const fmtChips = QUICK_SEARCH_FORMATS.map(
-                    (f) => `
-                    <button type="button" class="tv-search-fmt-btn" data-tv-action="quick-search-format" data-search-index="${idx}" data-tv-format="${f.key}">
-                        ${f.label}
-                    </button>
-                `,
-                ).join('')
-                return `
-                <div class="tv-search-result-row">
-                    <button type="button" class="tv-search-result-main" data-tv-action="quick-search-play" data-search-index="${idx}">
-                        <img class="tv-queue-thumb" src="${DEFAULT_GAME_COVER_DATA_URI}" data-safe-src="${cover}" alt="" loading="lazy" decoding="async">
-                        <div class="tv-queue-body">
-                            <span class="tv-queue-title">${safeTitle}</span>
-                            <span class="tv-queue-sub">${safePlat}</span>
-                        </div>
-                        <span class="tv-queue-play-icon" aria-hidden="true">${TV_SVG.play}</span>
-                    </button>
-                    <div class="tv-search-fmt-row">${fmtChips}</div>
+        const channelsSectionHtml =
+            channels.length > 0
+                ? `
+                <div class="tv-section-label"><span>Canais</span><span>${channels.length}</span></div>
+                <div class="tv-search-channels-list">
+                    ${channels
+                        .map((ch) => {
+                            const sched = tvState.epgSchedule[ch.key] || {}
+                            const cover = escapeHtml(resolveChannelCoverUrl(sched))
+                            return `
+                            <button type="button" class="tv-search-channel-row" data-tv-action="quick-search-channel" data-tv-channel="${escapeHtml(ch.key)}">
+                                <img class="tv-queue-thumb is-wide" src="${DEFAULT_GAME_COVER_DATA_URI}" data-safe-src="${cover}" alt="" loading="lazy" decoding="async">
+                                <div class="tv-queue-body">
+                                    <span class="tv-queue-title">${escapeHtml(ch.num)} • ${escapeHtml(ch.label)}</span>
+                                    <span class="tv-queue-sub">${escapeHtml(ch.desc)}</span>
+                                </div>
+                                <span class="tv-queue-play-icon" aria-hidden="true">${TV_SVG.play}</span>
+                            </button>
+                        `
+                        })
+                        .join('')}
                 </div>
             `
-            })
-            .join('')
+                : ''
 
+        const gamesSectionHtml =
+            games.length > 0
+                ? `
+                <div class="tv-section-label"><span>Na sua coleção</span><span>${games.length}</span></div>
+                <div class="tv-search-games-list">
+                    ${games
+                        .map((game, idx) => {
+                            const safeTitle = escapeHtml(game.title || 'Sem título')
+                            const safePlat = escapeHtml(game.platform || 'Vault')
+                            const cover = escapeHtml(sanitizeUrl(game.image_url, DEFAULT_GAME_COVER_DATA_URI))
+                            const fmtChips = QUICK_SEARCH_FORMATS.map(
+                                (f) => `
+                                <button type="button" class="tv-search-fmt-btn" data-tv-action="quick-search-format" data-search-index="${idx}" data-tv-format="${f.key}">
+                                    ${f.label}
+                                </button>
+                            `,
+                            ).join('')
+                            return `
+                            <div class="tv-search-result-row">
+                                <button type="button" class="tv-search-result-main" data-tv-action="quick-search-play" data-search-index="${idx}">
+                                    <img class="tv-queue-thumb is-wide" src="${DEFAULT_GAME_COVER_DATA_URI}" data-safe-src="${cover}" alt="" loading="lazy" decoding="async">
+                                    <div class="tv-queue-body">
+                                        <span class="tv-queue-title">${safeTitle}</span>
+                                        <span class="tv-queue-sub">${safePlat}</span>
+                                    </div>
+                                    <span class="tv-queue-play-icon" aria-hidden="true">${TV_SVG.play}</span>
+                                </button>
+                                <div class="tv-search-fmt-row">${fmtChips}</div>
+                            </div>
+                        `
+                        })
+                        .join('')}
+                </div>
+            `
+                : ''
+
+        searchResultsEl.innerHTML = `${channelsSectionHtml}${gamesSectionHtml}`
         hydrateSafeThumbs(searchResultsEl)
     }
 
@@ -873,7 +1242,16 @@ export const mountTVShell = (callbacks) => {
         })
     }
 
-    // Delegação única de cliques para 100% dos controles da Game TV (zero onclick inline)
+    // Delegação para selects de Zapping Plataforma/Gênero
+    overlay.addEventListener('change', (e) => {
+        const sel = e.target.closest('[data-tv-filter]')
+        if (!sel || !overlay.contains(sel)) return
+        wakeHud()
+        if (sel.dataset.tvFilter === 'platform') callbacks.onSetPlatformFilter?.(sel.value)
+        else if (sel.dataset.tvFilter === 'genre') callbacks.onSetGenreFilter?.(sel.value)
+    })
+
+    // Delegação única de cliques para 100% dos controles da Game TV
     overlay.addEventListener('click', (e) => {
         const btn = e.target.closest('[data-tv-action]')
         if (!btn || !overlay.contains(btn)) return
@@ -892,17 +1270,71 @@ export const mountTVShell = (callbacks) => {
         else if (action === 'next') callbacks.onNext()
         else if (action === 'play-pause') callbacks.onTogglePlayPause()
         else if (action === 'mute') callbacks.onToggleMute()
+        else if (action === 'toggle-captions') callbacks.onToggleCaptions?.()
         else if (action === 'open-detail') callbacks.onOpenDetail()
         else if (action === 'quick-play') callbacks.onQuickPlay()
         else if (action === 'toggle-ticker') callbacks.onToggleTicker()
         else if (action === 'switch-tab') callbacks.onSwitchTab(btn.dataset.tvTab)
         else if (action === 'set-channel') callbacks.onSetChannel(btn.dataset.tvChannel)
         else if (action === 'set-scope') callbacks.onSetScope(btn.dataset.tvScope)
+        else if (action === 'set-channels-mode') callbacks.onSetChannelsMode?.(btn.dataset.tvChannelMode)
+        else if (action === 'marathon-favorites') callbacks.onPlayFavoritesMarathon?.()
+        else if (action === 'clear-dimensions') callbacks.onClearDimensionFilters?.()
+        else if (action === 'shuffle-queue') callbacks.onShuffleQueue?.()
+        else if (action === 'skip-upnext') callbacks.onSkipUpNext?.(Number(btn.dataset.tvGameIndex))
         else if (action === 'play-upnext') callbacks.onPlayUpNext(Number(btn.dataset.tvGameIndex))
-        else if (action === 'play-format') callbacks.onPlayFormat(btn.dataset.tvFormat)
+        else if (action === 'play-upnext-format') {
+            callbacks.onPlayUpNextFormat?.(Number(btn.dataset.tvGameIndex), btn.dataset.tvFormat)
+        } else if (action === 'fav-upnext') {
+            const game = tvState.upNextGames?.[Number(btn.dataset.tvGameIndex)]
+            if (game) {
+                callbacks.onToggleFavoriteItem?.({
+                    gameTitle: game.title,
+                    format: 'MIX',
+                    platform: game.targetPlatform || game.platform || 'Vault',
+                    coverUrl: game.image_url || '',
+                })
+            }
+        } else if (action === 'play-format') callbacks.onPlayFormat(btn.dataset.tvFormat)
         else if (action === 'play-candidate') callbacks.onPlayCandidate(btn.dataset.tvVideoId)
-        else if (action === 'play-history') callbacks.onPlayHistory(Number(btn.dataset.tvHistoryIndex))
-        else if (action === 'focus-channels') callbacks.onFocusChannels()
+        else if (action === 'fav-candidate') {
+            const vid = btn.dataset.tvVideoId
+            const active = tvState.currentActiveResult
+            if (vid && active?.game) {
+                const meta = resolveVideoMetadataById(vid, tvState.videoMetaMap, active.game.title, 0)
+                callbacks.onToggleFavoriteItem?.({
+                    videoId: vid,
+                    gameTitle: active.game.title,
+                    videoTitle: meta.hasRealTitle ? meta.title : '',
+                    channel: meta.channel !== 'YouTube' ? meta.channel : '',
+                    duration: meta.duration || '',
+                    format: active.format || 'TRAILER',
+                    platform: active.game.targetPlatform || active.game.platform || 'Vault',
+                    coverUrl: meta.thumbnail || active.game.image_url || '',
+                })
+            }
+        } else if (action === 'play-history') callbacks.onPlayHistory(Number(btn.dataset.tvHistoryIndex))
+        else if (action === 'fav-history') {
+            const entry = getHistoryItems()[Number(btn.dataset.tvHistoryIndex)]
+            if (entry?.game) {
+                callbacks.onToggleFavoriteItem?.({
+                    videoId: entry.type === 'youtube' ? entry.id || '' : '',
+                    gameTitle: entry.game.title,
+                    videoTitle: entry.videoTitle || '',
+                    channel: entry.videoChannel || '',
+                    duration: entry.videoDuration || '',
+                    format: entry.format || 'TRAILER',
+                    platform: entry.game.platform || 'Vault',
+                    coverUrl: entry.game.image_url || '',
+                })
+            }
+        } else if (action === 'clear-history') callbacks.onClearHistory?.()
+        else if (action === 'toggle-favorite-current') callbacks.onToggleFavoriteCurrent?.()
+        else if (action === 'play-favorite') callbacks.onPlayFavorite?.(Number(btn.dataset.tvFavIndex))
+        else if (action === 'unfav-favorite') {
+            const fav = getFavorites()[Number(btn.dataset.tvFavIndex)]
+            if (fav) callbacks.onToggleFavoriteItem?.(fav)
+        } else if (action === 'focus-channels') callbacks.onFocusChannels()
         else if (action === 'add-wishlist') callbacks.onAddWishlist?.()
         else if (action === 'dismiss-discovery') callbacks.onDismissDiscovery?.()
         else if (action === 'back-to-vault') callbacks.onSetChannel('MIX')
@@ -912,15 +1344,25 @@ export const mountTVShell = (callbacks) => {
         else if (action === 'gallery-jump') callbacks.onGalleryJump?.(Number(btn.dataset.tvSlideIndex))
         else if (action === 'exit-playlist') callbacks.onExitPlaylist?.()
         else if (action === 'set-discovery-format') callbacks.onSetDiscoveryFormat?.(btn.dataset.discoveryFormat)
-        else if (action === 'quick-search-play') {
-            const game = currentSearchMatches[Number(btn.dataset.searchIndex)]
+        else if (action === 'clear-search') {
+            if (searchInput) {
+                searchInput.value = ''
+                searchInput.focus()
+            }
+            renderQuickSearch('')
+        } else if (action === 'quick-search-channel') {
+            if (searchInput) searchInput.value = ''
+            renderQuickSearch('')
+            callbacks.onSetChannel(btn.dataset.tvChannel)
+        } else if (action === 'quick-search-play') {
+            const game = currentSearchGames[Number(btn.dataset.searchIndex)]
             if (game) {
                 if (searchInput) searchInput.value = ''
                 renderQuickSearch('')
                 callbacks.onQuickSearchPlay?.(game, null)
             }
         } else if (action === 'quick-search-format') {
-            const game = currentSearchMatches[Number(btn.dataset.searchIndex)]
+            const game = currentSearchGames[Number(btn.dataset.searchIndex)]
             if (game) {
                 if (searchInput) searchInput.value = ''
                 renderQuickSearch('')
@@ -948,6 +1390,33 @@ export const mountTVShell = (callbacks) => {
         track.style.animationDuration = `${durSec}s`
     }
 
+    const syncFavoriteUI = () => {
+        const favBtn = overlay.querySelector('#btnTvToggleFavorite')
+        if (!favBtn) return
+        const isShared = Boolean(appStore.get().isSharedMode)
+        favBtn.classList.toggle('hidden', isShared)
+        if (isShared) return
+
+        const active = tvState.currentActiveResult
+        const key = buildTVFavoriteKey({
+            videoId: active?.type === 'youtube' ? active.id || '' : '',
+            gameTitle: active?.game?.title || '',
+        })
+        const activeFav = Boolean(key && isTVFavorite(getFavorites(), key))
+        favBtn.classList.toggle('is-active', activeFav)
+        favBtn.setAttribute('aria-pressed', activeFav ? 'true' : 'false')
+        favBtn.innerHTML = activeFav ? TV_SVG.starFilled : TV_SVG.starOutline
+    }
+
+    const syncCaptionsUI = () => {
+        const ccBtn = overlay.querySelector('#btnTvCaptions')
+        if (!ccBtn) return
+        const enabled = Boolean(tvState.captionsEnabled)
+        ccBtn.classList.toggle('is-active', enabled)
+        ccBtn.setAttribute('aria-pressed', enabled ? 'true' : 'false')
+        ccBtn.title = enabled ? 'Desativar Legendas PT-BR (C)' : 'Legendas em Português (C)'
+    }
+
     const renderRail = () => {
         const activeTab = tvState.activeRailTab || 'channels'
         overlay.querySelectorAll('#tvRailTabs [data-tv-tab]').forEach((tabBtn) => {
@@ -971,8 +1440,10 @@ export const mountTVShell = (callbacks) => {
         const open = Boolean(tvState.isDrawerOpen)
         overlay.classList.toggle('is-drawer-open', open)
         overlay.classList.toggle('is-rail-collapsed', !open)
-        const drawer = overlay.querySelector('#tvGuideDrawer')
-        if (drawer) drawer.setAttribute('aria-hidden', open ? 'false' : 'true')
+        if (drawerEl) {
+            drawerEl.setAttribute('aria-hidden', open ? 'false' : 'true')
+            drawerEl.inert = !open
+        }
         const guideBtn = overlay.querySelector('#btnTvToggleGuide')
         if (guideBtn) {
             guideBtn.classList.toggle('is-active', open)
@@ -1044,14 +1515,14 @@ export const mountTVShell = (callbacks) => {
         }
     }
 
-    const setTitle = (text) => {
-        const clean = String(text || 'GAME TV')
-        const headerTitle = overlay.querySelector('#tvHubTitle')
-        const maxTitle = overlay.querySelector('#tvMaxGameTitle')
+    const setTitle = (txt) => {
+        const clean = String(txt || 'GAME TV • VAULT HUB')
+        const hubTitle = overlay.querySelector('#tvHubTitle')
         const pipTitle = overlay.querySelector('#tvPipTitle')
-        if (headerTitle) headerTitle.textContent = clean
-        if (maxTitle) maxTitle.textContent = clean
+        const maxTitle = overlay.querySelector('#tvMaxGameTitle')
+        if (hubTitle) hubTitle.textContent = clean
         if (pipTitle) pipTitle.textContent = clean
+        if (maxTitle) maxTitle.textContent = clean
     }
 
     const clearStageOverlay = () => {
@@ -1116,6 +1587,7 @@ export const mountTVShell = (callbacks) => {
         const playlistSlot = overlay.querySelector('#tvPlaylistPillSlot')
         if (playlistSlot) playlistSlot.innerHTML = ''
 
+        overlay.classList.remove('is-playlist-mode')
         overlay.querySelector('#tvDiscoveryPill')?.classList.add('hidden')
         overlay.querySelector('#btnTvOpenDetail')?.classList.add('hidden')
         overlay.querySelector('#btnTvQuickPlay')?.classList.add('hidden')
@@ -1128,87 +1600,82 @@ export const mountTVShell = (callbacks) => {
 
         const titleEl = overlay.querySelector('#tvContextTitle')
         if (titleEl) {
-            titleEl.textContent = statusTitle || (channelMeta ? `${channelMeta.num} • ${channelMeta.label}` : 'Game TV')
+            titleEl.textContent =
+                statusTitle || (channelMeta ? `${channelMeta.num} • ${channelMeta.label}` : 'Sem transmissão ativa')
         }
 
         const metaEl = overlay.querySelector('#tvContextMeta')
-        if (metaEl) metaEl.innerHTML = ''
+        if (metaEl) {
+            metaEl.textContent = channelMeta?.desc || ''
+        }
 
         const fill = overlay.querySelector('#tvProgressFill')
         if (fill) fill.style.width = '0%'
-
         const timeEl = overlay.querySelector('#tvProgressTime')
         if (timeEl) timeEl.textContent = '0:00 / 0:00'
 
-        syncRadioDisplay()
+        setTitle(channelMeta ? `${channelMeta.num} • ${channelMeta.label}` : 'GAME TV • VAULT HUB')
     }
 
     const renderStaticProxyNotice = () => {
-        resetContextForEmptyState(null, 'Game TV — Modo Estático')
-        setTitle('Game TV — Modo Estático')
+        resetContextForEmptyState(null, 'Modo Offline — Proxy indisponível')
         const slot = overlay.querySelector('#tvStageOverlay')
-        if (slot) {
-            slot.innerHTML = `
-                <div class="tv-state-screen">
-                    <span class="tv-state-icon is-violet">${TV_SVG.satellite}</span>
-                    <strong>SMART PROXY OFFLINE NO GITHUB PAGES</strong>
-                    <p class="tv-bumper-quote">A Game TV requer o backend Python (<code>server.py</code>) ativo. Execute localmente via <code>start.bat</code> ou configure o backend remoto em <code>PROXY_BASE</code>.</p>
-                </div>
-            `
-        }
+        if (!slot) return
+        slot.innerHTML = `
+            <div class="tv-state-screen">
+                <div class="tv-state-icon is-cyan">${TV_SVG.satellite}</div>
+                <h3>Game TV requer servidor local ou container</h3>
+                <p>A hospedagem estática não suporta o proxy de mídia. Inicie o servidor local com <code>npm start</code> ou acesse o ambiente oficial completo.</p>
+            </div>
+        `
     }
 
     const renderNoSignal = () => {
-        const channelMeta = ALL_TV_CHANNELS[tvState.currentTVChannel] || TV_CHANNELS.MIX
-        resetContextForEmptyState(channelMeta, `${channelMeta.num} • Sem Sinal`)
-        setTitle('Sem Sinal')
+        resetContextForEmptyState(ALL_TV_CHANNELS[tvState.currentTVChannel] || TV_CHANNELS.MIX, 'Sinal indisponível')
         const slot = overlay.querySelector('#tvStageOverlay')
-        if (slot) {
-            slot.innerHTML = `
-                <div class="tv-state-screen">
-                    <span>Sinal Perdido (Sem vídeos encontrados)</span>
-                    <button type="button" class="tv-action-btn is-primary" data-tv-action="retry-channel">Tentar Novamente</button>
-                </div>
-            `
-        }
+        if (!slot) return
+        slot.innerHTML = `
+            <div class="tv-state-screen">
+                <div class="tv-state-icon is-violet">${TV_SVG.satellite}</div>
+                <h3>Sinal temporariamente indisponível</h3>
+                <p>Não encontramos vídeos ou jogos compatíveis neste filtro. Tente outro canal ou escopo no Guia.</p>
+            </div>
+        `
     }
 
     const renderDiscoveryEmpty = (channelMeta) => {
-        resetContextForEmptyState(channelMeta, `${channelMeta?.num || 'CH 201'} • ${channelMeta?.label || 'Descoberta'}`)
-        setTitle(`${channelMeta?.num || 'CH 201'} — Sem Descobertas no Momento`)
+        resetContextForEmptyState(channelMeta, `${channelMeta.num} • ${channelMeta.label} — Sem novidades`)
         const slot = overlay.querySelector('#tvStageOverlay')
-        if (slot) {
-            slot.innerHTML = `
-                <div class="tv-state-screen">
-                    <span class="tv-state-icon is-cyan">${TV_SVG.compass}</span>
-                    <strong>Nenhuma descoberta inédita disponível agora</strong>
-                    <p class="tv-bumper-quote">Todos os candidatos deste canal já estão no seu acervo ou o serviço de descoberta está temporariamente indisponível.</p>
-                    <div class="tv-state-actions">
-                        <button type="button" class="tv-action-btn is-primary" data-tv-action="retry-channel">Tentar Novamente</button>
-                        <button type="button" class="tv-action-btn" data-tv-action="back-to-vault">Voltar ao Meu Cofre</button>
-                    </div>
+        if (!slot) return
+        slot.innerHTML = `
+            <div class="tv-state-screen">
+                <div class="tv-state-icon is-cyan">${TV_SVG.compass}</div>
+                <h3>Nenhuma descoberta inédita no ${escapeHtml(channelMeta.num)}</h3>
+                <p>Todos os destaques retornados já estão no seu cofre ou foram ocultados. Troque o canal ou tente atualizar novamente.</p>
+                <div class="tv-state-actions">
+                    <button type="button" class="tv-action-btn is-primary" data-tv-action="retry-channel">Tentar novamente</button>
+                    <button type="button" class="tv-action-btn" data-tv-action="back-to-vault">Voltar ao Meu Cofre</button>
                 </div>
-            `
-        }
-        renderRail()
+            </div>
+        `
     }
 
     const renderDiscoverySlot = (result) => {
         const slot = overlay.querySelector('#tvDiscoverySlot')
         if (!slot) return
 
-        const state = appStore.get()
+        const isShared = Boolean(appStore.get().isSharedMode)
         const isDisc = Boolean(result?.isDiscovery || result?.game?.isDiscovery)
-        const canMutateWishlist = isDisc && !state.isSharedMode && Boolean(state.user)
-
-        if (!canMutateWishlist) {
+        if (!isDisc || isShared) {
             slot.innerHTML = ''
             return
         }
 
-        const game = result.game
-        const titleKey = normalizeGameTitleKey(game.title)
-        const userGames = state.allGamesStats || state.games || []
+        const game = result.game || {}
+        const state = appStore.get()
+        const userGames =
+            Array.isArray(state.allGamesStats) && state.allGamesStats.length > 0 ? state.allGamesStats : state.games || []
+        const titleKey = normalizeGameTitleKey(game.title || game.name || '')
         const alreadyInWishlist =
             tvState.addedDiscoveryKeys.has(titleKey) ||
             userGames.some((g) => normalizeGameTitleKey(g?.title) === titleKey)
@@ -1305,7 +1772,9 @@ export const mountTVShell = (callbacks) => {
     const syncPlaylistUI = () => {
         const slot = overlay.querySelector('#tvPlaylistPillSlot')
         if (!slot) return
-        if (!isVideoPlaylistActive()) {
+        const active = isVideoPlaylistActive()
+        overlay.classList.toggle('is-playlist-mode', active)
+        if (!active) {
             slot.innerHTML = ''
             return
         }
@@ -1418,7 +1887,6 @@ export const mountTVShell = (callbacks) => {
             if (result.game.metacritic) {
                 textParts.push(`META ${escapeHtml(result.game.metacritic)}`)
             }
-            // Privacidade: nunca exibe price_paid em Modo Visitante (?u=...) nem em descobertas
             if (!isDisc && !isShared && Number(result.game.price_paid) > 0) {
                 const price = Number(result.game.price_paid).toLocaleString('pt-BR', {
                     style: 'currency',
@@ -1427,7 +1895,9 @@ export const mountTVShell = (callbacks) => {
                 textParts.push(escapeHtml(price))
             }
 
-            metaEl.innerHTML = textParts.map((txt) => `<span class="tv-meta-item">${txt}</span>`).join('<span class="tv-meta-sep" aria-hidden="true">·</span>')
+            metaEl.innerHTML = textParts
+                .map((txt) => `<span class="tv-meta-item">${txt}</span>`)
+                .join('<span class="tv-meta-sep" aria-hidden="true">·</span>')
         }
 
         const detailBtn = overlay.querySelector('#btnTvOpenDetail')
@@ -1457,6 +1927,8 @@ export const mountTVShell = (callbacks) => {
 
         syncMuteIcons()
         syncPlayPauseIcons()
+        syncFavoriteUI()
+        syncCaptionsUI()
         syncPlaylistUI()
         syncRadioDisplay()
         renderTicker()
@@ -1494,6 +1966,8 @@ export const mountTVShell = (callbacks) => {
 
     renderTicker()
     renderRail()
+    syncFavoriteUI()
+    syncCaptionsUI()
     syncDrawer()
     syncRadioMode()
     tvFocusManager.rememberAndFocus(overlay, '#btnCloseGameTV')
@@ -1507,6 +1981,8 @@ export const mountTVShell = (callbacks) => {
         renderMediaAndContext,
         renderRail,
         renderTicker,
+        syncFavoriteUI,
+        syncCaptionsUI,
         syncPiP,
         syncDrawer,
         syncRailCollapsed: syncDrawer,

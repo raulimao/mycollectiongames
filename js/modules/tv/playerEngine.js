@@ -23,6 +23,11 @@ import {
     stepVideoPlaylist,
     markPlaylistVideoFailed,
     resolveDiscoveryForcedFormat,
+    filterTVPoolByDimensions,
+    resolveVideoMetadataById,
+    isLikelyPortugueseVideo,
+    rankPortugueseReviewVideos,
+    buildYouTubeCaptionParams,
 } from '../../utils/tvHelpers.js'
 import { loadScriptOnce } from '../../utils/lazyLoader.js'
 import {
@@ -33,6 +38,7 @@ import {
     clearNamedTimer,
     clearAllTimers,
     recordHistoryEntry,
+    mergeVideoMetadata,
     setVideoPlaylist,
     clearVideoPlaylist,
     isVideoPlaylistActive,
@@ -53,6 +59,42 @@ import { showToast } from '../ui/modals.js'
 const YT_IFRAME_API_URL = 'https://www.youtube.com/iframe_api'
 const MAX_LOFI_ERROR_RETRIES = 3
 const STARTUP_STALL_TIMEOUT_MS = 15000
+let discoveryHydrateAbortController = null
+
+const isReviewFormat = (format = '') => {
+    const f = String(format || '').trim().toUpperCase()
+    return f === 'ANÁLISE' || f === 'ANALISE' || f === 'REVIEW'
+}
+
+export const buildYouTubeEmbedUrlWithPrefs = (videoId, captionsEnabled = Boolean(tvState.captionsEnabled)) => {
+    const cap = buildYouTubeCaptionParams(captionsEnabled)
+    const params = new URLSearchParams({
+        autoplay: '1',
+        controls: '0',
+        fs: '1',
+        modestbranding: '1',
+        enablejsapi: '1',
+        disablekb: '1',
+        rel: '0',
+        iv_load_policy: '3',
+        cc_load_policy: String(cap.cc_load_policy),
+        cc_lang_pref: cap.cc_lang_pref,
+        hl: cap.hl,
+    })
+    return `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?${params.toString()}`
+}
+
+export const abortDiscoveryPreviewHydration = () => {
+    if (discoveryHydrateAbortController) {
+        try {
+            discoveryHydrateAbortController.abort()
+        } catch {
+            // Ignora
+        }
+        discoveryHydrateAbortController = null
+    }
+    tvState.discoveryHydrating = false
+}
 
 export const ensureYouTubeAPI = () => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return Promise.resolve()
@@ -82,21 +124,41 @@ export const sanitizeQueryTitle = (title = '') =>
         .replace(/\s+/g, ' ')
         .trim()
 
-export const fetchYoutubeVideoIds = async (query) => {
+export const fetchYoutubeVideoIds = async (
+    query,
+    { lang = null, preferPortugueseReviews = false } = {},
+) => {
     if (!query || !Config.isProxyAvailable()) return []
-    const cacheKey = `yt_v3_${query.toLowerCase().replace(/\s+/g, '_')}`
-    const cachedIds = await CacheService.get(cacheKey)
-    if (Array.isArray(cachedIds) && cachedIds.length > 0) return cachedIds
+    const langTag = lang ? String(lang).trim() : 'global'
+    const cacheKey = `yt_v5_${langTag}_${query.toLowerCase().replace(/\s+/g, '_')}`
+    const cached = await CacheService.get(cacheKey)
+    if (cached && Array.isArray(cached.ids) && cached.ids.length > 0) {
+        if (Array.isArray(cached.videos) && cached.videos.length > 0) {
+            const ordered = preferPortugueseReviews ? rankPortugueseReviewVideos(cached.videos) : cached.videos
+            mergeVideoMetadata(ordered)
+            return ordered.map((v) => v.id).filter(Boolean)
+        }
+        return cached.ids
+    }
 
     try {
-        const data = await postProxyJson('/proxy/youtube', { query }, 6000)
-        const ids = Array.isArray(data?.videoIds)
-            ? data.videoIds
-            : data?.videoId
-                ? [data.videoId]
-                : []
+        const body = lang ? { query, lang } : { query }
+        const data = await postProxyJson('/proxy/youtube', body, 6000)
+        const rawVideos = Array.isArray(data?.videos)
+            ? data.videos.filter((v) => v && typeof v === 'object' && v.id)
+            : []
+        const rankedVideos = preferPortugueseReviews ? rankPortugueseReviewVideos(rawVideos) : rawVideos
+        const ids =
+            rankedVideos.length > 0
+                ? rankedVideos.map((v) => v.id)
+                : Array.isArray(data?.videoIds)
+                  ? data.videoIds
+                  : data?.videoId
+                    ? [data.videoId]
+                    : []
+        if (rankedVideos.length > 0) mergeVideoMetadata(rankedVideos)
         if (ids.length > 0) {
-            await CacheService.set(cacheKey, ids, 1440)
+            await CacheService.set(cacheKey, { ids, videos: rankedVideos }, 1440)
             return ids
         }
     } catch {
@@ -108,22 +170,11 @@ export const fetchYoutubeVideoIds = async (query) => {
 export const getFilteredPool = () => {
     const { allGamesStats, games } = appStore.get()
     const source = allGamesStats && allGamesStats.length > 0 ? allGamesStats : games || []
-    const notSold = source.filter((g) => g.status !== 'Vendido')
-    const basePool = notSold.length > 0 ? notSold : source
-    if (basePool.length === 0) return []
-
-    let scoped = basePool
-    if (tvState.currentTVScope === 'BACKLOG') {
-        scoped = basePool.filter((g) => ['Backlog', 'Jogando', 'Coleção'].includes(g.status))
-    } else if (tvState.currentTVScope === 'WISHLIST') {
-        scoped = source.filter((g) => g.status === 'Desejado')
-    } else if (tvState.currentTVScope === 'ELITE') {
-        scoped = basePool.filter(
-            (g) => ['Platinado', 'Jogo Zerado'].includes(g.status) || Number(g.metacritic) >= 85,
-        )
-    }
-
-    return scoped.length > 0 ? scoped : basePool
+    return filterTVPoolByDimensions(source, {
+        scope: tvState.currentTVScope,
+        platform: tvState.platformFilter,
+        genre: tvState.genreFilter,
+    })
 }
 
 export const isDiscoveryChannel = (channelKey = tvState.currentTVChannel) =>
@@ -136,11 +187,75 @@ export const getActiveChannelPool = (channelKey = tvState.currentTVChannel) => {
     return getFilteredPool()
 }
 
-export const ensureDiscoveryPool = async (channelKey = tvState.currentTVChannel) => {
+export const ensureDiscoveryPool = async (channelKey = tvState.currentTVChannel, { signal = null } = {}) => {
     if (!isDiscoveryChannel(channelKey)) return getFilteredPool()
-    const pool = await fetchDiscoveryPool(channelKey)
+    const pool = await fetchDiscoveryPool(channelKey, {
+        platformFilter: tvState.platformFilter,
+        genreFilter: tvState.genreFilter,
+        signal,
+    })
+    if (signal?.aborted) return []
     tvState.discoveryPools[channelKey] = Array.isArray(pool) ? pool : []
     return tvState.discoveryPools[channelKey]
+}
+
+export const hydrateDiscoveryChannelPreviews = async ({ force = false, onUpdate = null } = {}) => {
+    if (!tvState.tvBox || !Config.isProxyAvailable()) return
+    const keys = Object.keys(DISCOVERY_CHANNELS)
+    const alreadyHydrated =
+        !force && keys.every((k) => Boolean(tvState.epgSchedule[k]?.nowGame?.image_url))
+    if (alreadyHydrated) return
+
+    abortDiscoveryPreviewHydration()
+    const controller = typeof AbortController === 'function' ? new AbortController() : null
+    discoveryHydrateAbortController = controller
+    const signal = controller?.signal || null
+    tvState.discoveryHydrating = true
+    onUpdate?.()
+
+    try {
+        await Promise.allSettled(
+            keys.map(async (chKey) => {
+                const pool = await fetchDiscoveryPool(chKey, {
+                    platformFilter: tvState.platformFilter,
+                    genreFilter: tvState.genreFilter,
+                    signal,
+                })
+                if (signal?.aborted) return
+                tvState.discoveryPools[chKey] = Array.isArray(pool) ? pool : []
+            }),
+        )
+        if (signal?.aborted || !tvState.tvBox) return
+
+        // Distribui capas e títulos distintos entre os 4 canais CH 201–204
+        const usedTitles = new Set()
+        keys.forEach((chKey) => {
+            const pool = Array.isArray(tvState.discoveryPools[chKey]) ? tvState.discoveryPools[chKey] : []
+            if (pool.length === 0) {
+                tvState.epgSchedule[chKey] = null
+                return
+            }
+            const withImg = pool.filter((g) => Boolean(g?.image_url))
+            const ordered = withImg.length > 0 ? withImg : pool
+            const distinctNow = ordered.find((g) => !usedTitles.has(normalizeGameTitleKey(g.title))) || ordered[0]
+            usedTitles.add(normalizeGameTitleKey(distinctNow.title))
+            const nextGame =
+                ordered.find(
+                    (g) =>
+                        normalizeGameTitleKey(g.title) !== normalizeGameTitleKey(distinctNow.title) &&
+                        !usedTitles.has(normalizeGameTitleKey(g.title)),
+                ) ||
+                ordered.find((g) => normalizeGameTitleKey(g.title) !== normalizeGameTitleKey(distinctNow.title)) ||
+                null
+            tvState.epgSchedule[chKey] = { nowGame: distinctNow, nextGame }
+        })
+    } finally {
+        if (discoveryHydrateAbortController === controller) {
+            discoveryHydrateAbortController = null
+            tvState.discoveryHydrating = false
+            if (tvState.tvBox) onUpdate?.()
+        }
+    }
 }
 
 export const removeGameFromDiscoveryPools = (game) => {
@@ -260,10 +375,16 @@ export const buildCategoryQueries = (game, format) => {
             `${cleanName} full soundtrack ost music`.trim(),
         ]
     }
+    if (isReviewFormat(format)) {
+        return [
+            `${cleanName} analise vale a pena pt br`.trim(),
+            `${cleanName} analise critica jogo portugues`.trim(),
+            `${cleanName} review pt br analise completa`.trim(),
+        ]
+    }
     return [
-        `${cleanName} review analise pt br vale a pena`.trim(),
-        `${cleanName} analise completa review portugues`.trim(),
-        `${cleanName} ${platform} video review`.trim(),
+        `${cleanName} analise vale a pena pt br`.trim(),
+        `${cleanName} analise critica jogo portugues`.trim(),
     ]
 }
 
@@ -276,10 +397,18 @@ export const selectFreshVideoCandidate = (videoIds, format, sameGameMode = false
     )
 
     if (unseen.length > 0) {
-        const windowSize =
-            sameGameMode || format !== 'TRAILER' ? Math.min(4, unseen.length) : Math.min(2, unseen.length)
-        const chosenIdx = Math.floor(Math.random() * windowSize)
-        const chosenId = unseen[chosenIdx]
+        let candidatePool = unseen
+        if (isReviewFormat(format)) {
+            const ptUnseen = unseen.filter((id) => isLikelyPortugueseVideo(tvState.videoMetaMap[id] || {}))
+            if (ptUnseen.length > 0) candidatePool = ptUnseen
+        }
+        const windowSize = isReviewFormat(format)
+            ? Math.min(2, candidatePool.length)
+            : sameGameMode || format !== 'TRAILER'
+              ? Math.min(4, candidatePool.length)
+              : Math.min(2, candidatePool.length)
+        const chosenIdx = isReviewFormat(format) && !sameGameMode ? 0 : Math.floor(Math.random() * windowSize)
+        const chosenId = candidatePool[chosenIdx]
         const remainingUnseen = unseen.filter((id) => id !== chosenId)
         const alreadySeen = videoIds.filter((id) => id && id !== chosenId && !remainingUnseen.includes(id))
         return {
@@ -360,9 +489,13 @@ export const resolveMediaForGameAndFormat = async (game, format, options = {}) =
         tvState.sameGameQueryOffset[offsetKey] = (tvState.sameGameQueryOffset[offsetKey] || 0) + 1
     }
 
+    const reviewMode = isReviewFormat(format)
     for (let qIdx = 0; qIdx < queries.length; qIdx++) {
         const query = queries[(startVariant + qIdx) % queries.length]
-        const videoIds = await fetchYoutubeVideoIds(query)
+        const videoIds = await fetchYoutubeVideoIds(query, {
+            lang: reviewMode ? 'pt-BR' : null,
+            preferPortugueseReviews: reviewMode,
+        })
         if (videoIds.length === 0) continue
 
         const hasUnseenInBatch = videoIds.some(
@@ -374,7 +507,7 @@ export const resolveMediaForGameAndFormat = async (game, format, options = {}) =
 
         const picked = selectFreshVideoCandidate(videoIds, format, sameGameMode)
         if (picked && picked.videoId) {
-            const embedUrl = `https://www.youtube.com/embed/${picked.videoId}?autoplay=1&controls=0&fs=1&modestbranding=1&enablejsapi=1&disablekb=1&rel=0&iv_load_policy=3`
+            const embedUrl = buildYouTubeEmbedUrlWithPrefs(picked.videoId, tvState.captionsEnabled)
             return {
                 game,
                 format,
@@ -736,6 +869,7 @@ export const handleDocPiPHostError = () => {
             startSeconds: 0,
             muted: Boolean(tvState.isTVMuted),
             paused: false,
+            captions: Boolean(tvState.captionsEnabled),
         })
         return
     }
@@ -863,6 +997,68 @@ export const mountArtworkYouTubeAudio = (ostTrackIds = [], onAudioLabelChange = 
     registerTimeout(initYT, 100, 'ytInitTimeoutArtwork')
 }
 
+export const applyCaptionsPreferenceToPlayer = (player, enabled, { allowSoftReload = false } = {}) => {
+    const wantOn = Boolean(enabled)
+    let appliedLive = false
+
+    if (player) {
+        try {
+            if (wantOn) {
+                if (typeof player.loadModule === 'function') player.loadModule('captions')
+                if (typeof player.setOption === 'function') {
+                    const tracklist =
+                        typeof player.getOption === 'function' ? player.getOption('captions', 'tracklist') : null
+                    if (Array.isArray(tracklist) && tracklist.length > 0) {
+                        const ptBr = tracklist.find((t) =>
+                            String(t?.languageCode || '').toLowerCase().startsWith('pt-br'),
+                        )
+                        const ptAny = tracklist.find((t) =>
+                            String(t?.languageCode || '').toLowerCase().startsWith('pt'),
+                        )
+                        const chosen = ptBr || ptAny
+                        if (chosen) {
+                            player.setOption('captions', 'track', chosen)
+                        } else {
+                            player.setOption('captions', 'track', {
+                                ...tracklist[0],
+                                translationLanguage: { languageCode: 'pt', languageName: 'Português' },
+                            })
+                        }
+                        appliedLive = true
+                    } else {
+                        player.setOption('captions', 'track', { languageCode: 'pt' })
+                    }
+                }
+            } else {
+                if (typeof player.setOption === 'function') {
+                    player.setOption('captions', 'track', {})
+                    appliedLive = true
+                }
+                if (typeof player.unloadModule === 'function') player.unloadModule('captions')
+            }
+        } catch {
+            // Fallback suave abaixo
+        }
+    }
+
+    if (allowSoftReload && !appliedLive && tvState.currentActiveResult?.type === 'youtube' && tvState.currentActiveResult?.id) {
+        const active = tvState.currentActiveResult
+        const updatedUrl = buildYouTubeEmbedUrlWithPrefs(active.id, wantOn)
+        active.url = updatedUrl
+        if (window.YT && typeof window.YT.Player === 'function' && tvState.tvBox) {
+            const currTime = Math.max(0, Math.floor(getMainPlayerCurrentTime()))
+            renderTVResult({ ...active, startSeconds: currTime, startPaused: Boolean(tvState.isTVPaused) })
+        }
+    } else if (tvState.currentActiveResult?.type === 'youtube' && tvState.currentActiveResult?.id) {
+        tvState.currentActiveResult.url = buildYouTubeEmbedUrlWithPrefs(tvState.currentActiveResult.id, wantOn)
+    }
+
+    if (isYouTubeDocPiPActive()) {
+        controlDocumentPiPPlayer('captions', wantOn)
+    }
+    return appliedLive
+}
+
 export const buildPlaylistResult = (session) => {
     if (!session || !Array.isArray(session.videoIds) || session.videoIds.length === 0) return null
     const videoId = session.videoIds[session.index]
@@ -873,7 +1069,7 @@ export const buildPlaylistResult = (session) => {
         format: session.format,
         type: 'youtube',
         id: videoId,
-        url: `https://www.youtube.com/embed/${videoId}?autoplay=1&controls=0&fs=1&modestbranding=1&enablejsapi=1&disablekb=1&rel=0&iv_load_policy=3`,
+        url: buildYouTubeEmbedUrlWithPrefs(videoId, tvState.captionsEnabled),
         candidateIds: [...session.videoIds],
         currentCandidateIdx: session.index,
         isSameGameZap: true,
@@ -924,6 +1120,7 @@ export const playPlaylistStep = (direction = 1) => {
 }
 
 export const mountNormalYouTubePlayer = (result, onEnded) => {
+    const captionVars = buildYouTubeCaptionParams(tvState.captionsEnabled)
     const playerVarsCommon = {
         autoplay: result.startPaused ? 0 : 1,
         controls: 0,
@@ -934,6 +1131,7 @@ export const mountNormalYouTubePlayer = (result, onEnded) => {
         disablekb: 1,
         rel: 0,
         iv_load_policy: 3,
+        ...captionVars,
         origin: window.location.origin,
     }
     const safeStart = Math.max(0, Math.floor(Number(result.startSeconds) || 0))
@@ -993,6 +1191,7 @@ export const mountNormalYouTubePlayer = (result, onEnded) => {
                     onReady: (event) => {
                         applyIframeFullscreenAttrs()
                         applyMuteStateToActivePlayer()
+                        applyCaptionsPreferenceToPlayer(event.target, tvState.captionsEnabled)
                         if (result.startPaused) {
                             tvState.isTVPaused = true
                             syncPlayPauseIcons()
@@ -1030,11 +1229,15 @@ export const mountNormalYouTubePlayer = (result, onEnded) => {
                             syncPlayPauseIcons()
                             syncTVMediaSession({ isPlaying: false })
                         } else if (event.data === window.YT.PlayerState.PLAYING) {
+                            const wasFirstPlay = !playbackStarted
                             playbackStarted = true
                             clearNamedTimer('startupStallTimeout')
                             tvState.isTVPaused = false
                             syncPlayPauseIcons()
                             syncTVMediaSession({ isPlaying: true })
+                            if (wasFirstPlay && tvState.captionsEnabled) {
+                                applyCaptionsPreferenceToPlayer(event.target, true)
+                            }
                         }
                     },
                     onError: (event) => {
@@ -1382,6 +1585,7 @@ export const renderTVResult = (result) => {
                 startSeconds: Math.max(0, Math.floor(Number(result.startSeconds) || 0)),
                 muted: Boolean(tvState.isTVMuted),
                 paused: Boolean(result.startPaused),
+                captions: Boolean(tvState.captionsEnabled),
             })
             registerTimeout(() => triggerPrefetch(), 2500, 'prefetchTimeout')
             return
@@ -1462,13 +1666,20 @@ export const playNext = async (preferredGame = null, forceBumper = false, option
     }
 
     if (result) {
+        result.channelKey = result.channelKey || tvState.currentTVChannel
+        if (result.type === 'youtube' && result.id) {
+            const meta = resolveVideoMetadataById(result.id, tvState.videoMetaMap, result.game?.title || '', 0)
+            if (meta.hasRealTitle) result.videoTitle = meta.title
+            if (meta.channel && meta.channel !== 'YouTube') result.videoChannel = meta.channel
+            if (meta.duration) result.videoDuration = meta.duration
+        }
         if (activatePlaylist && result.type === 'youtube') {
             activatePlaylistFromResult(result)
         } else if (result.type === 'artwork' && lockedInMoreVideos) {
             clearVideoPlaylist()
             result.lockedInMoreVideos = true
         }
-        recordHistoryEntry(result)
+        recordHistoryEntry(result, { skipPersist: Boolean(appStore.get().isSharedMode) })
     }
     renderTVResult(result)
 }

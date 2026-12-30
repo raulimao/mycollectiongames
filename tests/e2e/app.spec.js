@@ -37,21 +37,118 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
 
         const { tracker } = await setupMockSupabase(page)
         const youtubeQueries = []
+        const youtubePayloads = []
+        const discoverPayloads = []
+        page.on('request', (req) => {
+            if (req.url().includes('/proxy/rawg/discover') && req.method() === 'POST') {
+                try {
+                    discoverPayloads.push(req.postDataJSON() || {})
+                } catch {
+                    // ignora
+                }
+            }
+        })
         await page.route('**/proxy/youtube', (route) => {
             let query = ''
+            let lang = null
             try {
-                query = String(route.request().postDataJSON()?.query || '').toLowerCase()
+                const body = route.request().postDataJSON() || {}
+                query = String(body.query || '').toLowerCase()
+                lang = body.lang || null
             } catch {
                 query = ''
             }
-            if (query) youtubeQueries.push(query)
-            const videoIds = query.includes('ost')
-                ? ['ostTrack001', 'ostTrack002', 'ostTrack003']
-                : ['dQw4w9WgXcQ', 'uHGShqcAHlQ', 'E3Huy2cdih0']
+            if (query) {
+                youtubeQueries.push(query)
+                youtubePayloads.push({ query, lang })
+            }
+            const isOst = query.includes('ost')
+            const isReview = query.includes('analise') || query.includes('review') || lang === 'pt-BR'
+            const videos = isOst
+                ? [
+                      {
+                          id: 'ostTrack001',
+                          title: 'Jump Up, Super Star! — Full Official Soundtrack (Extended)',
+                          channel: 'Nintendo Music Archive',
+                          duration: '4:09',
+                          views: '14M views',
+                          thumbnail: 'https://i.ytimg.com/vi/ostTrack001/hqdefault.jpg',
+                      },
+                      {
+                          id: 'ostTrack002',
+                          title: 'Steam Gardens — Wooded Kingdom Theme OST',
+                          channel: 'Nintendo Music Archive',
+                          duration: '3:42',
+                          views: '6.2M views',
+                          thumbnail: 'https://i.ytimg.com/vi/ostTrack002/hqdefault.jpg',
+                      },
+                      {
+                          id: 'ostTrack003',
+                          title: 'Fossil Falls — Cascade Kingdom Orchestral OST',
+                          channel: 'Nintendo Music Archive',
+                          duration: '3:55',
+                          views: '5.1M views',
+                          thumbnail: 'https://i.ytimg.com/vi/ostTrack003/hqdefault.jpg',
+                      },
+                  ]
+                : isReview
+                  ? [
+                        {
+                            id: 'engIgn00001',
+                            title: 'Super Mario Odyssey Review - IGN',
+                            channel: 'IGN',
+                            duration: '10:02',
+                            views: '3.1M views',
+                            thumbnail: 'https://i.ytimg.com/vi/engIgn00001/hqdefault.jpg',
+                        },
+                        {
+                            id: 'ptBrRev0001',
+                            title: 'Análise Completa PT-BR — Vale a Pena Jogar?',
+                            channel: 'Nautilus Reviews',
+                            duration: '18:20',
+                            views: '890K views',
+                            thumbnail: 'https://i.ytimg.com/vi/ptBrRev0001/hqdefault.jpg',
+                        },
+                        {
+                            id: 'ptBrRev0002',
+                            title: 'Crítica sem Spoilers em Português — Obra-Prima?',
+                            channel: 'Cogumelando',
+                            duration: '14:15',
+                            views: '410K views',
+                            thumbnail: 'https://i.ytimg.com/vi/ptBrRev0002/hqdefault.jpg',
+                        },
+                    ]
+                  : [
+                        {
+                            id: 'dQw4w9WgXcQ',
+                            title: 'Official Gameplay Showcase & Deep Dive (4K 60fps)',
+                            channel: 'Vault Gaming Studio',
+                            duration: '12:34',
+                            views: '2.4M views',
+                            thumbnail: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg',
+                        },
+                        {
+                            id: 'uHGShqcAHlQ',
+                            title: 'Análise Completa PT-BR — Vale a Pena Jogar?',
+                            channel: 'Nautilus Reviews',
+                            duration: '18:20',
+                            views: '890K views',
+                            thumbnail: 'https://i.ytimg.com/vi/uHGShqcAHlQ/hqdefault.jpg',
+                        },
+                        {
+                            id: 'E3Huy2cdih0',
+                            title: 'Launch Trailer Oficial — Diretor Cut 4K',
+                            channel: 'GameVault Trailers',
+                            duration: '3:15',
+                            views: '4.1M views',
+                            thumbnail: 'https://i.ytimg.com/vi/E3Huy2cdih0/hqdefault.jpg',
+                        },
+                    ]
+            const videoIds = videos.map((v) => v.id)
             return route.fulfill({
                 status: 200,
                 contentType: 'application/json',
-                body: JSON.stringify({ videoId: videoIds[0], videoIds }),
+                body: JSON.stringify({ videoId: videoIds[0], videoIds, videos }),
             })
         })
         await page.route('**/proxy/rawg/details', (route) =>
@@ -190,26 +287,204 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await page.keyboard.press('a')
         await expect(page.locator('#gameTVModal')).not.toHaveClass(/is-radio-mode/)
 
-        // Abre Drawer translúcido (#tvGuideDrawer) e testa Busca Rápida + 4 abas da Rail sem destruir palco de mídia
+        // Abre Drawer translúcido (#tvGuideDrawer) e testa Guia 2.0 (Busca Full-Body Canais+Jogos, 10 capas visuais, Moods, Zapping, Favoritos, A Seguir Shuffle/Skip, +Vídeos 1 linha + metadados reais)
         await page.click('#btnTvToggleGuide')
         await expect(page.locator('#gameTVModal')).toHaveClass(/is-drawer-open/)
-        await page.fill('#tvQuickSearchInput', 'Super Mario')
+
+        // Busca unificada Full-Body: busca por canal ('ost') -> oculta abas via .is-search-active -> limpa via #btnClearTvSearch -> busca jogo ('Super Mario')
+        await page.fill('#tvQuickSearchInput', 'ost')
+        await expect(page.locator('#tvGuideDrawer')).toHaveClass(/is-search-active/)
         await expect(page.locator('#tvQuickSearchResults')).toBeVisible()
+        await expect(page.locator('#tvQuickSearchResults')).toContainText('CH 106')
+        await expect(page.locator('#btnClearTvSearch')).toBeVisible()
+        await page.click('#btnClearTvSearch')
+        await expect(page.locator('#tvGuideDrawer')).not.toHaveClass(/is-search-active/)
+        await expect(page.locator('#tvQuickSearchInput')).toHaveValue('')
+
+        await page.fill('#tvQuickSearchInput', 'Super Mario')
+        await expect(page.locator('#tvGuideDrawer')).toHaveClass(/is-search-active/)
         await expect(page.locator('#tvQuickSearchResults')).toContainText('Super Mario Odyssey')
         await page.click('#tvQuickSearchResults [data-tv-action="quick-search-play"]')
         await expect(page.locator('#gameTVModal')).not.toHaveClass(/is-drawer-open/)
         await expect(page.locator('#tvContextTitle')).toHaveText('Super Mario Odyssey', { timeout: 10000 })
 
+        // Micro-Patch 19.1c: abrir Ficha (#btnTvOpenDetail) sobre Game TV Cinema SEM auto-PiP, com empilhamento z-index e isolamento de Space/Escape
+        await expect(page.locator('#gameTVModal')).not.toHaveClass(/is-pip-mode/)
+        expect(await page.evaluate(() => window.gameTV.isPaused())).toBe(false)
+        await page.click('#btnTvOpenDetail')
+        const ownerDetailModal = page.locator('#gameDetailModal')
+        await expect(ownerDetailModal).not.toHaveClass(/hidden/)
+        await expect(page.locator('#gameTVModal')).toBeVisible()
+        await expect(page.locator('#gameTVModal')).not.toHaveClass(/is-pip-mode/)
+        const detailOverlayStack = await page.evaluate(() => {
+            const tvEl = document.getElementById('gameTVModal')
+            const detailEl = document.getElementById('gameDetailModal')
+            const content = detailEl.querySelector('.modal-content') || detailEl
+            const r = content.getBoundingClientRect()
+            const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+            return {
+                zTv: Number(getComputedStyle(tvEl).zIndex) || 0,
+                zDetail: Number(getComputedStyle(detailEl).zIndex) || 0,
+                hitInsideDetail: Boolean(hit && detailEl.contains(hit)),
+                tvPaused: window.gameTV.isPaused(),
+            }
+        })
+        expect(detailOverlayStack.zDetail).toBeGreaterThan(detailOverlayStack.zTv)
+        expect(detailOverlayStack.hitInsideDetail).toBe(true)
+        expect(detailOverlayStack.tvPaused).toBe(false)
+        // Space com foco no conteúdo da Ficha NÃO pode pausar a Game TV por baixo; Escape fecha SÓ a Ficha mantendo a TV intacta
+        await page.locator('#detailTitle').click()
+        await page.keyboard.press('Space')
+        await expect(ownerDetailModal).not.toHaveClass(/hidden/)
+        expect(await page.evaluate(() => window.gameTV.isPaused())).toBe(false)
+        await page.keyboard.press('Escape')
+        await expect(ownerDetailModal).toHaveClass(/hidden/)
+        await expect(page.locator('#gameTVModal')).toBeVisible()
+        await expect(page.locator('#gameTVModal')).not.toHaveClass(/is-pip-mode/)
+        expect(await page.evaluate(() => window.gameTV.isPaused())).toBe(false)
+
+        // Favoritar o vídeo atual via OSD (#btnTvToggleFavorite -> localStorage['gv_tv_favorites_v1'])
+        await page.click('#btnTvToggleFavorite')
+        await expect(page.locator('#btnTvToggleFavorite')).toHaveAttribute('aria-pressed', 'true')
+        const savedFavs = await page.evaluate(() => JSON.parse(localStorage.getItem('gv_tv_favorites_v1') || '[]'))
+        expect(savedFavs.length).toBeGreaterThanOrEqual(1)
+
+        // Micro-Patch 19.1b: Botão CC (Legendas sempre em Português) no OSD persiste em localStorage['gv_tv_captions_pt']
+        await expect(page.locator('#btnTvCaptions')).toBeVisible()
+        await expect(page.locator('#btnTvCaptions')).toHaveAttribute('aria-pressed', 'false')
+        await page.click('#btnTvCaptions')
+        await expect(page.locator('#btnTvCaptions')).toHaveAttribute('aria-pressed', 'true')
+        await expect(page.locator('#btnTvCaptions')).toHaveClass(/is-active/)
+        expect(await page.evaluate(() => localStorage.getItem('gv_tv_captions_pt'))).toBe('1')
+        await page.click('#btnTvCaptions')
+        await expect(page.locator('#btnTvCaptions')).toHaveAttribute('aria-pressed', 'false')
+        expect(await page.evaluate(() => localStorage.getItem('gv_tv_captions_pt'))).toBe('0')
+
         await page.click('#btnTvToggleGuide')
         await expect(page.locator('#gameTVModal')).toHaveClass(/is-drawer-open/)
+
+        // Micro-Patch 19.1b: Guia Unificada sem #tvMoodStrip redundante + seletor segmentado (Meu Cofre · Descobrir · ★ Favoritos)
+        await expect(page.locator('#tvMoodStrip')).toHaveCount(0)
+        await expect(page.locator('#tvChannelsModeSwitch .tv-mode-seg-btn')).toHaveCount(3)
+        await expect(page.locator('#tvChannelsModeSwitch [data-tv-channel-mode="favorites"]')).toContainText(
+            'Favoritos (1)'
+        )
+        await expect(page.locator('#tvFilterPlatform')).toBeVisible()
+        await expect(page.locator('#tvFilterGenre')).toBeVisible()
+        await page.selectOption('#tvFilterPlatform', 'Nintendo Switch')
+        await expect(page.locator('#btnClearTvDimensions')).toBeVisible()
+        await page.click('#btnClearTvDimensions')
+        await expect(page.locator('#tvFilterPlatform')).toHaveValue('all')
+        await expect(page.locator('#tvEPGChannelList .epg-channel-row')).toHaveCount(6)
+        expect(await page.locator('#tvEPGChannelList .epg-channel-row img').count()).toBe(6)
+
+        // Modo ★ Favoritos dedicado com CTA Maratonar Favoritos + item salvo
+        await page.click('#tvChannelsModeSwitch [data-tv-channel-mode="favorites"]')
+        await expect(page.locator('#btnTvMarathonFavorites')).toBeVisible()
+        await expect(page.locator('#tvFavoritesList .tv-fav-card').first()).toBeVisible()
+
+        // Modo Descobrir: 4/4 cards CH 201-204 hidratados com capas/títulos reais (0 'Fora da sua coleção') + filtros compartilhados conectados
+        await page.click('#tvChannelsModeSwitch [data-tv-channel-mode="discover"]')
+        await expect(page.locator('#tvEPGDiscoveryList .epg-channel-row')).toHaveCount(4)
+        await expect
+            .poll(async () =>
+                page.evaluate(() => {
+                    const rows = [...document.querySelectorAll('#tvEPGDiscoveryList .epg-channel-row')]
+                    return (
+                        rows.length === 4 &&
+                        rows.every((r) => {
+                            const img = r.querySelector('img')
+                            const now = r.querySelector('.epg-now')?.textContent || ''
+                            return (
+                                Boolean(img) &&
+                                !r.classList.contains('is-hydrating') &&
+                                !now.includes('Fora da sua coleção') &&
+                                !now.includes('Buscando recomendações')
+                            )
+                        })
+                    )
+                })
+            )
+            .toBe(true)
+
+        // Alterar Plataforma na aba Descobrir propaga filtro real (Nintendo Switch -> platforms: '7') para /proxy/rawg/discover
+        discoverPayloads.length = 0
+        await page.selectOption('#tvFilterPlatform', 'Nintendo Switch')
+        await expect
+            .poll(() => discoverPayloads.some((p) => String(p.platforms || '').includes('7')))
+            .toBe(true)
+        await page.click('#btnClearTvDimensions')
+
+        // Volta ao Meu Cofre e valida CH 104 VAULT REVIEWS: envia lang='pt-BR' e prioriza análise PT-BR à frente de IGN inglês
+        await page.click('#tvChannelsModeSwitch [data-tv-channel-mode="vault"]')
+        await page.click('#tvEPGChannelList .epg-channel-row[data-tv-channel="ANÁLISE"]')
+        await expect(page.locator('#tvChannelPillText')).toContainText('CH 104', { timeout: 10000 })
+        await expect
+            .poll(() => youtubePayloads.some((p) => p.lang === 'pt-BR'))
+            .toBe(true)
+        await page.click('#tvRailTabs [data-tv-tab="videos"]')
+        await expect(page.locator('#tvVideosCandidateList .tv-video-title').first()).toContainText(
+            /PT-BR|Portugu[eê]s|Cr[ií]tica|An[aá]lise/i,
+            { timeout: 10000 }
+        )
+        const reviewOrderedTitles = await page
+            .locator('#tvVideosCandidateList .tv-video-title')
+            .allTextContents()
+        const idxPt = reviewOrderedTitles.findIndex((t) => /PT-BR|Portugu[eê]s|Cr[ií]tica|An[aá]lise/i.test(t))
+        const idxEn = reviewOrderedTitles.findIndex((t) => t.includes('IGN'))
+        expect(idxPt).toBe(0)
+        if (idxEn !== -1) expect(idxPt).toBeLessThan(idxEn)
+
+        // Aba A Seguir: Embaralhar e Pular item (sem duplicar Favoritos)
         await page.click('#tvRailTabs [data-tv-tab="upnext"]')
         await expect(page.locator('#tvUpNextList .tv-queue-item').first()).toBeVisible()
+        await expect(page.locator('#btnTvShuffleQueue')).toBeVisible()
+        const upNextBeforeSkip = await page.locator('#tvUpNextList .tv-queue-item').count()
+        await page.click('#btnTvShuffleQueue')
+        if (upNextBeforeSkip > 1) {
+            await page.locator('#tvUpNextList [data-tv-action="skip-upnext"]').first().click()
+            await expect(page.locator('#tvUpNextList .tv-queue-item')).toHaveCount(upNextBeforeSkip - 1)
+        }
+
+        // Aba +Vídeos: 5 formatos na mesma linha (zero órfão) + títulos/canais/duração reais do YouTube
         await page.click('#tvRailTabs [data-tv-tab="videos"]')
-        await expect(page.locator('#tvVideosCandidateList')).toBeVisible()
+        await page.click('#tvRailBody [data-tv-format="GAMEPLAY"]')
+        await expect(page.locator('#tvRailBody [data-tv-format="GAMEPLAY"]')).toHaveClass(/active/, { timeout: 10000 })
+        await expect(page.locator('#tvVideosCandidateList')).toContainText('Official Gameplay Showcase', {
+            timeout: 10000,
+        })
+        const videosMetaAudit = await page.evaluate(() => {
+            const pills = [...document.querySelectorAll('#tvRailBody .tv-format-pill')]
+            const tops = pills.map((p) => Math.round(p.getBoundingClientRect().top))
+            const singleRow = tops.length === 5 && Math.max(...tops) - Math.min(...tops) <= 4
+            const titles = [...document.querySelectorAll('#tvVideosCandidateList .tv-video-title')].map((el) =>
+                el.textContent.trim()
+            )
+            const metas = [...document.querySelectorAll('#tvVideosCandidateList .tv-video-meta')].map((el) =>
+                el.textContent.trim()
+            )
+            const durs = [...document.querySelectorAll('#tvVideosCandidateList .tv-video-duration')].map((el) =>
+                el.textContent.trim()
+            )
+            return { pillCount: pills.length, singleRow, titles, metas, durs }
+        })
+        expect(videosMetaAudit.pillCount).toBe(5)
+        expect(videosMetaAudit.singleRow).toBe(true)
+        expect(videosMetaAudit.titles.length).toBeGreaterThanOrEqual(3)
+        expect(videosMetaAudit.titles).toContain('Official Gameplay Showcase & Deep Dive (4K 60fps)')
+        expect(videosMetaAudit.titles).toContain('Análise Completa PT-BR — Vale a Pena Jogar?')
+        expect(videosMetaAudit.titles).toContain('Launch Trailer Oficial — Diretor Cut 4K')
+        videosMetaAudit.titles.forEach((t) => expect(t).not.toMatch(/#\d+$/))
+        expect(videosMetaAudit.metas.some((m) => m.includes('Vault Gaming Studio'))).toBe(true)
+        expect(videosMetaAudit.durs).toContain('12:34')
+        await page.click('#btnExitPlaylistRail')
+
+        // Aba Histórico: itens visíveis + botão Limpar presente
         await page.click('#tvRailTabs [data-tv-tab="history"]')
         await expect(page.locator('#tvHistoryList .tv-queue-item').first()).toBeVisible()
+        await expect(page.locator('#btnClearTvHistory')).toBeVisible()
         await page.click('#tvRailTabs [data-tv-tab="channels"]')
-        await expect(page.locator('#tvEPGChannelList .epg-channel-row')).toHaveCount(6)
+        await page.click('#tvChannelsModeSwitch [data-tv-channel-mode="discover"]')
         await expect(page.locator('#tvEPGDiscoveryList .epg-channel-row')).toHaveCount(4)
 
         // Fase 12.3: Canais de Descoberta (CH 201-204), deduplicação 0% vazamento, + Desejados e Não Tenho Interesse
@@ -290,6 +565,7 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await page.unroute('**/proxy/rawg/discover', emptyDiscoverHandler)
 
         // (c) Galeria HD (+Vídeos -> Galeria HD): multi-slide, setas ‹/› sem trocar jogo, Pause/Play e estabilidade >2s
+        await page.click('#tvChannelsModeSwitch [data-tv-channel-mode="vault"]')
         await page.click('#tvEPGChannelList .epg-channel-row[data-tv-channel="MIX"]')
         await expect(page.locator('#tvDiscoveryPill')).toBeHidden({ timeout: 10000 })
         await page.click('#tvRailTabs [data-tv-tab="videos"]')
@@ -342,6 +618,7 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
 
         // (e) Micro-Patch 12.5: Chips de formato da seção DESCOBRIR (Mix · Análises PT-BR · Gameplay · Trailers)
         await page.click('#tvRailTabs [data-tv-tab="channels"]')
+        await page.click('#tvChannelsModeSwitch [data-tv-channel-mode="discover"]')
         const discChips = page.locator('#tvDiscoveryFormatChips .tv-discovery-format-chip')
         await expect(discChips).toHaveCount(4)
         await expect(page.locator('#tvDiscoveryFormatChips [data-discovery-format="mix"]')).toHaveAttribute('aria-pressed', 'true')
@@ -368,6 +645,7 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         // Restaura Mix e volta ao CH 101 (MEU COFRE intacto)
         await page.click('#tvDiscoveryFormatChips [data-discovery-format="mix"]')
         expect(await page.evaluate(() => localStorage.getItem('gv_tv_discovery_format'))).toBe('mix')
+        await page.click('#tvChannelsModeSwitch [data-tv-channel-mode="vault"]')
         await page.click('#tvEPGChannelList .epg-channel-row[data-tv-channel="MIX"]')
         await expect(page.locator('#tvDiscoveryPill')).toBeHidden({ timeout: 10000 })
 
@@ -1341,12 +1619,25 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await page.keyboard.press('Escape')
         await expect(page.locator('#commandPaletteModal')).toHaveClass(/hidden/)
 
-        // Fase 12.1: Game TV no Modo Visitante oculta price_paid (zero R$) e parseia HLTB case-insensitive (HLTB:Main:27H)
+        // Fase 12.1 + 19.1: Game TV no Modo Visitante oculta price_paid (zero R$), Favoritos da TV e parseia HLTB case-insensitive
         await page.route('**/proxy/youtube', async (route) => {
             await route.fulfill({
                 status: 200,
                 contentType: 'application/json',
-                body: JSON.stringify({ videoId: 'dQw4w9WgXcQ', videoIds: ['dQw4w9WgXcQ'] }),
+                body: JSON.stringify({
+                    videoId: 'dQw4w9WgXcQ',
+                    videoIds: ['dQw4w9WgXcQ'],
+                    videos: [
+                        {
+                            id: 'dQw4w9WgXcQ',
+                            title: 'Celeste — Official Gameplay Trailer',
+                            channel: 'Extremely OK Games',
+                            duration: '2:18',
+                            views: '1.9M views',
+                            thumbnail: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg',
+                        },
+                    ],
+                }),
             })
         })
         await page.route('https://www.youtube.com/iframe_api', (route) =>
@@ -1369,12 +1660,22 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await expect(page.locator('#tvContextMeta')).not.toContainText('R$')
         await expect(page.locator('#tvContextMeta')).not.toContainText('123,45')
         await expect(page.locator('#btnTvQuickPlay')).toBeHidden()
+        await expect(page.locator('#btnTvToggleFavorite')).toBeHidden()
         await expect(page.locator('#tvTickerBar')).not.toContainText('COTAÇÃO DO COFRE')
 
-        // Fase 17.1 (P0 Privacy Fix): abrir Ficha a partir da Game TV no Modo Visitante não vaza R$, R$/h, Notas nem controles do dono
+        // Fase 17.1 + Micro-Patch 19.1c: abrir Ficha no Modo Visitante sobre Game TV mantém Cinema (zero auto-PiP), z-index acima e zero dados privados
         await page.click('#btnTvOpenDetail')
         const visitorDetailModal = page.locator('#gameDetailModal')
         await expect(visitorDetailModal).not.toHaveClass(/hidden/)
+        await expect(page.locator('#gameTVModal')).not.toHaveClass(/is-pip-mode/)
+        const visitorDetailOnTop = await page.evaluate(() => {
+            const detailEl = document.getElementById('gameDetailModal')
+            const content = detailEl.querySelector('.modal-content') || detailEl
+            const r = content.getBoundingClientRect()
+            const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+            return Boolean(hit && detailEl.contains(hit))
+        })
+        expect(visitorDetailOnTop).toBe(true)
         await expect(visitorDetailModal.locator('iframe')).toHaveCount(0)
         await expect(visitorDetailModal).not.toContainText('R$')
         await expect(visitorDetailModal).not.toContainText('123,45')
@@ -1386,12 +1687,22 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         await expect(page.locator('#btnEditHLTBInline')).toHaveCount(0)
         await page.keyboard.press('Escape')
         await expect(visitorDetailModal).toHaveClass(/hidden/)
-        // Restaura Game TV do modo PiP para Theater antes de navegar no guia lateral EPG
-        await page.evaluate(() => window.gameTV.togglePiP(false))
+        await expect(page.locator('#gameTVModal')).toBeVisible()
+        await expect(page.locator('#gameTVModal')).not.toHaveClass(/is-pip-mode/)
 
-        // Fase 12.3: Modo Visitante em canal de descoberta mantém + Desejados e Não Tenho Interesse 100% ocultos
+        // Fase 12.3 + 19.1b: Modo Visitante na Guia 2.0 mantém Favoritos, + Desejados, Não Tenho Interesse e R$ 100% ocultos; CC liberado
+        await expect(page.locator('#btnTvCaptions')).toBeVisible()
         await page.click('#btnTvToggleGuide')
         await expect(page.locator('#gameTVModal')).toHaveClass(/is-drawer-open/)
+        await expect(page.locator('#tvMoodStrip')).toHaveCount(0)
+        await expect(page.locator('#tvChannelsModeSwitch [data-tv-channel-mode="favorites"]')).toHaveCount(0)
+        await expect(page.locator('#tvGuideDrawer')).not.toContainText('R$')
+        await expect(page.locator('#tvGuideDrawer')).not.toContainText('123,45')
+        await page.fill('#tvQuickSearchInput', 'Celeste')
+        await expect(page.locator('#tvQuickSearchResults')).toContainText('Celeste')
+        await expect(page.locator('#tvQuickSearchResults')).not.toContainText('R$')
+        await page.click('#btnClearTvSearch')
+        await page.click('#tvChannelsModeSwitch [data-tv-channel-mode="discover"]')
         await page.click('#tvEPGDiscoveryList .epg-channel-row[data-tv-channel="DISCOVER_ELITE"]')
         await expect(page.locator('#tvDiscoveryPill')).toBeVisible({ timeout: 10000 })
         await expect(page.locator('#btnTvAddWishlist')).toHaveCount(0)
@@ -1504,7 +1815,24 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
                     body: JSON.stringify({
                         videoId: 'dQw4w9WgXcQ',
                         videoIds: ['dQw4w9WgXcQ', 'uHGShqcAHlQ'],
-                        videos: ['dQw4w9WgXcQ', 'uHGShqcAHlQ'],
+                        videos: [
+                            {
+                                id: 'dQw4w9WgXcQ',
+                                title: 'Tears of the Kingdom — Official Gameplay Showcase',
+                                channel: 'Nintendo',
+                                duration: '13:45',
+                                views: '9.8M views',
+                                thumbnail: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg',
+                            },
+                            {
+                                id: 'uHGShqcAHlQ',
+                                title: 'Tears of the Kingdom — Full Main Theme OST',
+                                channel: 'Nintendo Music',
+                                duration: '4:32',
+                                views: '5.4M views',
+                                thumbnail: 'https://i.ytimg.com/vi/uHGShqcAHlQ/hqdefault.jpg',
+                            },
+                        ],
                     }),
                 })
             })
@@ -1794,7 +2122,9 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
                     hasProgress: Boolean(document.getElementById('tvProgressBarContainer')),
                     epgCount: document.querySelectorAll('#tvEPGChannelList .epg-channel-row').length,
                     scopeCount: document.querySelectorAll('#tvRailBody .tv-scope-chip').length,
-                    discoveryFormatChipCount: document.querySelectorAll('#tvDiscoveryFormatChips .tv-discovery-format-chip').length,
+                    modeSegCount: document.querySelectorAll('#tvChannelsModeSwitch .tv-mode-seg-btn').length,
+                    moodStripCount: document.querySelectorAll('#tvMoodStrip').length,
+                    captionsBtnH: Math.round(document.getElementById('btnTvCaptions')?.getBoundingClientRect().height || 0),
                     stageFsW: Math.round(sfsr.width),
                     stageFsH: Math.round(sfsr.height),
                     faCount,
@@ -1814,7 +2144,9 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             expect(tvMobileMetrics.hasProgress).toBe(true)
             expect(tvMobileMetrics.epgCount).toBe(6)
             expect(tvMobileMetrics.scopeCount).toBe(4)
-            expect(tvMobileMetrics.discoveryFormatChipCount).toBe(4)
+            expect(tvMobileMetrics.modeSegCount).toBe(3)
+            expect(tvMobileMetrics.moodStripCount).toBe(0)
+            expect(tvMobileMetrics.captionsBtnH).toBeGreaterThanOrEqual(40)
             expect(tvMobileMetrics.stageFsW).toBeGreaterThanOrEqual(44)
             expect(tvMobileMetrics.stageFsH).toBeGreaterThanOrEqual(44)
             expect(tvMobileMetrics.faCount).toBe(0)
@@ -1898,10 +2230,38 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             await expect(page.locator('#tvUpNextList .tv-queue-item').first()).toBeVisible()
             await page.click('#tvRailTabs [data-tv-tab="videos"]')
             await expect(page.locator('#tvVideosCandidateList')).toBeVisible()
+
+            // Fase 19.1 P0 Fix Mobile: ativar Playlist em +Vídeos não esmaga pílula CH nem expulsa #btnCloseGameTV da viewport
+            await page.click('#tvRailBody [data-tv-format="OST"]')
+            await expect(page.locator('#gameTVModal')).toHaveClass(/is-playlist-mode/, { timeout: 10000 })
+            await expect(page.locator('#tvPlaylistPill')).toBeVisible()
+            const mobilePlaylistTopbarGeom = await page.evaluate(() => {
+                const modal = document.getElementById('gameTVModal')
+                const closeBtn = document.getElementById('btnCloseGameTV').getBoundingClientRect()
+                const chPill = document.querySelector('#tvCinemaTopbar .tv-channel-pill').getBoundingClientRect()
+                const plPill = document.getElementById('tvPlaylistPill').getBoundingClientRect()
+                return {
+                    vw: window.innerWidth,
+                    closeRight: Math.round(closeBtn.right),
+                    closeW: Math.round(closeBtn.width),
+                    chPillW: Math.round(chPill.width),
+                    plPillW: Math.round(plPill.width),
+                    modalOverflowX: modal.scrollWidth - modal.clientWidth,
+                }
+            })
+            expect(mobilePlaylistTopbarGeom.closeRight).toBeLessThanOrEqual(mobilePlaylistTopbarGeom.vw + 1)
+            expect(mobilePlaylistTopbarGeom.closeW).toBeGreaterThanOrEqual(40)
+            expect(mobilePlaylistTopbarGeom.chPillW).toBeGreaterThanOrEqual(90)
+            expect(mobilePlaylistTopbarGeom.plPillW).toBeGreaterThanOrEqual(60)
+            expect(mobilePlaylistTopbarGeom.modalOverflowX).toBeLessThanOrEqual(1)
+            await page.click('#btnExitPlaylistRail')
+            await expect(page.locator('#gameTVModal')).not.toHaveClass(/is-playlist-mode/)
+
             await page.click('#tvRailTabs [data-tv-tab="history"]')
             await expect(page.locator('#tvHistoryList .tv-queue-item').first()).toBeVisible()
             await page.click('#tvRailTabs [data-tv-tab="channels"]')
             await expect(page.locator('#tvEPGChannelList .epg-channel-row')).toHaveCount(6)
+            expect(await page.locator('#tvEPGChannelList .epg-channel-row img').count()).toBe(6)
 
             // Troca de canal para CH 106 (VAULT OST) — fecha o Bottom Sheet no mobile, atualiza ao vivo e valida 0px de colisão do card OST com a barra de progresso
             await page.click('#tvEPGChannelList .epg-channel-row[data-tv-channel="OST"]')
@@ -1928,9 +2288,11 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             expect(ostMobileGeom.ostRight).toBeLessThanOrEqual(ostMobileGeom.vw + 1)
             expect(ostMobileGeom.modalOverflowX).toBeLessThanOrEqual(0)
 
-            // Fase 12.3 Mobile: reabre Bottom Sheet, verifica 4 canais de descoberta e sintoniza DISCOVER_ELITE
+            // Fase 12.3 + 19.1b Mobile: reabre Bottom Sheet, alterna para Descobrir, verifica 4 canais hidratados + 4 chips e sintoniza DISCOVER_ELITE
             await page.click('#tvMobileChannelsBtn')
             await expect(page.locator('#gameTVModal')).toHaveClass(/is-drawer-open/)
+            await page.click('#tvChannelsModeSwitch [data-tv-channel-mode="discover"]')
+            await expect(page.locator('#tvDiscoveryFormatChips .tv-discovery-format-chip')).toHaveCount(4)
             await expect(page.locator('#tvEPGDiscoveryList .epg-channel-row')).toHaveCount(4)
             await page.click('#tvEPGDiscoveryList .epg-channel-row[data-tv-channel="DISCOVER_ELITE"]')
             await expect(page.locator('#gameTVModal')).not.toHaveClass(/is-drawer-open/)

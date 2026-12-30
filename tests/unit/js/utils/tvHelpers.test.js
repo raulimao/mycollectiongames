@@ -26,6 +26,23 @@ import {
     filterTVGamesByQuery,
     shouldAutoHideTVHud,
     buildRadioModeDisplayModel,
+    TV_MARATHON_MOODS,
+    extractTVFilterDimensions,
+    filterTVPoolByDimensions,
+    searchTVGuide,
+    toggleTVFavoriteItem,
+    isTVFavorite,
+    normalizeTVFavorites,
+    shuffleQueuePreservingCurrent,
+    resolveVideoMetadataById,
+    isLikelyPortugueseVideo,
+    rankPortugueseReviewVideos,
+    buildYouTubeCaptionParams,
+    TV_DISCOVERY_PLATFORMS,
+    TV_DISCOVERY_GENRES,
+    buildDiscoveryFilterCacheKey,
+    resolveTVChannelsMode,
+    buildYouTubeThumbnailFallbackChain,
 } from '../../../../js/utils/tvHelpers.js'
 import { tvState, recordHistoryEntry, goHistoryBack } from '../../../../js/modules/tv/state.js'
 
@@ -591,5 +608,243 @@ describe('tvHelpers — Rebranding Autoral & Velocidade Legível do Ticker', () 
         expect(emptyModel.title).toBe('Sintonizando acervo...')
         expect(emptyModel.channelLabel).toBe('CH 101 • VAULT MIX')
         expect(emptyModel.coverUrl).toBe('')
+    })
+
+    test('TV_MARATHON_MOODS expõe os 5 climas oficiais (relax, reviews, gameplay, backlog, favorites)', () => {
+        expect(TV_MARATHON_MOODS.map((m) => m.key)).toEqual([
+            'relax',
+            'reviews',
+            'gameplay',
+            'backlog',
+            'favorites',
+        ])
+        expect(TV_MARATHON_MOODS.find((m) => m.key === 'relax').channel).toBe('OST')
+        expect(TV_MARATHON_MOODS.find((m) => m.key === 'reviews').channel).toBe('ANÁLISE')
+        expect(TV_MARATHON_MOODS.find((m) => m.key === 'gameplay').channel).toBe('GAMEPLAY')
+        expect(TV_MARATHON_MOODS.find((m) => m.key === 'backlog').scope).toBe('BACKLOG')
+    })
+
+    test('extractTVFilterDimensions e filterTVPoolByDimensions extraem e filtram plataforma/gênero/escopo com fallback seguro', () => {
+        const games = [
+            { id: '1', title: 'Elden Ring', platform: 'PlayStation 5', status: 'Platinado', metacritic: 96, tags: ['Genre:RPG', 'Genre:Action', 'HLTB:Main:60'] },
+            { id: '2', title: 'Zelda: TOTK', platform: 'Nintendo Switch', status: 'Backlog', metacritic: 96, tags: ['Genre:Adventure', 'Sub:Open World'] },
+            { id: '3', title: 'Hollow Knight', platform: 'PC', status: 'Backlog', metacritic: 90, tags: ['Genre:Indie', 'Genre:Action'] },
+            { id: '4', title: 'Metroid Prime 4', platform: 'Nintendo Switch 2', status: 'Desejado', metacritic: 92, tags: ['Genre:Action', 'Genre:Adventure'] },
+        ]
+        const dims = extractTVFilterDimensions(games)
+        expect(dims.platforms).toEqual(['Nintendo Switch', 'Nintendo Switch 2', 'PC', 'PlayStation 5'])
+        expect(dims.genres).toEqual(['Action', 'Adventure', 'Indie', 'RPG'])
+
+        // Interseção escopo BACKLOG + gênero Action -> Hollow Knight
+        const filtered = filterTVPoolByDimensions(games, { scope: 'BACKLOG', platform: 'all', genre: 'Action' })
+        expect(filtered.map((g) => g.title)).toEqual(['Hollow Knight'])
+
+        // Filtro por plataforma PlayStation 5 -> Elden Ring
+        const ps5Only = filterTVPoolByDimensions(games, { scope: 'ALL', platform: 'PlayStation 5', genre: 'all' })
+        expect(ps5Only.map((g) => g.title)).toEqual(['Elden Ring'])
+
+        // Interseção vazia cai com segurança no fallback do escopo ou pool base (nunca trava a TV se allowEmpty=false)
+        const fallback = filterTVPoolByDimensions(games, { scope: 'ALL', platform: 'PlayStation 5', genre: 'Indie' })
+        expect(fallback.length).toBeGreaterThan(0)
+        // Com allowEmpty: true retorna [] para feedback de filtro vazio na UI
+        expect(
+            filterTVPoolByDimensions(games, { scope: 'ALL', platform: 'PlayStation 5', genre: 'Indie', allowEmpty: true }),
+        ).toEqual([])
+    })
+
+    test('searchTVGuide busca canais e jogos sem acento priorizando correspondências relevantes', () => {
+        const games = [
+            { id: '1', title: 'A Plague Tale: Réquiem', platform: 'PlayStation 5' },
+            { id: '2', title: 'Super Mario Odyssey', platform: 'Nintendo Switch' },
+        ]
+        const byChannel = searchTVGuide('ost', {
+            games,
+            channels: TV_CHANNELS,
+            discoveryChannels: DISCOVERY_CHANNELS,
+        })
+        expect(byChannel.channels.some((c) => c.key === 'OST')).toBe(true)
+
+        const byAccent = searchTVGuide('requiem', {
+            games,
+            channels: TV_CHANNELS,
+            discoveryChannels: DISCOVERY_CHANNELS,
+        })
+        expect(byAccent.games.map((g) => g.title)).toEqual(['A Plague Tale: Réquiem'])
+        expect(searchTVGuide('   ', { games, channels: TV_CHANNELS, discoveryChannels: DISCOVERY_CHANNELS })).toEqual({
+            channels: [],
+            games: [],
+        })
+    })
+
+    test('toggleTVFavoriteItem, isTVFavorite e normalizeTVFavorites gerenciam até 60 favoritos com chave estável', () => {
+        const item = {
+            videoId: 'VIDMETA0001',
+            gameTitle: 'Elden Ring',
+            videoTitle: 'Elden Ring — Análise PT-BR',
+            channel: 'Nautilus',
+            duration: '18:42',
+            format: 'ANÁLISE',
+            platform: 'PlayStation 5',
+            coverUrl: 'https://img.local/elden.png',
+        }
+        const added = toggleTVFavoriteItem([], item)
+        expect(added).toHaveLength(1)
+        expect(added[0].key).toBe('video:VIDMETA0001')
+        expect(isTVFavorite(added, 'video:VIDMETA0001')).toBe(true)
+
+        // Alternar novamente remove o favorito
+        const removed = toggleTVFavoriteItem(added, item)
+        expect(removed).toEqual([])
+        expect(isTVFavorite(removed, 'video:VIDMETA0001')).toBe(false)
+
+        // Limite de 60 e sanitização de payload corrompido
+        const many = Array.from({ length: 70 }, (_, i) => ({
+            videoId: `vid_${i}`,
+            gameTitle: `Game ${i}`,
+            coverUrl: 'javascript:alert(1)',
+        }))
+        const norm = normalizeTVFavorites([...many, null, {}, 'invalid'])
+        expect(norm).toHaveLength(60)
+        expect(norm[0].coverUrl).toBe('')
+    })
+
+    test('shuffleQueuePreservingCurrent embaralha sem duplicar e sem mutar o array original', () => {
+        const queue = [
+            { id: '1', title: 'A' },
+            { id: '2', title: 'B' },
+            { id: '3', title: 'C' },
+            { id: '4', title: 'D' },
+            { id: '5', title: 'E' },
+        ]
+        const snapshot = queue.map((g) => g.id)
+        const shuffled = shuffleQueuePreservingCurrent(queue, 42)
+        expect(queue.map((g) => g.id)).toEqual(snapshot)
+        expect(shuffled).toHaveLength(5)
+        expect(new Set(shuffled.map((g) => g.id)).size).toBe(5)
+        expect(shuffled.map((g) => g.id)).not.toEqual(snapshot)
+    })
+
+    test('resolveVideoMetadataById usa metadados reais do YouTube e aplica fallback limpo quando ausente', () => {
+        const metaMap = {
+            VIDMETA0001: {
+                id: 'VIDMETA0001',
+                title: 'Elden Ring — Análise Completa PT-BR',
+                channel: 'Nautilus',
+                duration: '18:42',
+                views: '420 mil',
+                thumbnail: 'https://i.ytimg.com/vi/VIDMETA0001/hqdefault.jpg',
+            },
+        }
+        const resolved = resolveVideoMetadataById('VIDMETA0001', metaMap, 'Elden Ring', 0)
+        expect(resolved.title).toBe('Elden Ring — Análise Completa PT-BR')
+        expect(resolved.channel).toBe('Nautilus')
+        expect(resolved.duration).toBe('18:42')
+        expect(resolved.thumbnail).toBe('https://i.ytimg.com/vi/VIDMETA0001/hqdefault.jpg')
+
+        const fallback = resolveVideoMetadataById('UNKNOWN1234', metaMap, 'Elden Ring', 2)
+        expect(fallback.title).toBe('Elden Ring — Vídeo 3')
+        expect(fallback.channel).toBe('YouTube')
+        expect(fallback.duration).toBe('')
+        expect(fallback.thumbnail).toBe('https://i.ytimg.com/vi/UNKNOWN1234/hqdefault.jpg')
+    })
+
+    // -------------------------------------------------------------------------
+    // Micro-Patch 19.1b (TDD): PT-BR Reviews, Legendas CC PT-BR & Filtros Unificados
+    // -------------------------------------------------------------------------
+
+    test('isLikelyPortugueseVideo distingue sinais PT-BR de reviews puramente em inglês', () => {
+        expect(
+            isLikelyPortugueseVideo({
+                title: 'Hollow Knight VALE A PENA? Análise Completa PT-BR',
+                channel: 'Nautilus',
+            }),
+        ).toBe(true)
+        expect(
+            isLikelyPortugueseVideo({
+                title: 'Análise de Hollow Knight - Crítica sem spoilers',
+                channel: 'Cogumelando',
+            }),
+        ).toBe(true)
+        expect(
+            isLikelyPortugueseVideo({
+                title: 'Zerando Elden Ring: Minha Opinião em Português',
+                channel: 'Canal Gamer',
+            }),
+        ).toBe(true)
+        expect(
+            isLikelyPortugueseVideo({
+                title: 'Hollow Knight Review - IGN',
+                channel: 'IGN',
+            }),
+        ).toBe(false)
+        expect(
+            isLikelyPortugueseVideo({
+                title: 'Hollow Knight - Before You Buy',
+                channel: 'gameranx',
+            }),
+        ).toBe(false)
+    })
+
+    test('rankPortugueseReviewVideos coloca todos os vídeos PT-BR no topo antes dos ingleses sem mutar origem', () => {
+        const mixed = [
+            { id: 'eng1', title: 'Hollow Knight Review - IGN', channel: 'IGN' },
+            { id: 'eng2', title: 'Hollow Knight - Before You Buy', channel: 'gameranx' },
+            { id: 'pt1', title: 'Hollow Knight VALE A PENA? Análise Completa PT-BR', channel: 'Nautilus' },
+            { id: 'neu1', title: 'Hollow Knight Official Showcase', channel: 'Team Cherry' },
+            { id: 'pt2', title: 'Análise de Hollow Knight - Crítica sem spoilers', channel: 'Voxel' },
+        ]
+        const snapshot = mixed.map((v) => v.id)
+        const ranked = rankPortugueseReviewVideos(mixed)
+        expect(mixed.map((v) => v.id)).toEqual(snapshot)
+        expect(ranked.slice(0, 2).map((v) => v.id)).toEqual(['pt1', 'pt2'])
+        expect(ranked.map((v) => v.id)).toHaveLength(5)
+        // Vídeos puramente ingleses ficam no final
+        expect(ranked.slice(-2).map((v) => v.id)).toEqual(['eng1', 'eng2'])
+    })
+
+    test('buildYouTubeCaptionParams gera política de legendas sempre em português (pt)', () => {
+        expect(buildYouTubeCaptionParams(true)).toEqual({
+            cc_load_policy: 1,
+            cc_lang_pref: 'pt',
+            hl: 'pt',
+        })
+        expect(buildYouTubeCaptionParams(false)).toEqual({
+            cc_load_policy: 0,
+            cc_lang_pref: 'pt',
+            hl: 'pt',
+        })
+    })
+
+    test('filtros compartilhados de Descoberta (TV_DISCOVERY_PLATFORMS, TV_DISCOVERY_GENRES, cache key e modo Canais)', () => {
+        expect(TV_DISCOVERY_PLATFORMS).toContain('Nintendo Switch')
+        expect(TV_DISCOVERY_PLATFORMS).toContain('PlayStation 5')
+        expect(TV_DISCOVERY_PLATFORMS).toContain('PC')
+        expect(TV_DISCOVERY_GENRES).toContain('RPG')
+        expect(TV_DISCOVERY_GENRES).toContain('Action')
+        expect(TV_DISCOVERY_GENRES).toContain('Indie')
+
+        expect(buildDiscoveryFilterCacheKey('DISCOVER_DNA', 'Nintendo Switch', 'RPG')).toBe(
+            'DISCOVER_DNA::nintendo switch::rpg',
+        )
+        expect(buildDiscoveryFilterCacheKey('DISCOVER_ELITE', 'all', 'all')).toBe('DISCOVER_ELITE::all::all')
+
+        expect(resolveTVChannelsMode('DISCOVER_DNA')).toBe('discover')
+        expect(resolveTVChannelsMode('DISCOVER_INDIE')).toBe('discover')
+        expect(resolveTVChannelsMode('MIX')).toBe('vault')
+        expect(resolveTVChannelsMode('ANÁLISE')).toBe('vault')
+    })
+
+    test('buildYouTubeThumbnailFallbackChain monta cadeia hqdefault -> mqdefault -> capa do jogo -> default', () => {
+        const chain = buildYouTubeThumbnailFallbackChain(
+            'VIDMETA0001',
+            'https://img.local/zelda.png',
+            'data:image/svg+xml;base64,AAA',
+        )
+        expect(chain).toEqual([
+            'https://i.ytimg.com/vi/VIDMETA0001/hqdefault.jpg',
+            'https://i.ytimg.com/vi/VIDMETA0001/mqdefault.jpg',
+            'https://img.local/zelda.png',
+            'data:image/svg+xml;base64,AAA',
+        ])
     })
 })

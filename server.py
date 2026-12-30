@@ -95,7 +95,7 @@ SECURITY_CSP: str = (
 )
 PIP_HOST_CSP: str = SECURITY_CSP.replace("frame-ancestors 'none';", "frame-ancestors 'self';")
 
-YOUTUBE_CACHE: dict[str, tuple[list[str], float]] = {}
+YOUTUBE_CACHE: dict[str, tuple[list[dict[str, str]], float]] = {}
 YOUTUBE_CACHE_TTL: int = 86400  # 24 horas
 
 HLTB_CACHE: dict[str, tuple[list[dict[str, Any]], float]] = {}
@@ -1032,20 +1032,219 @@ _YT_SHORTS_PATTERNS = (
 _YT_VIDEO_RENDERER_RE = re.compile(rf'"videoRenderer"\s*:\s*\{{\s*"videoId"\s*:\s*"({_YT_ID_RE})"')
 _YT_WATCH_URL_RE = re.compile(rf'/watch\?v=({_YT_ID_RE})')
 _YT_GENERIC_ID_RE = re.compile(rf'"videoId"\s*:\s*"({_YT_ID_RE})"')
+_YT_TITLE_RUNS_RE = re.compile(r'"title"\s*:\s*\{\s*"runs"\s*:\s*\[\s*\{\s*"text"\s*:\s*"((?:\\.|[^"\\])*)"')
+_YT_TITLE_SIMPLE_RE = re.compile(r'"title"\s*:\s*\{\s*"simpleText"\s*:\s*"((?:\\.|[^"\\])*)"')
+_YT_OWNER_TEXT_RE = re.compile(
+    r'"(?:ownerText|longBylineText|shortBylineText)"\s*:\s*\{\s*"runs"\s*:\s*\[\s*\{\s*"text"\s*:\s*"((?:\\.|[^"\\])*)"'
+)
+_YT_DURATION_RE = re.compile(r'"lengthText"\s*:\s*\{[^}]{0,300}?"simpleText"\s*:\s*"((?:\\.|[^"\\])*)"')
+_YT_VIEWS_RE = re.compile(
+    r'"(?:shortViewCountText|viewCountText)"\s*:\s*\{[^}]{0,300}?"simpleText"\s*:\s*"((?:\\.|[^"\\])*)"'
+)
+_YT_INITIAL_DATA_MARKERS = (
+    "var ytInitialData =",
+    'window["ytInitialData"] =',
+    "window['ytInitialData'] =",
+    "ytInitialData =",
+)
+_YT_ALLOWED_LANGS = {"pt-br": "pt-BR", "pt": "pt-BR"}
+_YT_ID_EXACT_RE = re.compile(rf"^{_YT_ID_RE}$")
 
 
-def extract_youtube_video_ids(html: str, limit: int = 15) -> list[str]:
-    """Extrai IDs de vídeos horizontais do HTML do YouTube descartando YouTube Shorts."""
+def _normalize_youtube_lang(raw_lang: Any) -> str:
+    if not raw_lang:
+        return ""
+    norm = str(raw_lang).strip().lower()
+    return _YT_ALLOWED_LANGS.get(norm, "")
+
+
+def _clean_yt_plain_text(raw: Any, max_len: int = 140) -> str:
+    if not raw:
+        return ""
+    return re.sub(r"[\r\n\t\x00-\x1f]+", " ", str(raw)).strip()[:max_len]
+
+
+def _decode_yt_json_str(raw: str, max_len: int = 140) -> str:
+    if not raw:
+        return ""
+    try:
+        decoded = json.loads(f'"{raw}"')
+    except (json.JSONDecodeError, ValueError):
+        decoded = raw
+    return _clean_yt_plain_text(decoded, max_len=max_len)
+
+
+def _extract_yt_text(node: Any, max_len: int = 140) -> str:
+    if not isinstance(node, dict):
+        return ""
+    simple = node.get("simpleText")
+    if isinstance(simple, str) and simple.strip():
+        return _clean_yt_plain_text(simple, max_len=max_len)
+    runs = node.get("runs")
+    if isinstance(runs, list):
+        parts = [str(r.get("text") or "") for r in runs if isinstance(r, dict) and r.get("text")]
+        if parts:
+            return _clean_yt_plain_text("".join(parts), max_len=max_len)
+    return ""
+
+
+def _extract_yt_initial_data_json(html: str) -> dict[str, Any] | None:
+    decoder = json.JSONDecoder()
+    for marker in _YT_INITIAL_DATA_MARKERS:
+        pos = html.find(marker)
+        if pos == -1:
+            continue
+        brace_idx = html.find("{", pos + len(marker))
+        if brace_idx == -1 or brace_idx - pos > 80:
+            continue
+        try:
+            parsed, _ = decoder.raw_decode(html, brace_idx)
+            if isinstance(parsed, dict):
+                return parsed
+        except (json.JSONDecodeError, ValueError):
+            continue
+    return None
+
+
+def _collect_short_ids_from_node(node: Any, short_ids: set[str]) -> None:
+    stack: list[Any] = [node]
+    while stack:
+        curr = stack.pop()
+        if isinstance(curr, dict):
+            vid = curr.get("videoId")
+            if isinstance(vid, str) and _YT_ID_EXACT_RE.fullmatch(vid):
+                short_ids.add(vid)
+            entity_id = curr.get("entityId")
+            if isinstance(entity_id, str) and entity_id.startswith("shorts-shelf-item-"):
+                candidate = entity_id.removeprefix("shorts-shelf-item-")
+                if _YT_ID_EXACT_RE.fullmatch(candidate):
+                    short_ids.add(candidate)
+            for v in curr.values():
+                if isinstance(v, (dict, list)):
+                    stack.append(v)
+        elif isinstance(curr, list):
+            for item in curr:
+                if isinstance(item, (dict, list)):
+                    stack.append(item)
+
+
+def _is_yt_renderer_short(renderer: dict[str, Any], vid: str) -> bool:
+    nav = renderer.get("navigationEndpoint")
+    if isinstance(nav, dict):
+        if "reelWatchEndpoint" in nav:
+            return True
+        cmd = nav.get("commandMetadata")
+        if isinstance(cmd, dict):
+            web_cmd = cmd.get("webCommandMetadata")
+            if isinstance(web_cmd, dict):
+                url = str(web_cmd.get("url") or "")
+                if f"/shorts/{vid}" in url or "/shorts/" in url:
+                    return True
+    overlays = renderer.get("thumbnailOverlays")
+    if isinstance(overlays, list):
+        for ov in overlays:
+            if not isinstance(ov, dict):
+                continue
+            ts = ov.get("thumbnailOverlayTimeStatusRenderer")
+            if isinstance(ts, dict):
+                if str(ts.get("style") or "").upper() == "SHORTS":
+                    return True
+                if str(ts.get("overlayStyle") or "").upper() == "SHORTS":
+                    return True
+    return False
+
+
+def _extract_videos_from_yt_initial_data(
+    initial_data: dict[str, Any],
+    limit: int = 15,
+) -> list[dict[str, str]]:
+    short_ids: set[str] = set()
+    renderers: list[dict[str, Any]] = []
+    stack: list[Any] = [initial_data]
+
+    while stack:
+        curr = stack.pop()
+        if isinstance(curr, dict):
+            if (
+                "reelItemRenderer" in curr
+                or "shortsLockupViewModel" in curr
+                or "reelWatchEndpoint" in curr
+                or "reelShelfRenderer" in curr
+            ):
+                _collect_short_ids_from_node(curr, short_ids)
+                continue
+            vr = curr.get("videoRenderer")
+            if isinstance(vr, dict):
+                renderers.append(vr)
+            # Push values in reverse so left-to-right document order is preserved on pop()
+            values = list(curr.values())
+            for v in reversed(values):
+                if isinstance(v, (dict, list)):
+                    stack.append(v)
+        elif isinstance(curr, list):
+            for item in reversed(curr):
+                if isinstance(item, (dict, list)):
+                    stack.append(item)
+
+    videos: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for vr in renderers:
+        vid = vr.get("videoId")
+        if not isinstance(vid, str) or not _YT_ID_EXACT_RE.fullmatch(vid):
+            continue
+        if _is_yt_renderer_short(vr, vid):
+            short_ids.add(vid)
+            continue
+        if vid in short_ids or vid in seen:
+            continue
+
+        title = _extract_yt_text(vr.get("title"), max_len=140)
+        channel = (
+            _extract_yt_text(vr.get("ownerText"), max_len=60)
+            or _extract_yt_text(vr.get("longBylineText"), max_len=60)
+            or _extract_yt_text(vr.get("shortBylineText"), max_len=60)
+        )
+        duration = _extract_yt_text(vr.get("lengthText"), max_len=16)
+        views = _extract_yt_text(vr.get("shortViewCountText"), max_len=40) or _extract_yt_text(
+            vr.get("viewCountText"), max_len=40
+        )
+
+        seen.add(vid)
+        videos.append(
+            {
+                "id": vid,
+                "title": title,
+                "channel": channel,
+                "duration": duration,
+                "views": views,
+                "thumbnail": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+            }
+        )
+        if len(videos) >= limit:
+            break
+
+    return videos
+
+
+def extract_youtube_videos_metadata(html: str, limit: int = 15) -> list[dict[str, str]]:
+    """Extrai metadados reais de vídeos horizontais do HTML do YouTube descartando Shorts."""
     if not html or limit <= 0:
         return []
+
+    initial_data = _extract_yt_initial_data_json(html)
+    if initial_data is not None:
+        json_videos = _extract_videos_from_yt_initial_data(initial_data, limit=limit)
+        if json_videos:
+            return json_videos
 
     short_ids: set[str] = set()
     for pattern in _YT_SHORTS_PATTERNS:
         short_ids.update(pattern.findall(html))
 
-    # Também marca videoRenderer cujo próprio bloco (até o próximo renderer) traga badge SHORTS ou /shorts/<vid>
     renderer_matches = list(_YT_VIDEO_RENDERER_RE.finditer(html))
-    renderer_ids: list[str] = []
+    videos: list[dict[str, str]] = []
+    seen: set[str] = set()
+
     for idx, match in enumerate(renderer_matches):
         vid = match.group(1)
         next_start = (
@@ -1053,7 +1252,7 @@ def extract_youtube_video_ids(html: str, limit: int = 15) -> list[str]:
             if idx + 1 < len(renderer_matches)
             else len(html)
         )
-        snippet_end = min(next_start, match.start() + 2400)
+        snippet_end = min(next_start, match.start() + 3600)
         snippet = html[match.start() : snippet_end]
         if (
             f"/shorts/{vid}" in snippet
@@ -1063,75 +1262,155 @@ def extract_youtube_video_ids(html: str, limit: int = 15) -> list[str]:
         ):
             short_ids.add(vid)
             continue
-        if vid not in short_ids:
-            renderer_ids.append(vid)
+        if vid in short_ids or vid in seen:
+            continue
 
-    ordered: list[str] = []
-    seen: set[str] = set()
+        title_m = _YT_TITLE_RUNS_RE.search(snippet) or _YT_TITLE_SIMPLE_RE.search(snippet)
+        channel_m = _YT_OWNER_TEXT_RE.search(snippet)
+        duration_m = _YT_DURATION_RE.search(snippet)
+        views_m = _YT_VIEWS_RE.search(snippet)
 
-    def _append_unique(candidates: list[str]) -> None:
-        for vid in candidates:
+        seen.add(vid)
+        videos.append(
+            {
+                "id": vid,
+                "title": _decode_yt_json_str(title_m.group(1), 140) if title_m else "",
+                "channel": _decode_yt_json_str(channel_m.group(1), 60) if channel_m else "",
+                "duration": _decode_yt_json_str(duration_m.group(1), 16) if duration_m else "",
+                "views": _decode_yt_json_str(views_m.group(1), 40) if views_m else "",
+                "thumbnail": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+            }
+        )
+        if len(videos) >= limit:
+            return videos
+
+    if len(videos) < limit:
+        for vid in _YT_WATCH_URL_RE.findall(html):
             if vid not in short_ids and vid not in seen:
                 seen.add(vid)
-                ordered.append(vid)
-                if len(ordered) >= limit:
-                    return
+                videos.append(
+                    {
+                        "id": vid,
+                        "title": "",
+                        "channel": "",
+                        "duration": "",
+                        "views": "",
+                        "thumbnail": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+                    }
+                )
+                if len(videos) >= limit:
+                    return videos
 
-    _append_unique(renderer_ids)
-    if len(ordered) < limit:
-        _append_unique(_YT_WATCH_URL_RE.findall(html))
-
-    # Fallback seguro para payloads mínimos sem estrutura completa de videoRenderer
-    if not ordered and not short_ids:
-        _append_unique(_YT_GENERIC_ID_RE.findall(html))
-    elif len(ordered) < limit:
-        # Só aproveita IDs genéricos quando o payload não traz contexto de reel próximo
+    if not videos and not short_ids:
+        for vid in _YT_GENERIC_ID_RE.findall(html):
+            if vid not in seen:
+                seen.add(vid)
+                videos.append(
+                    {
+                        "id": vid,
+                        "title": "",
+                        "channel": "",
+                        "duration": "",
+                        "views": "",
+                        "thumbnail": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+                    }
+                )
+                if len(videos) >= limit:
+                    return videos
+    elif len(videos) < limit:
         for match in _YT_GENERIC_ID_RE.finditer(html):
             vid = match.group(1)
             if vid in short_ids or vid in seen:
                 continue
             ctx = html[max(0, match.start() - 180) : match.end() + 180]
-            if any(marker in ctx for marker in ("reelWatchEndpoint", "reelItemRenderer", "shortsLockupViewModel", "/shorts/")):
+            if any(
+                marker in ctx
+                for marker in ("reelWatchEndpoint", "reelItemRenderer", "shortsLockupViewModel", "/shorts/")
+            ):
                 short_ids.add(vid)
                 continue
             seen.add(vid)
-            ordered.append(vid)
-            if len(ordered) >= limit:
+            videos.append(
+                {
+                    "id": vid,
+                    "title": "",
+                    "channel": "",
+                    "duration": "",
+                    "views": "",
+                    "thumbnail": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+                }
+            )
+            if len(videos) >= limit:
                 break
 
-    return ordered[:limit]
+    return videos[:limit]
 
 
-def search_youtube_video_ids(query: str, limit: int = 15) -> list[str]:
-    """Busca no YouTube e extrai até `limit` IDs únicos (filtrando Shorts) com deduplicação e cache."""
+def extract_youtube_video_ids(html: str, limit: int = 15) -> list[str]:
+    """Extrai IDs de vídeos horizontais do HTML do YouTube descartando YouTube Shorts."""
+    return [item["id"] for item in extract_youtube_videos_metadata(html, limit=limit)]
+
+
+def search_youtube_videos(
+    query: str,
+    limit: int = 15,
+    lang: str | None = None,
+) -> list[dict[str, str]]:
+    """Busca no YouTube e extrai até `limit` vídeos horizontais com metadados reais em cache."""
     sanitized = _sanitize_query(query)
     normalized_key: str = sanitized.lower()
     if not normalized_key:
         return []
 
+    clean_lang: str = _normalize_youtube_lang(lang)
+    cache_key: str = f"{normalized_key}||{clean_lang}" if clean_lang else normalized_key
+
     now: float = time.time()
-    cached_entry: tuple[list[str], float] | None = YOUTUBE_CACHE.get(normalized_key)
+    cached_entry = YOUTUBE_CACHE.get(cache_key)
     if cached_entry:
-        cached_ids, expiry = cached_entry
-        if now < expiry and cached_ids:
-            return cached_ids
-        YOUTUBE_CACHE.pop(normalized_key, None)
+        cached_items, expiry = cached_entry
+        if now < expiry and cached_items:
+            if isinstance(cached_items[0], str):
+                return [
+                    {
+                        "id": str(vid),
+                        "title": "",
+                        "channel": "",
+                        "duration": "",
+                        "views": "",
+                        "thumbnail": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+                    }
+                    for vid in cached_items
+                ]
+            return cached_items
+        YOUTUBE_CACHE.pop(cache_key, None)
 
     url: str = f"https://www.youtube.com/results?search_query={urllib.parse.quote(sanitized)}"
-    req = urllib.request.Request(
-        url,
-        headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
-    )
+    headers: dict[str, str] = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+    if clean_lang == "pt-BR":
+        url += "&hl=pt&gl=BR"
+        headers["Accept-Language"] = "pt-BR,pt;q=0.9,en-US;q=0.4,en;q=0.3"
+
+    req = urllib.request.Request(url, headers=headers)
     with _safe_https_urlopen(req, timeout=6) as response:
         html: str = response.read().decode("utf-8", errors="ignore")
 
-    unique_ids: list[str] = extract_youtube_video_ids(html, limit=limit)
+    videos: list[dict[str, str]] = extract_youtube_videos_metadata(html, limit=limit)
 
-    if unique_ids:
+    if videos:
         _enforce_cache_limit(YOUTUBE_CACHE)
-        YOUTUBE_CACHE[normalized_key] = (unique_ids, now + YOUTUBE_CACHE_TTL)
+        YOUTUBE_CACHE[cache_key] = (videos, now + YOUTUBE_CACHE_TTL)
 
-    return unique_ids
+    return videos
+
+
+def search_youtube_video_ids(
+    query: str,
+    limit: int = 15,
+    lang: str | None = None,
+) -> list[str]:
+    """Wrapper retrocompatível retornando apenas a lista ordenada de videoIds."""
+    return [item["id"] for item in search_youtube_videos(query, limit=limit, lang=lang)]
 
 
 class ThreadedTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
@@ -1447,13 +1726,15 @@ class GameVaultHandler(http.server.SimpleHTTPRequestHandler):
             try:
                 json_body = json.loads(post_data.decode("utf-8")) if post_data else {}
                 query = str(json_body.get("query", "")).strip()
+                lang = json_body.get("lang")
 
                 if not query:
                     self._send_json(400, {"error": "No query provided"})
                     return
 
                 print(f"[SmartProxy] YouTube Search: '{query}'")
-                video_ids: list[str] = search_youtube_video_ids(query)
+                videos: list[dict[str, str]] = search_youtube_videos(query, lang=lang)
+                video_ids: list[str] = [item["id"] for item in videos]
 
                 if not video_ids:
                     self._send_json(404, {"error": "No video found"})
@@ -1464,6 +1745,7 @@ class GameVaultHandler(http.server.SimpleHTTPRequestHandler):
                     {
                         "videoId": video_ids[0],
                         "videoIds": video_ids,
+                        "videos": videos,
                     },
                 )
                 print(

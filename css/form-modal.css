@@ -6,7 +6,7 @@
 
 @layer components {
     #gameModal {
-        z-index: 3600;
+        z-index: 3800;
         opacity: 1;
         transition: opacity 0.2s ease, display 0.2s allow-discrete;
     }

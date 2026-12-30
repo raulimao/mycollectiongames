@@ -4,7 +4,15 @@
  * + `js/modules/pipManager.js` (Cinema Imersivo Full-Bleed, Drawer + Busca Rápida, Modo Rádio e PiP Global 2 Camadas).
  */
 
-import { TV_CHANNELS, ALL_TV_CHANNELS, normalizeGameTitleKey } from '../utils/tvHelpers.js'
+import {
+    TV_CHANNELS,
+    DISCOVERY_CHANNELS,
+    ALL_TV_CHANNELS,
+    normalizeGameTitleKey,
+    shuffleQueuePreservingCurrent,
+    resolveVideoMetadataById,
+    resolveTVChannelsMode,
+} from '../utils/tvHelpers.js'
 import { sanitizeUrl } from '../utils/sanitize.js'
 import { appStore } from './store.js'
 import { openGameDetails, showToast } from './ui.js'
@@ -13,6 +21,7 @@ import {
     clearAllTimers,
     hasNamedTimer,
     recordHistoryEntry,
+    clearHistoryEntries,
     goHistoryBack,
     goHistoryForward,
     jumpToHistoryIndex,
@@ -21,6 +30,9 @@ import {
     isVideoPlaylistActive,
     setDiscoveryFormat as persistDiscoveryFormat,
     setTickerVisiblePref,
+    setCaptionsEnabledPref,
+    getFavorites,
+    toggleFavorite,
 } from './tv/state.js'
 import { suspendAudio } from './tv/audio.js'
 import { initTVMediaSession, clearTVMediaSession } from './tv/mediaSession.js'
@@ -37,6 +49,8 @@ import {
     destroyYouTubePlayer,
     refreshEPGSchedule,
     applyMuteStateToActivePlayer,
+    applyCaptionsPreferenceToPlayer,
+    buildYouTubeEmbedUrlWithPrefs,
     setPausedState,
     seekActivePlayer,
     seekActivePlayerByDelta,
@@ -49,6 +63,8 @@ import {
     handleDocPiPHostError,
     promoteGameToPlaying,
     removeGameFromDiscoveryPools,
+    hydrateDiscoveryChannelPreviews,
+    abortDiscoveryPreviewHydration,
     isDiscoveryChannel,
     stepGallerySlide,
     jumpGallerySlide,
@@ -80,11 +96,16 @@ const cycleChannel = (delta) => {
     window.gameTV.setChannel(CHANNEL_KEYS[(idx + delta + CHANNEL_KEYS.length) % CHANNEL_KEYS.length])
 }
 
+const BLOCKING_MODAL_SELECTOR =
+    '.modal-overlay:not(.hidden), #gameDetailModal:not(.hidden), #gameModal:not(.hidden), #targetPricePromptModal:not(.hidden), #commandPaletteModal:not(.hidden), .dm-lightbox:not(.hidden)'
+
+const hasBlockingOverlayModalOpen = () => Boolean(document.querySelector(BLOCKING_MODAL_SELECTOR))
+
 const handleTVKeydown = (e) => {
     if (!tvState.tvBox || e.ctrlKey || e.metaKey || e.altKey) return
+    if (hasBlockingOverlayModalOpen()) return
     const activeTag = document.activeElement ? document.activeElement.tagName.toLowerCase() : ''
     if (['input', 'textarea', 'select'].includes(activeTag) || document.activeElement?.isContentEditable) return
-    if (document.querySelectorAll('.modal-overlay:not(.hidden)').length > 0) return
 
     tvState.tvBox.wakeHud?.()
 
@@ -105,6 +126,7 @@ const handleTVKeydown = (e) => {
         ArrowUp: () => cycleChannel(-1),
         ArrowDown: () => cycleChannel(1),
         m: () => window.gameTV.toggleMute(),
+        c: () => window.gameTV.toggleCaptions(),
         f: () => window.gameTV.togglePlayerFullscreen(),
         g: () => window.gameTV.toggleGuide(),
         a: () => window.gameTV.toggleRadioMode(),
@@ -133,6 +155,7 @@ const setGlobalListeners = (attach) => {
 
 const teardownSession = () => {
     setGlobalListeners(false)
+    abortDiscoveryPreviewHydration()
     clearTVMediaSession()
     closeDocumentPiP()
     exitNativeFullscreenSafe()
@@ -166,11 +189,21 @@ const mountTVSession = () => {
         onNext: () => api.next(),
         onTogglePlayPause: () => api.togglePlayPause(),
         onToggleMute: () => api.toggleMute(),
+        onToggleCaptions: () => api.toggleCaptions(),
         onOpenDetail: () => {
             const game = tvState.currentActiveResult?.game
             if (!game) return
             if (tvState.isDrawerOpen) api.toggleDrawer(false)
-            if (window.innerWidth > 767 && !tvState.isPiPMode) api.togglePiP(true)
+            // Sai apenas do top-layer de Fullscreen nativo ou modo maximizado para que #gameDetailModal apareça por cima
+            // sem colocar a Game TV em PiP e sem pausar/recarregar o player.
+            const nativeFsEl = document.fullscreenElement || document.webkitFullscreenElement
+            if (nativeFsEl && tvState.tvBox?.overlay?.contains(nativeFsEl)) {
+                exitNativeFullscreenSafe()
+            }
+            if (tvState.isPlayerMaximized) {
+                tvState.isPlayerMaximized = false
+                tvState.tvBox?.syncFullscreen()
+            }
             openGameDetails(game, Boolean(appStore.get().isSharedMode))
         },
         onQuickPlay: async () => {
@@ -212,6 +245,18 @@ const mountTVSession = () => {
         onGalleryJump: (idx) => jumpGallerySlide(idx),
         onExitPlaylist: () => api.exitPlaylist(),
         onSetDiscoveryFormat: (fmtKey) => api.setDiscoveryFormat(fmtKey),
+        onSetChannelsMode: (mode) => api.setChannelsMode(mode),
+        onPlayFavoritesMarathon: () => api.playFavoritesMarathon(),
+        onSetPlatformFilter: (plat) => api.setPlatformFilter(plat),
+        onSetGenreFilter: (genre) => api.setGenreFilter(genre),
+        onClearDimensionFilters: () => api.clearDimensionFilters(),
+        onShuffleQueue: () => api.shuffleUpNext(),
+        onSkipUpNext: (idx) => api.skipUpNextGame(idx),
+        onPlayUpNextFormat: (idx, fmt) => api.playUpNextInFormat(idx, fmt),
+        onToggleFavoriteCurrent: () => api.toggleFavoriteCurrent(),
+        onToggleFavoriteItem: (item) => api.toggleFavoriteItem(item),
+        onPlayFavorite: (idx) => api.playFavoriteAt(idx),
+        onClearHistory: () => api.clearHistory(),
         onSeekProgress: (e) => api.seekProgress(e),
     })
 }
@@ -251,6 +296,8 @@ window.gameTV = {
         }
 
         clearVideoPlaylist()
+        tvState.customQueueOrder = null
+        tvState.skippedQueueKeys.clear()
         tvState.currentTVChannel = 'DISCOVER_DNA'
         tvState.lastDiscoveryChannel = 'DISCOVER_DNA'
         tvState.prefetchedItem = null
@@ -270,6 +317,8 @@ window.gameTV = {
         if (!title) return
 
         clearVideoPlaylist()
+        tvState.customQueueOrder = null
+        tvState.skippedQueueKeys.clear()
         tvState.currentTVChannel = 'MIX'
         tvState.prefetchedItem = null
 
@@ -298,7 +347,7 @@ window.gameTV = {
     },
     close: () => tvState.tvBox && teardownSession(),
     handleEscape: () => {
-        if (!tvState.tvBox) return false
+        if (!tvState.tvBox || hasBlockingOverlayModalOpen()) return false
         if (tvState.isPlayerMaximized) {
             window.gameTV.togglePlayerFullscreen(false)
             return true
@@ -336,6 +385,7 @@ window.gameTV = {
         tvState.currentZapSessionId += 1
         renderTVResult(previous)
     },
+    isPaused: () => readIsCurrentlyPaused(),
     togglePlayPause: () => {
         if (!tvState.tvBox) return
         const nextPaused = !readIsCurrentlyPaused()
@@ -347,6 +397,14 @@ window.gameTV = {
         tvState.isTVMuted = !tvState.isTVMuted
         applyMuteStateToActivePlayer()
         tvState.tvBox.flashFeedback(tvState.isTVMuted ? 'mute' : 'unmute')
+    },
+    toggleCaptions: (forceState) => {
+        if (!tvState.tvBox) return
+        const next = typeof forceState === 'boolean' ? forceState : !tvState.captionsEnabled
+        setCaptionsEnabledPref(next)
+        applyCaptionsPreferenceToPlayer(window.tvPlayer, next, { allowSoftReload: true })
+        tvState.tvBox.syncCaptionsUI?.()
+        showToast(next ? 'Legendas PT-BR ativadas' : 'Legendas desativadas', 'info')
     },
     toggleRadioMode: (forceState) => {
         if (!tvState.tvBox) return
@@ -382,6 +440,7 @@ window.gameTV = {
                       startSeconds,
                       muted: Boolean(tvState.isTVMuted),
                       paused: wasPaused,
+                      captions: Boolean(tvState.captionsEnabled),
                   }
                 : null,
             title: pipTitle,
@@ -476,7 +535,7 @@ window.gameTV = {
                 format,
                 type: 'youtube',
                 id: cleanId,
-                url: `https://www.youtube.com/embed/${cleanId}?autoplay=1&controls=0&fs=1&modestbranding=1&enablejsapi=1&disablekb=1&rel=0&iv_load_policy=3`,
+                url: buildYouTubeEmbedUrlWithPrefs(cleanId, tvState.captionsEnabled),
                 candidateIds: [cleanId],
                 currentCandidateIdx: 0,
                 isSameGameZap: true,
@@ -497,7 +556,26 @@ window.gameTV = {
         const nextOpen = typeof forceOpen === 'boolean' ? forceOpen : !tvState.isDrawerOpen
         tvState.isDrawerOpen = nextOpen
         tvState.isRailCollapsed = !nextOpen
+        if (nextOpen) {
+            if (tvState.channelsMode !== 'favorites') {
+                tvState.channelsMode = resolveTVChannelsMode(tvState.currentTVChannel)
+            }
+            tvState.tvBox.renderRail()
+            hydrateDiscoveryChannelPreviews({ onUpdate: () => tvState.tvBox?.renderRail() }).catch(() => {})
+        }
         tvState.tvBox.syncDrawer()
+    },
+    setChannelsMode: (mode) => {
+        if (!tvState.tvBox) return
+        const allowed = ['vault', 'discover', 'favorites']
+        const clean = allowed.includes(mode) ? mode : 'vault'
+        if (clean === 'favorites' && appStore.get().isSharedMode) return
+        tvState.channelsMode = clean
+        tvState.activeRailTab = 'channels'
+        tvState.tvBox.renderRail()
+        if (clean === 'discover') {
+            hydrateDiscoveryChannelPreviews({ onUpdate: () => tvState.tvBox?.renderRail() }).catch(() => {})
+        }
     },
     toggleRail: (forceCollapsed) => {
         if (typeof forceCollapsed === 'boolean') {
@@ -554,6 +632,8 @@ window.gameTV = {
     setChannel: (channelName) => {
         if (!tvState.tvBox || !ALL_TV_CHANNELS[channelName]) return
         clearVideoPlaylist()
+        tvState.customQueueOrder = null
+        tvState.skippedQueueKeys.clear()
         const sched = tvState.epgSchedule[channelName]
         let scheduledGame = sched?.nowGame || null
         if (scheduledGame && scheduledGame.title === tvState.currentActiveResult?.game?.title) {
@@ -563,6 +643,9 @@ window.gameTV = {
         tvState.currentTVChannel = channelName
         if (isDiscoveryChannel(channelName)) {
             tvState.lastDiscoveryChannel = channelName
+            tvState.channelsMode = 'discover'
+        } else {
+            tvState.channelsMode = 'vault'
         }
         if (window.innerWidth <= 767 && tvState.isDrawerOpen) {
             tvState.isDrawerOpen = false
@@ -621,11 +704,187 @@ window.gameTV = {
         if (!tvState.tvBox) return
         clearVideoPlaylist()
         tvState.currentTVScope = scopeName
+        tvState.customQueueOrder = null
+        tvState.skippedQueueKeys.clear()
         tvState.prefetchedItem = null
         tvState.epgSchedule = {}
         refreshEPGSchedule()
         tvState.tvBox.renderRail()
         playNext(null, true)
+    },
+    setPlatformFilter: (platform = 'all') => {
+        if (!tvState.tvBox) return
+        tvState.platformFilter = String(platform || 'all')
+        tvState.customQueueOrder = null
+        tvState.skippedQueueKeys.clear()
+        tvState.prefetchedItem = null
+        Object.keys(DISCOVERY_CHANNELS).forEach((k) => {
+            tvState.discoveryPools[k] = null
+            tvState.epgSchedule[k] = null
+        })
+        refreshEPGSchedule()
+        tvState.tvBox.renderRail()
+        if (tvState.channelsMode === 'discover' || isDiscoveryChannel(tvState.currentTVChannel)) {
+            hydrateDiscoveryChannelPreviews({ force: true, onUpdate: () => tvState.tvBox?.renderRail() }).catch(
+                () => {},
+            )
+        }
+        playNext(null, false)
+    },
+    setGenreFilter: (genre = 'all') => {
+        if (!tvState.tvBox) return
+        tvState.genreFilter = String(genre || 'all')
+        tvState.customQueueOrder = null
+        tvState.skippedQueueKeys.clear()
+        tvState.prefetchedItem = null
+        Object.keys(DISCOVERY_CHANNELS).forEach((k) => {
+            tvState.discoveryPools[k] = null
+            tvState.epgSchedule[k] = null
+        })
+        refreshEPGSchedule()
+        tvState.tvBox.renderRail()
+        if (tvState.channelsMode === 'discover' || isDiscoveryChannel(tvState.currentTVChannel)) {
+            hydrateDiscoveryChannelPreviews({ force: true, onUpdate: () => tvState.tvBox?.renderRail() }).catch(
+                () => {},
+            )
+        }
+        playNext(null, false)
+    },
+    clearDimensionFilters: () => {
+        if (!tvState.tvBox) return
+        tvState.platformFilter = 'all'
+        tvState.genreFilter = 'all'
+        tvState.customQueueOrder = null
+        tvState.skippedQueueKeys.clear()
+        tvState.prefetchedItem = null
+        Object.keys(DISCOVERY_CHANNELS).forEach((k) => {
+            tvState.discoveryPools[k] = null
+            tvState.epgSchedule[k] = null
+        })
+        refreshEPGSchedule()
+        tvState.tvBox.renderRail()
+        if (tvState.channelsMode === 'discover' || isDiscoveryChannel(tvState.currentTVChannel)) {
+            hydrateDiscoveryChannelPreviews({ force: true, onUpdate: () => tvState.tvBox?.renderRail() }).catch(
+                () => {},
+            )
+        }
+        playNext(null, false)
+    },
+    playFavoriteAt: (index = 0) => {
+        if (!tvState.tvBox) return
+        const favs = getFavorites()
+        if (favs.length === 0) {
+            showToast('Favorite vídeos com ★ para iniciar sua maratona.', 'info')
+            return
+        }
+        const safeIdx = ((Number(index) || 0) + favs.length) % favs.length
+        const fav = favs[safeIdx]
+        tvState.favoritesMarathonIdx = (safeIdx + 1) % favs.length
+        clearVideoPlaylist()
+
+        const gameObj = {
+            id: fav.key,
+            title: fav.gameTitle,
+            platform: fav.platform || 'Vault',
+            status: 'Coleção',
+            image_url: fav.coverUrl || '',
+        }
+
+        if (fav.videoId) {
+            const cleanId = String(fav.videoId).replace(/[^a-zA-Z0-9_-]/g, '')
+            const directResult = {
+                game: gameObj,
+                format: fav.format || 'TRAILER',
+                type: 'youtube',
+                id: cleanId,
+                url: buildYouTubeEmbedUrlWithPrefs(cleanId, tvState.captionsEnabled),
+                candidateIds: [cleanId],
+                currentCandidateIdx: 0,
+                channelKey: tvState.currentTVChannel,
+                videoTitle: fav.videoTitle || '',
+                videoChannel: fav.channel || '',
+                videoDuration: fav.duration || '',
+                isSameGameZap: true,
+            }
+            tvState.currentZapSessionId += 1
+            recordHistoryEntry(directResult, { skipPersist: Boolean(appStore.get().isSharedMode) })
+            renderTVResult(directResult)
+            return
+        }
+
+        playNext(gameObj, false, { sameGameMode: true, forcedFormat: fav.format || null })
+    },
+    playFavoritesMarathon: () => {
+        if (appStore.get().isSharedMode) {
+            showToast('Favoritos da TV disponíveis apenas no seu cofre.', 'info')
+            return
+        }
+        const favs = getFavorites()
+        if (favs.length === 0) {
+            showToast('Favorite vídeos com ★ para iniciar sua maratona.', 'info')
+            return
+        }
+        window.gameTV.playFavoriteAt(tvState.favoritesMarathonIdx || 0)
+    },
+    toggleFavoriteCurrent: () => {
+        if (!tvState.tvBox || !tvState.currentActiveResult?.game) return
+        const active = tvState.currentActiveResult
+        const meta =
+            active.type === 'youtube' && active.id
+                ? resolveVideoMetadataById(active.id, tvState.videoMetaMap, active.game.title, 0)
+                : null
+        const item = {
+            videoId: active.type === 'youtube' ? active.id || '' : '',
+            gameTitle: active.game.title || 'GameVault',
+            videoTitle: active.videoTitle || (meta?.hasRealTitle ? meta.title : ''),
+            channel: active.videoChannel || (meta?.channel && meta.channel !== 'YouTube' ? meta.channel : ''),
+            duration: active.videoDuration || meta?.duration || '',
+            format: active.format || 'TRAILER',
+            platform: active.game.targetPlatform || active.game.platform || 'Vault',
+            coverUrl: meta?.thumbnail || active.game.image_url || '',
+        }
+        window.gameTV.toggleFavoriteItem(item)
+    },
+    toggleFavoriteItem: (item) => {
+        if (!tvState.tvBox || !item) return
+        const res = toggleFavorite(item, Boolean(appStore.get().isSharedMode))
+        if (!res.ok) return
+        showToast(res.added ? 'Salvo nos Favoritos da Game TV ★' : 'Removido dos Favoritos da Game TV.', 'info')
+        tvState.tvBox.syncFavoriteUI?.()
+        tvState.tvBox.renderRail()
+    },
+    shuffleUpNext: () => {
+        if (!tvState.tvBox || !Array.isArray(tvState.upNextGames) || tvState.upNextGames.length < 2) return
+        tvState.customQueueOrder = shuffleQueuePreservingCurrent(tvState.upNextGames)
+        tvState.tvBox.renderRail()
+        showToast('Fila A Seguir embaralhada.', 'info')
+    },
+    skipUpNextGame: (index) => {
+        if (!tvState.tvBox || !tvState.upNextGames?.[index]) return
+        const target = tvState.upNextGames[index]
+        const key = normalizeGameTitleKey(target.title || target.name || '')
+        if (key) tvState.skippedQueueKeys.add(key)
+        if (Array.isArray(tvState.customQueueOrder)) {
+            tvState.customQueueOrder = tvState.customQueueOrder.filter(
+                (g) => normalizeGameTitleKey(g?.title || g?.name || '') !== key,
+            )
+        }
+        tvState.tvBox.renderRail()
+    },
+    playUpNextInFormat: (index, format) => {
+        if (!tvState.tvBox || !tvState.upNextGames?.[index]) return
+        const target = tvState.upNextGames[index]
+        clearVideoPlaylist()
+        tvState.isDrawerOpen = false
+        tvState.isRailCollapsed = true
+        tvState.tvBox.syncDrawer()
+        playNext(target, false, { sameGameMode: true, forcedFormat: format || null, activatePlaylist: Boolean(format) })
+    },
+    clearHistory: () => {
+        if (!tvState.tvBox) return
+        clearHistoryEntries()
+        tvState.tvBox.renderRail()
+        showToast('Histórico da sessão limpo.', 'info')
     },
     playUpNextGame: (index) => {
         if (!tvState.tvBox || !tvState.upNextGames?.[index]) return
@@ -651,17 +910,26 @@ window.gameTV = {
             ? tvState.currentActiveResult.candidateIds
             : [videoId]
         const idx = Math.max(0, candidates.indexOf(videoId))
+        const meta = resolveVideoMetadataById(
+            videoId,
+            tvState.videoMetaMap,
+            tvState.currentActiveResult.game.title,
+            idx,
+        )
         const updated = {
             ...tvState.currentActiveResult,
             type: 'youtube',
             id: videoId,
-            url: `https://www.youtube.com/embed/${videoId}?autoplay=1&controls=0&fs=1&modestbranding=1&enablejsapi=1&disablekb=1&rel=0&iv_load_policy=3`,
+            url: buildYouTubeEmbedUrlWithPrefs(videoId, tvState.captionsEnabled),
             candidateIds: candidates,
             currentCandidateIdx: idx,
+            videoTitle: meta.hasRealTitle ? meta.title : '',
+            videoChannel: meta.channel !== 'YouTube' ? meta.channel : '',
+            videoDuration: meta.duration || '',
             isSameGameZap: true,
         }
         activatePlaylistFromResult(updated, idx)
-        recordHistoryEntry(updated)
+        recordHistoryEntry(updated, { skipPersist: Boolean(appStore.get().isSharedMode) })
         renderTVResult(updated)
     },
     moreOfCurrentGame: () =>
