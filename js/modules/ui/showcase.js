@@ -1,5 +1,6 @@
 import { escapeHtml } from '../../utils/sanitize.js'
 import { DEFAULT_GAME_COVER_DATA_URI, applySafeImageFallback } from '../../utils/uiHelpers.js'
+import { normalizeDetailCacheKey, buildUnifiedDetailsCacheRecord } from '../../utils/gameDetailHelpers.js'
 import { CacheService } from '../../services/api.js'
 import { postProxyJson } from '../../services/proxy.js'
 import { Config } from '../../config.js'
@@ -12,7 +13,6 @@ import {
     lerpRgb,
     buildShowcaseItemModel,
     formatSpatialCounter,
-    extractShowcaseRichDetails,
     shouldUseLandscapeBoxFrame,
     resolveNeighborTitles,
     pickRandomShowcaseIndex,
@@ -52,14 +52,6 @@ const showcaseDetailsMemoryCache = new Map()
 let activeSession = null
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value))
-
-const normalizeDetailsCacheKey = (title) =>
-    `showcase_details_v2:${String(title || '')
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^a-z0-9]+/g, '_')
-        .replace(/^_|_$/g, '')}`
 
 const prefersReducedMotion = () =>
     typeof window !== 'undefined' &&
@@ -123,7 +115,7 @@ const fetchShowcaseRichDetails = async (game, signal) => {
     const title = String(game?.title || '').trim()
     if (!title) return null
 
-    const cacheKey = normalizeDetailsCacheKey(title)
+    const cacheKey = normalizeDetailCacheKey(title)
     if (showcaseDetailsMemoryCache.has(cacheKey)) {
         return showcaseDetailsMemoryCache.get(cacheKey)
     }
@@ -144,18 +136,7 @@ const fetchShowcaseRichDetails = async (game, signal) => {
     try {
         const payload = await postProxyJson('/proxy/rawg/details', { gameName: title }, 4500, signal)
         if (signal?.aborted) return null
-        const rich = extractShowcaseRichDetails(payload)
-        const hasUsefulData = Boolean(
-            rich.synopsis ||
-                rich.releaseYear ||
-                rich.developer ||
-                rich.publisher ||
-                rich.esrbRating ||
-                rich.communityRating ||
-                rich.screenshots.length > 0 ||
-                rich.genres.length > 0,
-        )
-        const result = hasUsefulData ? rich : null
+        const result = buildUnifiedDetailsCacheRecord(game, payload)
         showcaseDetailsMemoryCache.set(cacheKey, result)
         if (result) {
             CacheService.set(cacheKey, result, DETAILS_CACHE_TTL_MIN)
@@ -788,11 +769,13 @@ export const mountShowcaseView = (
             return
         }
 
-        session.activeScreenshots = [...screenshots]
+        const filteredShots = screenshots.filter((u) => u && u !== fallbackCoverUrl).slice(0, 4)
+        const visibleShots = filteredShots.length > 0 ? filteredShots : screenshots.slice(0, 4)
+        session.activeScreenshots = [...visibleShots]
         session.activeShotIndex = 0
 
         const frag = document.createDocumentFragment()
-        screenshots.forEach((shotUrl, shotIdx) => {
+        visibleShots.forEach((shotUrl, shotIdx) => {
             const btn = document.createElement('button')
             btn.type = 'button'
             btn.className = shotIdx === 0 ? 'showcase-media-thumb is-active' : 'showcase-media-thumb'
@@ -825,7 +808,7 @@ export const mountShowcaseView = (
         const nextGame = safeGames[nextIdx]
         if (!nextGame?.title) return
 
-        const nextKey = normalizeDetailsCacheKey(nextGame.title)
+        const nextKey = normalizeDetailCacheKey(nextGame.title)
         if (showcaseDetailsMemoryCache.has(nextKey)) return
 
         const runPrefetch = () => {
@@ -877,7 +860,7 @@ export const mountShowcaseView = (
 
         session.detailsRequestSeq += 1
         const currentSeq = session.detailsRequestSeq
-        const cacheKey = normalizeDetailsCacheKey(game?.title)
+        const cacheKey = normalizeDetailCacheKey(game?.title)
 
         // Hit L1 em memória -> hidratação instantânea (0ms)
         if (showcaseDetailsMemoryCache.has(cacheKey)) {

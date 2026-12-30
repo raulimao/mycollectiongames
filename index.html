@@ -31,6 +31,7 @@
     <link rel="stylesheet" href="css/discover.css">
     <link rel="stylesheet" href="css/showcase.css">
     <link rel="stylesheet" href="css/detail-modal.css">
+    <link rel="stylesheet" href="css/form-modal.css">
     <link rel="stylesheet" href="css/mobile.css">
 
     <!-- Bibliotecas essenciais pinadas com defer (SheetJS e YouTube IFrame API carregados sob demanda via lazyLoader.js) -->
@@ -426,94 +427,136 @@
     </aside>
 
     <div id="gameModal" class="modal-overlay modal-fullscreen-mobile hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
-        <div class="modal-content glass-panel modal-game-form">
-            <div id="editModalHero" class="modal-hero-edit">
-                <div class="modal-hero-gradient"></div>
-                <button type="button" id="btnCloseModal" class="close-btn modal-floating-btn modal-floating-close" aria-label="Fechar">&times;</button>
-                <div class="modal-hero-title-wrap">
-                    <h2 id="modalTitle" class="modal-hero-title">ADICIONAR JOGO</h2>
+        <div class="modal-content glass-panel gm-shell">
+            <header id="editModalHero" class="gm-header">
+                <img id="editModalHeroBackdrop" class="gm-header-backdrop hidden" alt="" decoding="async">
+                <div class="gm-header-scrim" aria-hidden="true"></div>
+                <div class="gm-header-copy">
+                    <span id="modalKicker" class="gm-kicker">Acervo GameVault</span>
+                    <h2 id="modalTitle" class="gm-title">Adicionar Jogo</h2>
                 </div>
-            </div>
-            <div class="modal-form-body">
-                <form id="gameForm">
-                <div class="input-group">
-                    <label>Nome do Jogo (Busca Automática)</label>
-                    <input type="text" id="inputGameName" placeholder="Ex: Cyberpunk 2077..." autocomplete="off"
-                        required>
-                    <div id="apiResults" class="api-results hidden"></div>
-                </div>
-                <div class="row-flex">
-                    <div class="input-group flex-1">
-                        <label>Plataforma</label>
-                        <select id="inputPlatform" required>
-                            <option value="" disabled selected>Busque um jogo...</option>
-                            <option value="PC">PC</option>
-                            <option value="PlayStation 5">PlayStation 5</option>
-                            <option value="PlayStation 4">PlayStation 4</option>
-                            <option value="PlayStation 3">PlayStation 3</option>
-                            <option value="Xbox Series X/S">Xbox Series X/S</option>
-                            <option value="Xbox Series X">Xbox Series X</option>
-                            <option value="Xbox One">Xbox One</option>
-                            <option value="Xbox 360">Xbox 360</option>
-                            <option value="Nintendo Switch">Nintendo Switch</option>
-                            <option value="Nintendo Switch 2">Nintendo Switch 2</option>
-                            <option value="Steam Deck">Steam Deck</option>
-                            <option value="Mobile">Mobile</option>
-                            <option value="Outros">Outros</option>
-                        </select>
-                    </div>
-                    <div class="row-flex row-flex-pair flex-2">
-                        <div class="input-group flex-1">
-                            <label for="inputPrice">Preço Pago (R$)</label>
-                            <input type="number" id="inputPrice" step="0.01" placeholder="0.00">
+                <button type="button" id="btnCloseModal" class="close-btn gm-close-btn" aria-label="Fechar">
+                    <svg class="gm-svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
+            </header>
+
+            <form id="gameForm" class="gm-form">
+                <div class="gm-body">
+                    <section class="gm-section" aria-label="Busca e Identidade">
+                        <h3 class="gm-section-title">Busca &amp; Identidade</h3>
+                        <div class="gm-identity-grid">
+                            <div class="gm-cover-card">
+                                <img id="formCoverPreviewImg" class="gm-cover-img hidden" alt="Prévia da capa do jogo" decoding="async">
+                                <div id="formCoverPlaceholder" class="gm-cover-placeholder">
+                                    <svg class="gm-svg" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                                    <span>Capa automática</span>
+                                </div>
+                            </div>
+
+                            <div class="gm-identity-fields">
+                                <div class="gm-field">
+                                    <label class="gm-label" for="inputGameName">Nome do Jogo (Busca Automática)</label>
+                                    <input type="text" id="inputGameName" class="gm-input" placeholder="Ex: Cyberpunk 2077..." autocomplete="off" required>
+                                    <div id="apiResults" class="gm-api-results hidden"></div>
+                                </div>
+
+                                <div class="gm-row">
+                                    <div class="gm-field">
+                                        <label class="gm-label" for="inputPlatform">Plataforma</label>
+                                        <select id="inputPlatform" class="gm-select" required>
+                                            <option value="" disabled selected>Selecione a plataforma...</option>
+                                            <option value="PC">PC</option>
+                                            <option value="PlayStation 5">PlayStation 5</option>
+                                            <option value="PlayStation 4">PlayStation 4</option>
+                                            <option value="PlayStation 3">PlayStation 3</option>
+                                            <option value="Xbox Series X/S">Xbox Series X/S</option>
+                                            <option value="Xbox Series X">Xbox Series X</option>
+                                            <option value="Xbox One">Xbox One</option>
+                                            <option value="Xbox 360">Xbox 360</option>
+                                            <option value="Nintendo Switch">Nintendo Switch</option>
+                                            <option value="Nintendo Switch 2">Nintendo Switch 2</option>
+                                            <option value="Steam Deck">Steam Deck</option>
+                                            <option value="Mobile">Mobile</option>
+                                            <option value="Outros">Outros</option>
+                                        </select>
+                                    </div>
+
+                                    <div class="gm-field">
+                                        <label class="gm-label" for="inputStatus">Status no Cofre</label>
+                                        <select id="inputStatus" class="gm-select" required>
+                                            <option value="Desejado">Desejado (Quero Comprar)</option>
+                                            <option value="Coleção">Coleção (Na Estante)</option>
+                                            <option value="Backlog">Backlog</option>
+                                            <option value="Jogando">Jogando</option>
+                                            <option value="Jogo Zerado">Jogo Zerado</option>
+                                            <option value="Platinado">Platinado</option>
+                                            <option value="À venda">À venda</option>
+                                            <option value="Vendido">Vendido</option>
+                                        </select>
+                                    </div>
+                                </div>
+                            </div>
                         </div>
-                        <div class="input-group flex-1">
-                            <label for="inputPlaytime">Tempo Jogo (Horas)</label>
-                            <input type="number" id="inputPlaytime" step="1" placeholder="Ex: 20">
+                    </section>
+
+                    <section class="gm-section" aria-label="Colecionismo e Finanças">
+                        <h3 class="gm-section-title">Colecionismo &amp; Finanças</h3>
+                        <div class="gm-field">
+                            <span class="gm-label">Formato &amp; Condição</span>
+                            <div id="tagsContainer" class="gm-tags-wrap" role="group" aria-label="Etiquetas de colecionismo">
+                                <button type="button" class="form-tag-chip" data-tag="Físico" aria-pressed="false">Físico</button>
+                                <button type="button" class="form-tag-chip" data-tag="Digital" aria-pressed="false">Digital</button>
+                                <button type="button" class="form-tag-chip" data-tag="Novo" aria-pressed="false">Novo</button>
+                                <button type="button" class="form-tag-chip" data-tag="Usado" aria-pressed="false">Usado</button>
+                                <button type="button" class="form-tag-chip" data-tag="Lacrado" aria-pressed="false">Lacrado</button>
+                                <button type="button" class="form-tag-chip" data-tag="Completo" aria-pressed="false">Completo (CIB)</button>
+                                <button type="button" class="form-tag-chip" data-tag="Loose" aria-pressed="false">Loose</button>
+                            </div>
+                            <input type="hidden" id="inputTags">
                         </div>
-                    </div>
-                </div>
-                <div class="row-flex">
-                    <div class="input-group flex-1">
-                        <label>Status Atual</label>
-                        <select id="inputStatus" required>
-                            <option value="Desejado" style="color: var(--warning)">★ Quero Comprar</option>
-                            <option value="Coleção">Na Estante</option>
-                            <option value="Backlog">Backlog</option>
-                            <option value="Jogando">Jogando Agora</option>
-                            <option value="Jogo Zerado">Jogo Zerado</option>
-                            <option value="Platinado">Platinado</option>
-                            <option value="À venda">À venda</option>
-                            <option value="Vendido">Já Vendido</option>
-                        </select>
-                    </div>
-                    <div class="input-group hidden flex-1" id="soldGroup">
-                        <label>Valor Venda (R$)</label>
-                        <input type="number" id="inputSoldPrice" step="0.01" placeholder="0.00">
-                    </div>
-                </div>
-                <div class="input-group">
-                    <label>Etiquetas / Detalhes</label>
-                    <div id="tagsContainer" class="tags-selector">
-                        <button type="button" class="tag-toggle" onclick="toggleTag(this)" data-val="Lacrado">✨
-                            Lacrado</button>
-                        <button type="button" class="tag-toggle" onclick="toggleTag(this)" data-val="Novo">Novo</button>
-                        <button type="button" class="tag-toggle" onclick="toggleTag(this)" data-val="Completo">📦
-                            Completo (CIB)</button>
-                        <button type="button" class="tag-toggle" onclick="toggleTag(this)" data-val="Usado">💿
-                            Usado</button>
-                        <button type="button" class="tag-toggle" onclick="toggleTag(this)" data-val="Digital">☁️
-                            Digital</button>
-                    </div>
-                    <input type="hidden" id="inputTags">
-                </div>
+
+                        <div class="gm-row">
+                            <div class="gm-field">
+                                <label id="formPriceLabel" class="gm-label" for="inputPrice">Preço Pago (R$)</label>
+                                <input type="number" id="inputPrice" class="gm-input" step="0.01" min="0" placeholder="0,00">
+                            </div>
+
+                            <div class="gm-field hidden" id="soldGroup">
+                                <label id="formSoldLabel" class="gm-label" for="inputSoldPrice">Valor de Venda (R$)</label>
+                                <input type="number" id="inputSoldPrice" class="gm-input" step="0.01" min="0" placeholder="0,00">
+                            </div>
+                        </div>
+                    </section>
+
+                    <section class="gm-section" aria-label="Progresso e Referência">
+                        <h3 class="gm-section-title">Progresso &amp; Referência</h3>
+                        <div class="gm-row">
+                            <div class="gm-field">
+                                <label class="gm-label" for="inputMetacritic">Metacritic (0–100)</label>
+                                <input type="number" id="inputMetacritic" class="gm-input" step="1" min="0" max="100" placeholder="Ex: 94">
+                            </div>
+
+                            <div class="gm-field">
+                                <label class="gm-label" for="inputPlaytime">Tempo de Referência (h)</label>
+                                <input type="number" id="inputPlaytime" class="gm-input" step="1" min="0" placeholder="Ex: 20">
+                                <span class="gm-field-hint">Persistido na tag Time:Xh sem sobrescrever o HLTB</span>
+                            </div>
+                        </div>
+                        <div id="formHltbSummary" class="gm-hltb-summary hidden" aria-live="polite"></div>
+                    </section>
+
                     <input type="hidden" id="inputImage">
-                    <div class="modal-actions modal-form-actions">
-                        <button type="button" id="btnDeleteGame" class="btn-danger hidden modal-delete-btn"><i class="fa-solid fa-trash"></i> EXCLUIR</button>
-                        <button type="submit" class="btn-primary modal-save-btn">SALVAR JOGO <i class="fa-solid fa-check" style="margin-left: 5px;"></i></button>
+                    <input type="hidden" id="inputAutoTags">
+                </div>
+
+                <footer class="gm-footer">
+                    <button type="button" id="btnDeleteGame" class="gm-btn gm-btn-danger hidden">Excluir</button>
+                    <div class="gm-footer-right">
+                        <button type="button" id="btnCancelGameForm" class="gm-btn gm-btn-ghost">Cancelar</button>
+                        <button type="submit" id="btnSaveGameForm" class="gm-btn gm-btn-primary">Salvar Jogo</button>
                     </div>
-                </form>
-            </div>
+                </footer>
+            </form>
         </div>
     </div>
 

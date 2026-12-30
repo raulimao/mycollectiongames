@@ -21,10 +21,6 @@
         }
     }
 
-    #gameModal {
-        z-index: 3600;
-    }
-
     #targetPricePromptModal {
         z-index: 4010;
     }

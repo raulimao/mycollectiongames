@@ -306,6 +306,44 @@ export const buildDetailMediaModel = (game = {}, rawDetails = null) => {
 }
 
 /**
+ * Monta registro normalizado compartilhado entre Vitrine 3D e #gameDetailModal
+ * na chave IndexedDB `showcase_details_v2:<slug>` (evitando fetch duplicado).
+ */
+export const buildUnifiedDetailsCacheRecord = (game = {}, rawPayload = null) => {
+    const src =
+        rawPayload?.details && typeof rawPayload.details === 'object'
+            ? rawPayload.details
+            : rawPayload && typeof rawPayload === 'object'
+              ? rawPayload
+              : null
+    if (!src) return null
+
+    const media = buildDetailMediaModel(game, src)
+    const hasUsefulData = Boolean(
+        media.synopsis ||
+            media.releaseYear ||
+            media.developer ||
+            media.publisher ||
+            media.esrbRating ||
+            media.communityRating ||
+            media.images.length > 0 ||
+            media.genres.length > 0 ||
+            media.website ||
+            media.trailerUrl,
+    )
+    if (!hasUsefulData) return null
+
+    return {
+        ...media,
+        screenshots: media.images,
+        description_raw: src.description_raw || src.description || '',
+        description_ptbr: src.description_ptbr || '',
+        raw_website: src.website || src.raw_website || '',
+        raw_trailers: src.trailers || src.raw_trailers || [],
+    }
+}
+
+/**
  * Substitui ou insere tags `hltb:main:Xh`, `hltb:extras:Xh` e `hltb:100:Xh`
  * preservando todas as demais tags e suportando `existingTags` nulo ou vazio.
  */

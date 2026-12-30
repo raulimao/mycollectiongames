@@ -25,6 +25,7 @@ import {
 import {
     resolveDetailVaultModel,
     buildDetailMediaModel,
+    buildUnifiedDetailsCacheRecord,
     mergeUpdatedHLTBIntoTags,
     normalizeDetailCacheKey,
 } from '../../utils/gameDetailHelpers.js'
@@ -828,18 +829,8 @@ const fetchUnifiedGameDetails = async (game, signal) => {
     try {
         const json = await postProxyJson('/proxy/rawg/details', { gameName: title }, 5000, signal)
         if (signal?.aborted) return null
-        const raw = json?.details && typeof json.details === 'object' ? json.details : null
-        if (!raw) return null
-
-        const media = buildDetailMediaModel(game, raw)
-        const unifiedRecord = {
-            ...media,
-            screenshots: media.images,
-            description_raw: raw.description_raw || raw.description || '',
-            description_ptbr: raw.description_ptbr || '',
-            raw_website: raw.website || '',
-            raw_trailers: raw.trailers || [],
-        }
+        const unifiedRecord = buildUnifiedDetailsCacheRecord(game, json)
+        if (!unifiedRecord) return null
 
         detailMemoryCache.set(cacheKey, unifiedRecord)
         if (typeof indexedDB !== 'undefined') {

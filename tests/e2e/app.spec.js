@@ -563,6 +563,83 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
         )
         expect(patchMutation).toBeDefined()
         expect(patchMutation.body).toEqual({ price_paid: 199.5 })
+
+        // 2c. Fase 17.2: #gameModal Precision Tech (Modo Editar via #gameDetailModal + Modo Novo Jogo + 0 inline legacy)
+        const formInlineDebt = await page.evaluate(() => ({
+            onclicks: document.querySelectorAll('#gameModal [onclick]').length,
+            styles: document.querySelectorAll('#gameModal [style]').length,
+        }))
+        expect(formInlineDebt).toEqual({ onclicks: 0, styles: 0 })
+
+        // Abrir #gameModal em modo Editar a partir do #gameDetailModal do Zelda (preserva Metacritic + Genre/HLTB)
+        await page.keyboard.press('Escape')
+        await expect(detailModal).toHaveClass(/hidden/)
+        await page.click('button.tab-btn[data-tab="collection"]')
+        await zeldaCard.click()
+        await expect(detailModal).not.toHaveClass(/hidden/)
+        await page.click('#btnEditFromDetail')
+
+        const gameModal = page.locator('#gameModal')
+        await expect(gameModal).not.toHaveClass(/hidden/)
+        await expect(page.locator('#modalTitle')).toHaveText('Editar Jogo')
+        await expect(page.locator('#inputMetacritic')).toHaveValue('96')
+        const lacradoChip = page.locator('#tagsContainer .form-tag-chip[data-tag="Lacrado"]')
+        const fisicoChip = page.locator('#tagsContainer .form-tag-chip[data-tag="Físico"]')
+        await expect(lacradoChip).toHaveAttribute('aria-pressed', 'true')
+        await fisicoChip.click()
+        await expect(fisicoChip).toHaveAttribute('aria-pressed', 'true')
+        await page.click('#btnSaveGameForm')
+        await expect(gameModal).toHaveClass(/hidden/)
+
+        const editGamePatch = [...tracker.mutations]
+            .reverse()
+            .find((m) => m.method === 'PATCH' && m.table === 'games' && Array.isArray(m.body?.tags))
+        expect(editGamePatch).toBeDefined()
+        expect(editGamePatch.body.metacritic).toBe(96)
+        expect(editGamePatch.body.tags).toEqual(expect.arrayContaining(['Lacrado', 'Físico', 'Genre:Action', 'hltb:main:58h']))
+        expect(editGamePatch.body.notes).toBeUndefined()
+        expect(editGamePatch.body.hours_played).toBeUndefined()
+
+        // Fechar detail modal atrás e abrir #gameModal em modo Adicionar (+ Novo Jogo)
+        await page.keyboard.press('Escape')
+        await expect(detailModal).toHaveClass(/hidden/)
+        await page.click('#btnOpenAddModal')
+        await expect(gameModal).not.toHaveClass(/hidden/)
+        await expect(page.locator('#modalTitle')).toHaveText('Adicionar Jogo')
+
+        // Exclusividade mútua Físico <-> Digital via aria-pressed (zero onclick inline)
+        const digitalChip = page.locator('#tagsContainer .form-tag-chip[data-tag="Digital"]')
+        await fisicoChip.click()
+        await expect(fisicoChip).toHaveAttribute('aria-pressed', 'true')
+        await digitalChip.click()
+        await expect(digitalChip).toHaveAttribute('aria-pressed', 'true')
+        await expect(fisicoChip).toHaveAttribute('aria-pressed', 'false')
+
+        await page.fill('#inputGameName', 'Hollow Knight: Silksong')
+        await page.selectOption('#inputPlatform', 'Nintendo Switch 2')
+        await page.selectOption('#inputStatus', 'Desejado')
+        await expect(page.locator('#formPriceLabel')).toHaveText('Preço Alvo (R$)')
+        await page.fill('#inputPrice', '149.90')
+        await page.fill('#inputMetacritic', '95')
+        await page.click('#btnSaveGameForm')
+        await expect(gameModal).toHaveClass(/hidden/)
+
+        const addGamePost = tracker.mutations.find(
+            (m) => m.method === 'POST' && m.table === 'games' && m.body?.[0]?.title === 'Hollow Knight: Silksong',
+        )
+        expect(addGamePost).toBeDefined()
+        expect(addGamePost.body[0]).toMatchObject({
+            title: 'Hollow Knight: Silksong',
+            platform: 'Nintendo Switch 2',
+            status: 'Desejado',
+            price_paid: 149.9,
+            price_sold: 0,
+            metacritic: 95,
+        })
+        expect(addGamePost.body[0].tags).toContain('Digital')
+        expect(addGamePost.body[0].notes).toBeUndefined()
+        expect(addGamePost.body[0].hours_played).toBeUndefined()
+
         expect(pageErrors).toEqual([])
         expect(tracker.interceptedRequests.length).toBe(tracker.supabaseRequests.length)
     })
@@ -1451,6 +1528,24 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             expect(detailModalMetrics.closeRight).toBeLessThanOrEqual(detailModalMetrics.vw)
             await page.click('#gameDetailModal .modal-floating-close')
 
+            // 8d-2. Fase 17.2: #gameModal Mobile (Adicionar Jogo) com 0px overflow e botões >= 44px
+            await page.click('#mobileBottomNav [data-mobile-action="add-game"]')
+            await expect(page.locator('#gameModal')).not.toHaveClass(/hidden/)
+            const formMobileMetrics = await page.evaluate(() => {
+                const mc = document.querySelector('#gameModal .modal-content')
+                const saveBtn = document.getElementById('btnSaveGameForm')
+                const sr = saveBtn.getBoundingClientRect()
+                return {
+                    scrollWidth: mc.scrollWidth,
+                    clientWidth: mc.clientWidth,
+                    saveH: Math.round(sr.height),
+                }
+            })
+            expect(formMobileMetrics.scrollWidth).toBeLessThanOrEqual(formMobileMetrics.clientWidth + 1)
+            expect(formMobileMetrics.saveH).toBeGreaterThanOrEqual(44)
+            await page.click('#btnCloseModal')
+            await expect(page.locator('#gameModal')).toHaveClass(/hidden/)
+
             // 8e. Bottom Nav -> Desejados (teaser slim) -> Mais -> Descoberta DNA + #recRadarModal sem overflow horizontal
             await page.click('#mobileBottomNav [data-mobile-tab="wishlist"]')
             await expect(page.locator('#wishlistDiscoverTeaser')).toBeVisible()
@@ -2249,10 +2344,16 @@ test.describe('GameVault E2E — Fluxos Reais com Isolamento Total de Supabase',
             const expectedDistantTitle = `Spatial Odyssey ${String(distantCardIndex + 1).padStart(2, '0')}`
             await expect(page.locator('#showcaseHudTitle')).toHaveText(expectedDistantTitle, { timeout: 8000 })
 
-            // Testar 'Abrir Ficha' e 'Ver na Game TV' no Dossiê
+            // Testar 'Abrir Ficha' (aproveitando cache unificado showcase_details_v2: sem fetch duplicado!) e 'Ver na Game TV' no Dossiê
+            await expect(page.locator('#showcaseSynopsis')).toContainText(expectedDistantTitle, { timeout: 6000 })
+            const detailCallsBeforeOpen = detailsRequested.filter((n) => n === expectedDistantTitle).length
+            expect(detailCallsBeforeOpen).toBeGreaterThanOrEqual(1)
+
             await page.click('#showcaseDossier [data-showcase-action="open-details"]')
             await expect(page.locator('#gameDetailModal')).not.toHaveClass(/hidden/)
             await expect(page.locator('#detailTitle')).toContainText(expectedDistantTitle, { ignoreCase: true })
+            await expect(page.locator('#detailDesc')).toContainText(expectedDistantTitle, { timeout: 6000 })
+            expect(detailsRequested.filter((n) => n === expectedDistantTitle).length).toBe(detailCallsBeforeOpen)
             await page.keyboard.press('Escape')
             await expect(page.locator('#gameDetailModal')).toHaveClass(/hidden/)
 

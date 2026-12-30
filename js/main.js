@@ -13,6 +13,13 @@ import {
 } from './utils/uiHelpers.js'
 import { computeNextAlignedLimit, FEED_PAGE_SIZE } from './utils/paginationHelpers.js'
 import { VIEW_MODE_STORAGE_KEY, normalizeViewMode } from './utils/showcaseHelpers.js'
+import {
+    toggleFormCollectibleTag,
+    splitPreservedAndCollectibleTags,
+    mergeFormTagsForSave,
+    resolvePriceFieldMeta,
+    sanitizeGameFormPayload,
+} from './utils/gameFormHelpers.js'
 
 import { Diagnostics } from './modules/diagnostics.js'
 
@@ -40,6 +47,9 @@ import { initMobileTouchHandlers, handleOrientationChange, initNetworkDetection 
 import './modules/tv.js'
 
 let editingId = null
+let formCollectibleTags = []
+let formPreservedTags = []
+let authEventsInitialized = false
 let isInitializing = false
 
 const DEFAULT_PLATFORMS = [
@@ -58,11 +68,80 @@ const DEFAULT_PLATFORMS = [
     'Outros',
 ]
 
-window.toggleTag = (btn) => {
-    btn.classList.toggle('active')
-    const actives = document.querySelectorAll('.tag-toggle.active')
-    const values = Array.from(actives).map((b) => b.dataset.val)
-    document.getElementById('inputTags').value = JSON.stringify(values)
+const syncFormTagChips = () => {
+    const activeSet = new Set(formCollectibleTags.map((t) => t.toLowerCase()))
+    document.querySelectorAll('#tagsContainer .form-tag-chip').forEach((chip) => {
+        const val = String(chip.dataset.tag || '').trim().toLowerCase()
+        const active = activeSet.has(val)
+        chip.classList.toggle('is-active', active)
+        chip.setAttribute('aria-pressed', active ? 'true' : 'false')
+    })
+    const inputTags = document.getElementById('inputTags')
+    if (inputTags) inputTags.value = JSON.stringify(formCollectibleTags)
+}
+
+const updateFormCoverPreview = (rawUrl) => {
+    const safeCover = sanitizeUrl(String(rawUrl || '').trim(), '')
+    const previewImg = document.getElementById('formCoverPreviewImg')
+    const placeholder = document.getElementById('formCoverPlaceholder')
+    const heroBackdrop = document.getElementById('editModalHeroBackdrop')
+
+    if (safeCover) {
+        if (previewImg) {
+            previewImg.classList.remove('hidden')
+            applySafeImageFallback(previewImg, safeCover, DEFAULT_GAME_COVER_DATA_URI)
+        }
+        if (placeholder) placeholder.classList.add('hidden')
+        if (heroBackdrop) {
+            heroBackdrop.classList.remove('hidden')
+            applySafeImageFallback(heroBackdrop, safeCover, DEFAULT_GAME_COVER_DATA_URI)
+        }
+    } else {
+        if (previewImg) {
+            previewImg.classList.add('hidden')
+            previewImg.removeAttribute('src')
+        }
+        if (placeholder) placeholder.classList.remove('hidden')
+        if (heroBackdrop) {
+            heroBackdrop.classList.add('hidden')
+            heroBackdrop.removeAttribute('src')
+        }
+    }
+}
+
+const renderFormHltbSummary = (hltb) => {
+    const box = document.getElementById('formHltbSummary')
+    if (!box) return
+    const main = Number(hltb?.main) || 0
+    const extras = Number(hltb?.extras) || 0
+    const comp = Number(hltb?.comp) || 0
+    if (main <= 0 && extras <= 0 && comp <= 0) {
+        box.classList.add('hidden')
+        box.innerHTML = ''
+        return
+    }
+    const pills = []
+    if (main > 0) pills.push(`<span class="gm-hltb-pill">História ${main}h</span>`)
+    if (extras > 0) pills.push(`<span class="gm-hltb-pill">+Extras ${extras}h</span>`)
+    if (comp > 0) pills.push(`<span class="gm-hltb-pill">100% ${comp}h</span>`)
+    box.innerHTML = `<span>Duração HLTB sincronizada:</span> ${pills.join('')}`
+    box.classList.remove('hidden')
+}
+
+const syncFormPriceFields = (status) => {
+    const meta = resolvePriceFieldMeta(status)
+    const soldGroup = document.getElementById('soldGroup')
+    const priceLabel = document.getElementById('formPriceLabel') || document.querySelector('label[for="inputPrice"]')
+    const soldLabel = document.getElementById('formSoldLabel') || document.querySelector('label[for="inputSoldPrice"]')
+    const inputPrice = document.getElementById('inputPrice')
+
+    if (soldGroup) soldGroup.classList.toggle('hidden', !meta.showSoldPrice)
+    if (priceLabel) {
+        priceLabel.textContent = meta.label
+        priceLabel.classList.toggle('is-target', meta.isTargetPrice)
+    }
+    if (soldLabel) soldLabel.textContent = meta.soldLabel
+    if (inputPrice) inputPrice.placeholder = meta.placeholder
 }
 
 // GLOBAL STATE FOR PAGINATION (Alinhada a colunas + append incremental)
@@ -1463,6 +1542,9 @@ const updateFilterBadge = (filters) => {
 }
 
 const setupAuthEvents = () => {
+    if (authEventsInitialized) return
+    authEventsInitialized = true
+
     document.getElementById('btnOpenAddModal').onclick = () => openGameModal()
     document.getElementById('gameForm').onsubmit = handleFormSubmit
     document.getElementById('btnDeleteGame').onclick = handleDelete
@@ -1491,26 +1573,32 @@ const setupAuthEvents = () => {
     }
 
     setupRawgSearch()
+
+    const tagsContainer = document.getElementById('tagsContainer')
+    if (tagsContainer) {
+        tagsContainer.addEventListener('click', (event) => {
+            const chip = event.target.closest('.form-tag-chip[data-tag]')
+            if (!chip) return
+            formCollectibleTags = toggleFormCollectibleTag(formCollectibleTags, chip.dataset.tag)
+            syncFormTagChips()
+        })
+    }
+
+    const btnCancelForm = document.getElementById('btnCancelGameForm')
+    if (btnCancelForm) {
+        btnCancelForm.addEventListener('click', () => toggleModal(false))
+    }
+
+    const gameModalEl = document.getElementById('gameModal')
+    if (gameModalEl) {
+        gameModalEl.addEventListener('click', (event) => {
+            if (event.target === gameModalEl) toggleModal(false)
+        })
+    }
+
     const inputStatus = document.getElementById('inputStatus')
     if (inputStatus) {
-        inputStatus.onchange = (e) => {
-            const val = e.target.value
-            const soldGroup = document.getElementById('soldGroup')
-            const priceLabel = document.querySelector('label[for="inputPrice"]')
-
-            // Toggle Sold Inputs
-            if (['Vendido', 'À venda'].includes(val)) soldGroup.classList.remove('hidden')
-            else soldGroup.classList.add('hidden')
-
-            // Toggle Price Label (Cost vs Target)
-            if (val === 'Desejado') {
-                priceLabel.innerHTML = '<i class="fa-solid fa-crosshairs"></i> Preço Alvo (R$)'
-                priceLabel.classList.add('text-warning')
-            } else {
-                priceLabel.innerHTML = 'Preço Pago (R$)'
-                priceLabel.classList.remove('text-warning')
-            }
-        }
+        inputStatus.onchange = (e) => syncFormPriceFields(e.target.value)
     }
 }
 
@@ -1528,107 +1616,83 @@ const setupNicknameForm = () => {
     }
 }
 
-window.editGame = (id) => openGameModal(id)
+window.editGame = (gameOrId) => openGameModal(gameOrId)
 
-const openGameModal = (gameId = null) => {
+const openGameModal = (gameOrId = null) => {
+    const resolvedId = gameOrId && typeof gameOrId === 'object' ? gameOrId.id : gameOrId
     const form = document.getElementById('gameForm')
     form.reset()
     document.getElementById('apiResults').classList.add('hidden')
     document.getElementById('soldGroup').classList.add('hidden')
-    document.querySelectorAll('.tag-toggle').forEach((b) => b.classList.remove('active'))
-    document.querySelectorAll('.tag-toggle').forEach((b) => b.classList.remove('active'))
-    document.getElementById('inputTags').value = '[]'
-    // Reset Auto Tags
+
+    formCollectibleTags = []
+    formPreservedTags = []
+    syncFormTagChips()
+    updateFormCoverPreview('')
+    renderFormHltbSummary(null)
+
     const autoTagsInput = document.getElementById('inputAutoTags')
     if (autoTagsInput) autoTagsInput.value = '[]'
-    editingId = gameId
+    const metacriticInput = document.getElementById('inputMetacritic')
+    if (metacriticInput) metacriticInput.value = ''
 
-    const heroEl = document.getElementById('editModalHero')
-    if (heroEl) heroEl.style.backgroundImage = 'none' // reset
+    editingId = resolvedId || null
+    const kickerEl = document.getElementById('modalKicker')
 
-    if (gameId) {
-        document.getElementById('modalTitle').innerText = 'EDITAR JOGO'
+    if (editingId) {
+        document.getElementById('modalTitle').textContent = 'Editar Jogo'
+        if (kickerEl) kickerEl.textContent = 'Editar cadastro no cofre'
         document.getElementById('btnDeleteGame').classList.remove('hidden')
 
-        // Fix: Look up in allGamesStats since 'games' might be partial or empty
+        // Busca em allGamesStats pois 'games' pode estar filtrado/parcial
         const { allGamesStats } = appStore.get()
-        const game = allGamesStats ? allGamesStats.find((g) => g.id === gameId) : null
+        const game =
+            (allGamesStats ? allGamesStats.find((g) => String(g.id) === String(editingId)) : null) ||
+            (gameOrId && typeof gameOrId === 'object' ? gameOrId : null)
 
         if (game) {
-            if (heroEl && game.image_url) {
-                heroEl.style.backgroundImage = `url(${game.image_url})`
-            }
-            document.getElementById('inputGameName').value = game.title
+            updateFormCoverPreview(game.image_url)
+            document.getElementById('inputGameName').value = game.title || ''
             const select = document.getElementById('inputPlatform')
-            if (![...select.options].some((o) => o.value === game.platform)) {
+            if (game.platform && ![...select.options].some((o) => o.value === game.platform)) {
                 const opt = document.createElement('option')
                 opt.value = game.platform
-                opt.innerText = game.platform
+                opt.textContent = game.platform
                 select.appendChild(opt)
             }
-            select.value = game.platform
-            document.getElementById('inputStatus').value = game.status
-            document.getElementById('inputPrice').value = game.price_paid
-            document.getElementById('inputSoldPrice').value = game.price_sold
-            document.getElementById('inputImage').value = game.image_url
-            if (game.tags) {
-                game.tags.forEach((tag) => {
-                    const btn = document.querySelector(`.tag-toggle[data-val="${tag}"]`)
-                    if (btn) btn.classList.add('active')
-                })
-                document.getElementById('inputTags').value = JSON.stringify(game.tags)
-                // Extract Playtime from tags (Time:Xh)
-                const timeTag = game.tags.find((t) => t.startsWith('Time:'))
-                if (timeTag) {
-                    const hours = timeTag.replace('Time:', '').replace('h', '')
-                    document.getElementById('inputPlaytime').value = hours
-                }
-            }
-            if (['Vendido', 'À venda'].includes(game.status))
-                document.getElementById('soldGroup').classList.remove('hidden')
+            select.value = game.platform || ''
+            document.getElementById('inputStatus').value = game.status || 'Coleção'
+            document.getElementById('inputPrice').value = game.price_paid ?? ''
+            document.getElementById('inputSoldPrice').value = game.price_sold ?? ''
+            document.getElementById('inputImage').value = game.image_url || ''
+            if (metacriticInput) metacriticInput.value = game.metacritic ? String(game.metacritic) : ''
 
-            // Trigger label update based on status
-            const priceLabel = document.querySelector('label[for="inputPrice"]')
-            if (game.status === 'Desejado') {
-                priceLabel.innerHTML = '<i class="fa-solid fa-crosshairs"></i> Preço Alvo (R$)'
-                priceLabel.classList.add('text-warning')
-            } else {
-                priceLabel.innerHTML = 'Preço Pago (R$)'
-                priceLabel.classList.remove('text-warning')
-            }
+            const split = splitPreservedAndCollectibleTags(game.tags)
+            formCollectibleTags = split.collectibleTags
+            formPreservedTags = split.preservedTags
+            syncFormTagChips()
+            document.getElementById('inputPlaytime').value = split.playtimeHours
+            renderFormHltbSummary(split.hltbSummary)
+
+            syncFormPriceFields(game.status)
         }
     } else {
-        document.getElementById('modalTitle').innerText = 'NOVO JOGO'
+        document.getElementById('modalTitle').textContent = 'Adicionar Jogo'
+        if (kickerEl) kickerEl.textContent = 'Novo no cofre'
         document.getElementById('btnDeleteGame').classList.add('hidden')
         const select = document.getElementById('inputPlatform')
-        select.innerHTML = '<option value="" disabled selected>Busque um jogo...</option>'
+        select.innerHTML = '<option value="" disabled selected>Selecione a plataforma...</option>'
         DEFAULT_PLATFORMS.forEach((p) => {
             const opt = document.createElement('option')
             opt.value = p
-            opt.innerText = p
+            opt.textContent = p
             select.appendChild(opt)
         })
 
         const defaultStatus = getDefaultStatusForFilter(appStore.get().filter)
         const statusSelect = document.getElementById('inputStatus')
         if (statusSelect) statusSelect.value = defaultStatus
-
-        const soldGroup = document.getElementById('soldGroup')
-        if (soldGroup) {
-            if (['Vendido', 'À venda'].includes(defaultStatus)) soldGroup.classList.remove('hidden')
-            else soldGroup.classList.add('hidden')
-        }
-
-        const priceLabel = document.querySelector('label[for="inputPrice"]')
-        if (priceLabel) {
-            if (defaultStatus === 'Desejado') {
-                priceLabel.innerHTML = '<i class="fa-solid fa-crosshairs"></i> Preço Alvo (R$)'
-                priceLabel.classList.add('text-warning')
-            } else {
-                priceLabel.innerHTML = 'Preço Pago (R$)'
-                priceLabel.classList.remove('text-warning')
-            }
-        }
+        syncFormPriceFields(defaultStatus)
     }
     toggleModal(true)
 }
@@ -1636,34 +1700,40 @@ const openGameModal = (gameId = null) => {
 const handleFormSubmit = async (e) => {
     e.preventDefault()
     const btn = e.target.querySelector('button[type="submit"]')
-    const oldText = btn.innerText
+    const oldText = btn.textContent
 
-    // VALIDATION: Negative Prices
-    const pPaid = Number(document.getElementById('inputPrice').value) || 0
-    const pSold = Number(document.getElementById('inputSoldPrice').value) || 0
+    const rawPricePaid = document.getElementById('inputPrice').value
+    const rawPriceSold = document.getElementById('inputSoldPrice').value
+    const rawTitle = document.getElementById('inputGameName').value
+    const rawPlatform = document.getElementById('inputPlatform').value || 'Outros'
+    const rawStatus = document.getElementById('inputStatus').value
+    const rawImage = document.getElementById('inputImage').value
+    const rawMetacritic = document.getElementById('inputMetacritic')?.value ?? ''
 
-    if (pPaid < 0 || pSold < 0) {
-        showToast('Os preços não podem ser negativos.', 'error')
+    const preCheck = sanitizeGameFormPayload({
+        title: rawTitle,
+        platform: rawPlatform,
+        status: rawStatus,
+        pricePaid: rawPricePaid,
+        priceSold: rawPriceSold,
+        imageUrl: rawImage,
+        metacritic: rawMetacritic,
+        tags: [],
+    })
+    if (!preCheck.valid) {
+        showToast(preCheck.error, 'error')
         return
     }
 
-    const title = document.getElementById('inputGameName').value.trim()
-    if (!title) {
-        showToast('O jogo precisa de um nome.', 'error')
-        return
-    }
+    const { title, platform } = preCheck.payload
 
-    const platform = document.getElementById('inputPlatform').value || 'Outros'
-
-    btn.innerText = 'VERIFICANDO...'
+    btn.textContent = 'Verificando...'
     btn.disabled = true
 
     try {
         const currentUser = appStore.get().user
         if (!currentUser) throw new Error('Usuário não autenticado.')
 
-        // VALIDATION: Duplicates (Only for new games)
-        // Optimization: Use Client-Side check instead of Server call
         if (!editingId) {
             const { allGamesStats } = appStore.get()
             const normalize = (s) => s.toLowerCase().trim()
@@ -1673,43 +1743,25 @@ const handleFormSubmit = async (e) => {
 
             if (isDup) {
                 showToast(`Você já tem "${title}" para ${platform}.`, 'warning')
-                return // Stop execution
+                return
             }
         }
 
-        btn.innerText = 'SALVANDO...'
+        btn.textContent = 'Salvando...'
 
-        const data = {
-            title: title,
-            platform: platform,
-            status: document.getElementById('inputStatus').value,
-            price_paid: pPaid,
-            price_sold: pSold,
-            image_url: document.getElementById('inputImage').value,
-            // OLD: tags: JSON.parse(document.getElementById('inputTags').value || '[]'),
-            // NEW: Merge Manual Tags with Playtime & Auto-detected Genre/Sub tags
-            tags: [], // Temporary placeholder, populated below
-        }
+        const autoTags = JSON.parse(document.getElementById('inputAutoTags')?.value || '[]')
+        const playtimeHours = document.getElementById('inputPlaytime').value
+        let finalTags = mergeFormTagsForSave({
+            collectibleTags: formCollectibleTags,
+            preservedTags: formPreservedTags,
+            autoTags,
+            playtimeHours,
+        })
 
-        let finalTags = (() => {
-            let manual = JSON.parse(document.getElementById('inputTags').value || '[]')
-            const auto = JSON.parse(document.getElementById('inputAutoTags')?.value || '[]')
-            const playtime = document.getElementById('inputPlaytime').value
-            manual = manual.filter((t) => !t.startsWith('Time:'))
-            if (playtime && playtime > 0) {
-                manual.push(`Time:${playtime}h`)
-            }
-            return [...new Set([...manual, ...auto])]
-        })()
-
-        // GARANTIR QUE HLTB SEJA INJETADO SE ESTIVER FALTANDO (Prevenção de salvamento muito rápido)
-        const hasHltb = finalTags.some((t) => t.startsWith('hltb:'))
+        // Garante injeção de HLTB se ausente
+        const hasHltb = finalTags.some((t) => t.toLowerCase().startsWith('hltb:'))
         if (!hasHltb && typeof HLTBService !== 'undefined') {
-            btn.innerText = 'BUSCANDO HORAS...'
-
-            // OTIMIZAÇÃO EXTREMA: Como o HLTB está bloqueado pelo Cloudflare (WAF),
-            // a tentativa de busca sempre esperava os 3 segundos do Timeout antes de falhar.
-            // Para zerar a lentidão ao salvar um jogo, pulamos o HLTB direto pro RAWG no auto-save.
+            btn.textContent = 'Buscando horas...'
             let hltbSuccess = false
             try {
                 const hltbData = await HLTBService.search(title)
@@ -1723,7 +1775,6 @@ const handleFormSubmit = async (e) => {
                 console.warn('HLTB form fallback:', hltbErr)
             }
 
-            // FALLBACK RAWG (Opção A)
             if (!hltbSuccess && typeof GameService !== 'undefined') {
                 try {
                     const rawgData = await GameService.getGameDetails(title)
@@ -1735,22 +1786,30 @@ const handleFormSubmit = async (e) => {
                 }
             }
 
-            btn.innerText = 'SALVANDO...'
+            btn.textContent = 'Salvando...'
         }
 
-        data.tags = finalTags
-        data.metacritic = parseInt(document.getElementById('inputMetacritic')?.value) || null
+        const sanitized = sanitizeGameFormPayload({
+            title: rawTitle,
+            platform: rawPlatform,
+            status: rawStatus,
+            pricePaid: rawPricePaid,
+            priceSold: rawPriceSold,
+            imageUrl: rawImage,
+            metacritic: rawMetacritic,
+            tags: finalTags,
+        })
 
-        if (editingId) await GameService.updateGame(editingId, data)
-        else await GameService.addGame(data)
-        showToast('Salvo!')
+        if (editingId) await GameService.updateGame(editingId, sanitized.payload)
+        else await GameService.addGame(sanitized.payload)
+        showToast('Jogo salvo com sucesso!')
         toggleModal(false)
         if (currentUser) loadData(currentUser.id)
     } catch (error) {
         console.error(error)
         showToast('Erro: ' + error.message, 'error')
     } finally {
-        btn.innerText = oldText
+        btn.textContent = oldText
         btn.disabled = false
     }
 }
@@ -2248,7 +2307,7 @@ const setupRawgSearch = () => {
 
         const reqToken = searchGuard.next()
         apiDiv.classList.remove('hidden')
-        apiDiv.innerHTML = '<div style="padding:10px; color:#666">...</div>'
+        apiDiv.innerHTML = '<div class="api-results-state">Buscando...</div>'
 
         debounceTimer = setTimeout(async () => {
             activeController = new AbortController()
@@ -2257,8 +2316,7 @@ const setupRawgSearch = () => {
                 if (!searchGuard.isLatest(reqToken)) return
 
                 if (results.length === 0) {
-                    apiDiv.innerHTML =
-                        '<div style="padding: 10px; text-align: center; color: #888;">Nenhum resultado encontrado</div>'
+                    apiDiv.innerHTML = '<div class="api-results-state">Nenhum resultado encontrado</div>'
                     return
                 }
 
@@ -2294,6 +2352,7 @@ const setupRawgSearch = () => {
                             // 2. PREENCHE OS DADOS BÁSICOS (Síncrono e Rápido)
                             input.value = item.name
                             document.getElementById('inputImage').value = item.background_image || ''
+                            updateFormCoverPreview(item.background_image || '')
 
                             // --- AUTO-TAGGING (GENRES & SUBGENRES) ---
                             let autoTags = []
@@ -2398,7 +2457,12 @@ const setupRawgSearch = () => {
                                             autoTags.push(`hltb:extras:${hltbData.mainExtras}h`)
                                         if (hltbData.completionist > 0)
                                             autoTags.push(`hltb:100:${hltbData.completionist}h`)
-                                        saveAutoTags(autoTags) // Update hidden input with new time
+                                        saveAutoTags(autoTags)
+                                        renderFormHltbSummary({
+                                            main: hltbData.mainStory,
+                                            extras: hltbData.mainExtras,
+                                            comp: hltbData.completionist,
+                                        })
                                     } else if (item.playtime && item.playtime > 0) {
                                         autoTags.push(`Time:${item.playtime}h`)
                                         saveAutoTags(autoTags)
@@ -2415,8 +2479,7 @@ const setupRawgSearch = () => {
                 })
             } catch (error) {
                 console.error('Search error:', error)
-                apiDiv.innerHTML =
-                    '<div style="padding: 10px; text-align: center; color: #f00;">Erro ao buscar jogos.</div>'
+                apiDiv.innerHTML = '<div class="api-results-state is-error">Erro ao buscar jogos.</div>'
             }
         }, 300)
     })

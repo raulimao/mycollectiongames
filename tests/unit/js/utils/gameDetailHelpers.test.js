@@ -2,6 +2,7 @@ import {
     categorizeDetailTags,
     resolveDetailVaultModel,
     buildDetailMediaModel,
+    buildUnifiedDetailsCacheRecord,
     mergeUpdatedHLTBIntoTags,
     normalizeDetailCacheKey,
 } from '../../../../js/utils/gameDetailHelpers.js'
@@ -228,6 +229,16 @@ describe('gameDetailHelpers.js — Helpers Puros do #gameDetailModal (Fase 17.1)
             expect(fromUnifiedCache.communityRating).toBe(4.8)
             expect(fromUnifiedCache.developer).toBe('Team Cherry')
             expect(fromUnifiedCache.website).toBe('https://www.hollowknight.com')
+
+            // Contrato compartilhado showcase_details_v2: entre Vitrine 3D e #gameDetailModal
+            const unified = buildUnifiedDetailsCacheRecord(game, { details: rich })
+            expect(unified).not.toBeNull()
+            expect(unified.screenshots).toEqual(media.images)
+            expect(unified.releaseYear).toBe('2017')
+            expect(unified.developer).toBe('Team Cherry')
+            expect(unified.communityRating).toBe(4.8)
+            expect(unified.website).toBe('https://www.hollowknight.com')
+            expect(normalizeDetailCacheKey('Hollow Knight')).toBe('showcase_details_v2:hollow_knight')
         })
     })
 
